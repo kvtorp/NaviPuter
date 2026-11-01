@@ -1,6 +1,7 @@
 #include <stars.h>
 #include <wizards.h>
 #include <calculations.h>
+#include <stars_ui.h>
 #include "menus.h"
 
 

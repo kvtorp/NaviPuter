@@ -5,6 +5,8 @@
 #ifndef NAVIPUTER_VECTOR_H
 #define NAVIPUTER_VECTOR_H
 
+#include <math.h>
+
 typedef struct {
     double x;
     double y;

@@ -2,7 +2,7 @@
 #include <calculations.h>
 #include <positions.h>
 
-#include "stars.h"
+#include "stars_calc.h"
 
 bool WizardBase::notifyCharacter(const char c) {
   parent->display();

@@ -1,0 +1,98 @@
+//
+// Created by kvtor on 01/11/2026.
+//
+
+#include <stars_base.h>
+#include <stars_calc.h>
+#include <stars_ui.h>
+#include <angles.h>
+
+
+
+
+const char *AlmanacBase::getBodyname(uint8_t b) {
+    const char * bodies[] = {
+        "Sol",
+        "Venus",
+        "BEAM",
+        "Earth",
+        "Moon",
+        "Mars",
+        "Jupiter",
+        "Saturn"
+    };
+
+    return bodies[b];
+}
+
+
+AlmanacBase::AlmanacBase(uint8_t b) : CalculationBase(getBodyname(b)) {
+    body = b;
+}
+
+void AlmanacBase::display() {
+    keys.setListener(this);
+    screen.clearScreen();
+    screen.canvas->println("Almanac");
+
+    compute_body();
+
+    screen.update();
+}
+
+void AlmanacBase::compute_body() {
+    observation_t observation;
+
+    step0_set_time_body(&observation, get_now(), body);
+
+    for (int i = 0; i < calculate_sky_position.length; i++) {
+        calculate_sky_position.bullets[i](&observation);
+        if (observation.state == observation.ERROR) {
+            screen.canvas->println("Error calculating position");
+            return;
+        }
+    }
+
+    if (observation.state != observation.COMPLETE) {
+        screen.canvas->println("State machine stuck");
+        return;
+    }
+
+    double latitude = rad2deg(asin(observation.step6.direction.z));
+    double longitude = rad2deg(atan2(observation.step6.direction.y, observation.step6.direction.x));
+
+    if (longitude < 0) {
+        longitude+= 360;
+    }
+
+    int degrees, hours, minutes;
+    double seconds;
+
+    longitude = longitude / 15;
+    hours = int(longitude);
+    longitude = longitude - hours;
+    longitude = longitude * 60;
+    minutes = int(longitude);
+    longitude = longitude - minutes;
+    seconds = longitude * 60;
+
+    screen.canvas->print(hours);
+    screen.canvas->print("h ");
+    screen.canvas->print(minutes);
+    screen.canvas->print(" ");
+    screen.canvas->println(seconds);
+
+    degrees = int(latitude);
+    latitude = abs(latitude) - abs(degrees);
+    latitude = latitude * 60;
+    minutes = int(latitude);
+    latitude = latitude - minutes;
+    seconds = latitude * 60;
+
+    screen.canvas->print(degrees);
+    screen.canvas->print("d ");
+    screen.canvas->print(minutes);
+    screen.canvas->print(" ");
+    screen.canvas->println(seconds);
+}
+

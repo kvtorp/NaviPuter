@@ -1,15 +1,12 @@
-//#include <FS.h>
-#include <SD.h>
-#include "stars.h"
-#include <angles.h>
-#include <persistence.h>
+//
+// Created by kvtor on 01/11/2026.
+//
 
-static const char *ASTRO_TOP_DIR PROGMEM = "/navi";
-static const char *ASTRO_SOLAR_SYSTEM_EPHEMERIS PROGMEM = "/navi/solar.bin";
-static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/navi/stars.bin";
-static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/navi/star-catalog.bin";
+#include <vector.h>
+#include "stars_base.h"
+#include "stars_persistence.h"
 
-static const uint32_t J2000 = 2451545;
+
 
 static timepoint_t now;
 
@@ -21,22 +18,14 @@ timepoint_t get_now() {
     return now;
 }
 
-StarCatalogueHeader catalogueHeader = StarCatalogueHeader();
-StarCatalogueRecord catalogueRecord = StarCatalogueRecord();
-StarPositionsHeader positionHeader = StarPositionsHeader();
-StarPositionsRecord positionsRecord = StarPositionsRecord();
-PlanetsHeader planetsHeader = PlanetsHeader();
-PlanetsRecord planetsRecord = PlanetsRecord();
-
-
 void compute_julian_date(timepoint_t *timepoint) {
     // """Given a proleptic Gregorian date, return a Julian day int."""
     // Stolen from jplephem
-    uint32_t january_february = timepoint->month < 3 ? 1 : 0;
-    uint32_t a = +1461 * (timepoint->year + 4800 - january_february) / 4;
-    uint32_t b = 367 * (timepoint->month - 2 + january_february * 12) / 12;
-    uint32_t c = (timepoint->year + 4900 - january_february) / 100;
-    uint32_t d = 3 * c / 4;
+    const uint32_t january_february = timepoint->month < 3 ? 1 : 0;
+    const uint32_t a = +1461 * (timepoint->year + 4800 - january_february) / 4;
+    const uint32_t b = 367 * (timepoint->month - 2 + january_february * 12) / 12;
+    const uint32_t c = (timepoint->year + 4900 - january_february) / 100;
+    const uint32_t d = 3 * c / 4;
 
     timepoint->julianDay = a + b - d - 32075 + timepoint->day - 1;
     timepoint->julianDateFraction = 0.5;
@@ -95,68 +84,6 @@ void evaluate_chebyshev(const double normalised_time, const float *coefficients,
     *speed = (b_position + normalised_time * b_velocity - b_velocity_previous) * time_scale;
 }
 
-bool load_solar_system_coefficients(uint8_t body, uint32_t julian_day, coefficient_set_t *coefficients) {
-    File planets = SD.open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, FILE_READ);
-
-    if (!planets) {
-        Serial.println("No planet positions");
-        return false;
-    }
-
-    if (!planetsHeader.read(planets)) {
-        planets.close();
-        Serial.println("Planets positions header could not be read");
-        return false;
-    }
-
-    if (planetsHeader.getFileType() != 1) {
-        planets.close();
-        Serial.println("Planet positions file is not a planet positions file");
-        return false;
-    }
-
-    uint32_t startDay = planetsHeader.getJulianStart();
-    uint16_t numberOfDays = planetsHeader.getNumDays();
-
-    if (julian_day < startDay || julian_day > startDay + numberOfDays - 1) {
-        planets.close();
-        Serial.println("Date outside file range");
-        return false;
-    }
-
-    planets.seek(
-        (PlanetsHeader::bufferLength +
-         body * numberOfDays * PlanetsRecord::bufferLength) +
-        (julian_day - startDay) * PlanetsRecord::bufferLength);
-
-    if (!planetsRecord.read(planets)) {
-        planets.close();
-        Serial.println("Unaligned read");
-        return false;
-    }
-
-    planets.close();
-
-    if (planetsRecord.getBodyIndex() != body) {
-        Serial.println("Wrong body read");
-        return false;
-    }
-
-    if (planetsRecord.getDayOffset() != julian_day - startDay) {
-        Serial.println("Wrong date read");
-        return false;
-    }
-
-    for (int i = 0; i <= CHEBYSHEV_DEGREE; i++) {
-        coefficients->xCoefficients[i] = planetsRecord.getXCoefficient(i);
-        coefficients->yCoefficients[i] = planetsRecord.getYCoefficient(i);
-        coefficients->zCoefficients[i] = planetsRecord.getZCoefficient(i);
-    }
-
-    return true;
-}
-
-
 void get_solar_vectors(const double normalised_time, const coefficient_set_t &coefficients, Vector3D *position,
                        Vector3D *velocity) {
     evaluate_chebyshev(normalised_time, coefficients.xCoefficients, &position->x, &velocity->x);
@@ -164,104 +91,135 @@ void get_solar_vectors(const double normalised_time, const coefficient_set_t &co
     evaluate_chebyshev(normalised_time, coefficients.zCoefficients, &position->z, &velocity->z);
 }
 
+
+bool load_solar_system_coefficients(uint8_t body, uint32_t julian_day, coefficient_set_t *coefficients) {
+    int planets = open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, O_RDONLY);
+
+    if (!planets) {
+        Serial.println("No planet positions");
+        return false;
+    }
+
+    PlanetsHeader header = PlanetsHeader(planets);
+    PlanetsRecord record = PlanetsRecord(planets, header);
+
+    header.read();
+
+    if (header.getState() != RecordState::Synced) {
+        close(planets);
+        Serial.println("Planets positions header could not be read");
+        return false;
+    }
+
+    if (header.getFileType() != 1) {
+        close(planets);
+        Serial.println("Planet positions file is not a planet positions file");
+        return false;
+    }
+
+    uint32_t startDay = header.getJulianStart();
+    uint16_t numberOfDays = header.getNumDays();
+
+    if (julian_day < startDay || julian_day > startDay + numberOfDays - 1) {
+        close(planets);
+        return false;
+    }
+
+    record.readRecord(body, julian_day - startDay);
+
+    if (record.getState() != RecordState::Synced) {
+        close(planets);
+        return false;
+    }
+
+    close(planets);
+
+    for (int i = 0; i <= CHEBYSHEV_DEGREE; i++) {
+        coefficients->xCoefficients[i] = record.getXCoefficient(i);
+        coefficients->yCoefficients[i] = record.getYCoefficient(i);
+        coefficients->zCoefficients[i] = record.getZCoefficient(i);
+    }
+
+    return true;
+}
+
+
 bool get_star_vector(uint8_t star, uint32_t year, uint32_t month, Vector3D *direction, double *distance) {
     if (!IS_STAR(star)) {
         Serial.println("Body is not a star");
         return false;
     }
 
-    File positions = SD.open(ASTRO_STAR_EPHEMERIS, FILE_READ);
+    int stars = open(ASTRO_STAR_EPHEMERIS, O_RDONLY);
 
-    if (!positions) {
+    if (!stars) {
         Serial.println("No star positions");
         return false;
     }
 
-    if (!positionHeader.read(positions)) {
-        positions.close();
-        Serial.println("Star positions header could not be read");
+    StarPositionsHeader header = StarPositionsHeader(stars);
+    StarPositionsRecord record = StarPositionsRecord(stars, header);
+
+    header.read();
+
+    if (header.getState() != RecordState::Synced) {
+        close(stars);
         return false;
     }
 
-    if (positionHeader.getFileType() != 3) {
-        positions.close();
+    if (header.getFileType() != 3) {
+        close(stars);
         Serial.println("Star positions file is not a star positions file");
         return false;
     }
 
-    const uint8_t numberOfStars = positionHeader.getNumStars();
-    const uint32_t startYear = positionHeader.getStartYear();
-    const uint8_t numberOfYears = positionHeader.getNumYears();
+    const uint8_t numberOfStars = header.getNumStars();
+    const uint32_t startYear = header.getStartYear();
+    const uint8_t numberOfYears = header.getNumYears();
 
     if (STAR_INDEX(star) >= numberOfStars) {
-        positions.close();
+        close(stars);
         Serial.println("Star not in position file");
         return false;
     }
 
     if (startYear > year) {
-        positions.close();
+        close(stars);
         Serial.println("Year before start of position file");
         return false;
     }
 
     if (year > startYear + numberOfYears - 2) {
-        positions.close();
-        Serial.println("Year not inside of position file");
+        close(stars);
+        Serial.println("Year after end of position file");
         return false;
     }
 
-    uint32_t i = STAR_INDEX(star);
-    uint32_t j = year - startYear;
-    positions.seek(
-        StarPositionsHeader::bufferLength +
-        i * numberOfYears * StarPositionsRecord::bufferLength +
-        j * StarPositionsRecord::bufferLength);
+    record.readRecord(star, year - startYear);
 
-    if (!positionsRecord.read(positions)) {
-        positions.close();
-        Serial.println("Star position record could not be read");
-        Serial.println(i);
-        Serial.println(j);
+    if (record.getState() != RecordState::Synced) {
+        close(stars);
+        Serial.println(star);
+        Serial.println(year);
         return false;
     }
 
-    if (i != positionsRecord.getStarIndex()) {
-        positions.close();
-        Serial.println("Star position read not aligned on star");
-        return false;
-    }
-    if (j != positionsRecord.getYearIndex()) {
-        positions.close();
-        Serial.println("Star position read not aligned on year");
-        return false;
-    }
+    Vector3D startDirection = {.x = record.getX(), .y = record.getY(), .z = record.getZ()};
+    *distance = record.getDistance();
 
-    Vector3D startDirection = {.x = positionsRecord.getX(), .y = positionsRecord.getY(), .z = positionsRecord.getZ()};
-    *distance = positionsRecord.getDistance();
+    record.reset();
+    record.readRecord(star, year - startYear + 1);
 
-    if (!positionsRecord.read(positions)) {
-        positions.close();
-        Serial.println("Star position record could not be read");
-        Serial.println(i);
-        Serial.println(j);
+    if (record.getState() != RecordState::Synced) {
+        close(stars);
+        Serial.println(star);
+        Serial.println(int(year + 1));
         return false;
     }
 
-    if (i != positionsRecord.getStarIndex()) {
-        positions.close();
-        Serial.println("Star position read not aligned on star");
-        return false;
-    }
-    if (j + 1 != positionsRecord.getYearIndex()) {
-        positions.close();
-        Serial.println("Star position read not aligned on year");
-        return false;
-    }
+    Vector3D endDirection = {.x = record.getX(), .y = record.getY(), .z = record.getZ()};
 
-    Vector3D endDirection = {.x = positionsRecord.getX(), .y = positionsRecord.getY(), .z = positionsRecord.getZ()};
-
-    positions.close();
+    close(stars);
 
     *direction = unit((13 - month) * startDirection + (month - 1) * endDirection);
 
@@ -518,92 +476,5 @@ void step7_apply_aberration(observation_t *observation) {
     observation->step6.direction = unit(observation->step5.direction + correction);
 
     observation->state = observation->COMPLETE;
-}
-
-
-const char *AlmanacBase::getBodyname(uint8_t b) {
-    const char * bodies[] = {
-        "Sol",
-        "Venus",
-        "BEAM",
-        "Earth",
-        "Moon",
-        "Mars",
-        "Jupiter",
-        "Saturn"
-    };
-
-    return bodies[b];
-}
-
-
-AlmanacBase::AlmanacBase(uint8_t b) : CalculationBase(getBodyname(b)) {
-    body = b;
-}
-
-void AlmanacBase::display() {
-    keys.setListener(this);
-    screen.clearScreen();
-    screen.canvas->println("Almanac");
-
-    compute_body();
-
-    screen.update();
-}
-
-void AlmanacBase::compute_body() {
-    observation_t observation;
-
-    step0_set_time_body(&observation, get_now(), body);
-
-    for (int i = 0; i < calculate_sky_position.length; i++) {
-        calculate_sky_position.bullets[i](&observation);
-        if (observation.state == observation.ERROR) {
-            screen.canvas->println("Error calculating position");
-            return;
-        }
-    }
-
-    if (observation.state != observation.COMPLETE) {
-        screen.canvas->println("State machine stuck");
-        return;
-    }
-
-    double latitude = rad2deg(asin(observation.step6.direction.z));
-    double longitude = rad2deg(atan2(observation.step6.direction.y, observation.step6.direction.x));
-
-    if (longitude < 0) {
-        longitude+= 360;
-    }
-
-    int degrees, hours, minutes;
-    double seconds;
-
-    longitude = longitude / 15;
-    hours = int(longitude);
-    longitude = longitude - hours;
-    longitude = longitude * 60;
-    minutes = int(longitude);
-    longitude = longitude - minutes;
-    seconds = longitude * 60;
-
-    screen.canvas->print(hours);
-    screen.canvas->print("h ");
-    screen.canvas->print(minutes);
-    screen.canvas->print(" ");
-    screen.canvas->println(seconds);
-
-    degrees = int(latitude);
-    latitude = abs(latitude) - abs(degrees);
-    latitude = latitude * 60;
-    minutes = int(latitude);
-    latitude = latitude - minutes;
-    seconds = latitude * 60;
-
-    screen.canvas->print(degrees);
-    screen.canvas->print("d ");
-    screen.canvas->print(minutes);
-    screen.canvas->print(" ");
-    screen.canvas->println(seconds);
 }
 
