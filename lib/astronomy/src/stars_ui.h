@@ -45,4 +45,25 @@ public:
 
 };
 
+
+class DisplayDate : public CalculationBase {
+public:
+    explicit DisplayDate()
+        : CalculationBase("Display Date") {
+    }
+
+    void display() override;
+};
+
+class DisplayTime : public CalculationBase {
+public:
+    explicit DisplayTime()
+        : CalculationBase("Display Time") {
+    }
+
+    void display() override;
+};
+
+
+
 #endif //NAVIPUTER_STARS_UI_H

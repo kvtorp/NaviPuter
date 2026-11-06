@@ -293,9 +293,7 @@ void TimeWizard::display() {
     break;
 
   case DONE:
-    Serial.println("B1");
     if (timeInput.set) {
-      Serial.println("B2");
       timepoint_t now = get_now();
       now.hour = timeInput.hours;
       now.minute = timeInput.minutes;

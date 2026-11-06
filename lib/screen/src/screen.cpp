@@ -224,9 +224,7 @@ void KeyboardInput::update() {
     }
 
     if (status.enter) {
-      Serial.println("C1");
         listener->notifyEnter();
-      Serial.println("C2");
     }
 
     for (char i: status.word) {
@@ -697,14 +695,8 @@ void DateInput::notifyDel() {
 
 
 void DateInput::notifyEnter() {
-    Serial.println("A1");
     set = keys.getInputAs3Ints(&year, &month, &day);
-    Serial.println("A2");
     keys.clearPrompt();
-    Serial.println("A3");
-    Serial.println(year);
-    Serial.println(month);
-    Serial.println(day);
 
     parent->display();
 }

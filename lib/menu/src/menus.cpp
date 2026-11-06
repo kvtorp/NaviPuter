@@ -1,4 +1,3 @@
-#include <stars.h>
 #include <wizards.h>
 #include <calculations.h>
 #include <stars_ui.h>
@@ -93,6 +92,8 @@ KeyboardListener* getRootMenu() {
   KeyboardListener *time = ortho->addSubMenu(new MenuBase("Time"));
   time->addSubMenu(new DateWizard());
   time->addSubMenu(new TimeWizard());
+  time->addSubMenu(new DisplayDate());
+  time->addSubMenu(new DisplayTime());
 
   KeyboardListener *almanac = ortho->addSubMenu(new MenuBase("Almanac"));
   almanac->addSubMenu(new AlmanacBase(0));

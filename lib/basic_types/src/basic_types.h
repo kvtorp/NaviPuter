@@ -7,9 +7,6 @@
 
 #include <stdint.h>
 
-constexpr double LIGHTSPEED = 299792.458; // km/s
-constexpr int CHEBYSHEV_DEGREE = 7; // Remember that a degree-N polynomial needs N+1 coefficients
-
 // In files, strings must be fixed-length to enable fixed-length records
 // 16 is chosen because it fits the cardputer screen
 // Is typable on the keyboard
@@ -66,6 +63,7 @@ typedef struct timepoint_t {
     double chebyshevTime = 0;
 } timepoint_t;
 
+enum class RecordState : uint8_t { Empty, New, Updated, Synced, Corrupt, OutOfBounds };
 
 
 #endif //NAVIPUTER_BASIC_TYPES_H

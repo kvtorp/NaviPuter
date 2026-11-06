@@ -1,0 +1,45 @@
+//
+// Created by kvtor on 05/11/2026.
+//
+
+#include "persistence.h"
+
+PersistenceRecord Persistence = PersistenceRecord();
+
+void setup_persistence() {
+    PersistenceHeader header = PersistenceHeader();
+
+    Serial.println("Persistence setup");
+
+    int fileDescriptor = access(PERSISTENCE_FILE, F_OK) == 0
+        ? open(PERSISTENCE_FILE, O_RDWR)                          // known to exist
+        : open(PERSISTENCE_FILE, O_RDWR | O_CREAT | O_EXCL);
+
+    if (fileDescriptor < 0) {
+        Serial.println("Failed to open existing persistence file for RW");
+        return;
+    }
+
+    header.setFileDescriptor(fileDescriptor);
+    Persistence.setFileDescriptor(fileDescriptor);
+    header.read();
+    Persistence.readAt(0);
+
+    if (header.getState() != RecordState::Synced || Persistence.getState() != RecordState::Synced) {
+        header.reset();
+        header.setFileType();
+        header.setVersion();
+        header.saveHeader();
+
+        Persistence.reset();
+        Persistence.setYear(0);
+        Persistence.saveRecord();
+    }
+
+    if (header.getState() != RecordState::Synced) {
+        Serial.println("Persistence header not OK");
+    }
+    if (Persistence.getState() != RecordState::Synced) {
+        Serial.println("Persistence record not OK");
+    }
+}

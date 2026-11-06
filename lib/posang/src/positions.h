@@ -21,34 +21,35 @@ public:
   PositionalData();
 
   void load();
+  void save();
 
-  void setOrigin(const position_coords p);
-  void setCalculatedOrigin(const position_coords p);
+  void setOrigin(position_coords p);
+  void setCalculatedOrigin(position_coords p);
   void clearOrigin();
 
-  void setDestination(const position_coords p);
-  void setCalculatedDestination(const position_coords p);
+  void setDestination(position_coords p);
+  void setCalculatedDestination(position_coords p);
   void clearDestination();
 
-  void setCourse(const double c);
-  void setCalculatedCourse(const double c);
+  void setCourse(double c);
+  void setCalculatedCourse(double c);
   void clearCourse();
 
-  void setDistance(const double d);
-  void setCalculatedDistance(const double d);
+  void setDistance(double d);
+  void setCalculatedDistance(double d);
   void clearDistance();
 
-  void setSpeed(const double s);
-  void setCalculatedSpeed(const double s);
+  void setSpeed(double s);
+  void setCalculatedSpeed(double s);
   void clearSpeed();
 
-  void setDuration(const double d);
-  void setCalculatedDuration(const double d);
+  void setDuration(double d);
+  void setCalculatedDuration(double d);
   void clearDuration();
 
-  void setOffsetDistance(const double od);
+  void setOffsetDistance(double od);
   void clearOffsetDistance();
-  void setOffsetDirection(const int od);
+  void setOffsetDirection(int od);
   void clearOffsetDirection();
 
   void clearCalculated();
@@ -67,11 +68,6 @@ private:
 
   void normaliseCourse();
 
-  void processLine();
-  void save();
-
-  provenance_option getProvenance(int i);
-  char provenanceToChar(provenance_option p);
 };
 
 

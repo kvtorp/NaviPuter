@@ -10,6 +10,10 @@
 #include <menus.h>
 #include <positions.h>
 
+#include <persistence.h>
+
+#include "stars_calc.h"
+
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39
 #define SD_SPI_MOSI_PIN 14
@@ -33,10 +37,7 @@ M5Canvas canvas(&M5Cardputer.Display);
 // card is mounted and (if you're copying big.bin over USB-MSC or
 // similar) after the copy has actually finished.
 
-#include <fcntl.h>
-#include <unistd.h>
 #include <sys/stat.h>
-#include <cerrno>
 
 static const char* RAW_PATH  = "/sd/big.bin";
 static const char* WRAP_PATH = "/big.bin";          // wrapper paths are root-relative
@@ -242,11 +243,13 @@ void setup() {
     WiFi.mode(WIFI_OFF);
 
     Serial.begin(115200);
+delay(3000);
 
     SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
     if (!SD.begin(SD_SPI_CS_PIN, SPI, 25000000)) {
         Serial.println("Card failed, or not present");
-    } else {
+    }
+    else {/*
         delay(10000);
         Serial.println("Card mounted");
         Serial.println("Testing big file seek");
@@ -254,13 +257,17 @@ void setup() {
         Serial.println("Testing random access");
         test_random_access();
 
-//        Positions.load();
+//        Positions.load(); */
     }
-
+    Serial.println("Starting init");
+    setup_persistence();
+    load_now();
+    Positions.load();
     screen.init(&canvas);
     KeyboardListener* root = getRootMenu();
     keys.setRootListener(root);
     root->display();
+    Serial.println("Init done");
 }
 
 void loop() {

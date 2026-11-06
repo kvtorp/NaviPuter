@@ -5,18 +5,46 @@
 #include <vector.h>
 #include "stars_base.h"
 #include "stars_persistence.h"
+#include "stars_calc.h"
 
 
 
 static timepoint_t now;
 
+void save_now() {
+    Persistence.setYear(now.year);
+    Persistence.setMonth(now.month);
+    Persistence.setDay(now.day);
+    Persistence.setHour(now.hour);
+    Persistence.setMinute(now.minute);
+    Persistence.setSecond(now.second);
+
+    Persistence.saveRecord();
+}
+
 void set_now(timepoint_t n) {
     now = n;
+    save_now();
 }
 
 timepoint_t get_now() {
     return now;
 }
+
+void load_now() {
+    if (Persistence.getState() != RecordState::Synced) {
+        return;
+    }
+
+    now.year = Persistence.getYear();
+    now.month = Persistence.getMonth();
+    now.day = Persistence.getDay();
+    now.hour = Persistence.getHour();
+    now.minute = Persistence.getMinute();
+    now.second = Persistence.getSecond();
+}
+
+
 
 void compute_julian_date(timepoint_t *timepoint) {
     // """Given a proleptic Gregorian date, return a Julian day int."""
@@ -92,152 +120,50 @@ void get_solar_vectors(const double normalised_time, const coefficient_set_t &co
 }
 
 
-bool load_solar_system_coefficients(uint8_t body, uint32_t julian_day, coefficient_set_t *coefficients) {
-    int planets = open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, O_RDONLY);
+bool load_solar_system_coefficients(uint8_t body, timepoint_t timepoint, coefficient_set_t *coefficients) {
+    coefficient_result result = {};
 
-    if (!planets) {
-        Serial.println("No planet positions");
-        return false;
-    }
+    solarSystemEphemeris.getCoefficients(body, timepoint, &result);
 
-    PlanetsHeader header = PlanetsHeader(planets);
-    PlanetsRecord record = PlanetsRecord(planets, header);
+    *coefficients = result.coefficients;
 
-    header.read();
-
-    if (header.getState() != RecordState::Synced) {
-        close(planets);
-        Serial.println("Planets positions header could not be read");
-        return false;
-    }
-
-    if (header.getFileType() != 1) {
-        close(planets);
-        Serial.println("Planet positions file is not a planet positions file");
-        return false;
-    }
-
-    uint32_t startDay = header.getJulianStart();
-    uint16_t numberOfDays = header.getNumDays();
-
-    if (julian_day < startDay || julian_day > startDay + numberOfDays - 1) {
-        close(planets);
-        return false;
-    }
-
-    record.readRecord(body, julian_day - startDay);
-
-    if (record.getState() != RecordState::Synced) {
-        close(planets);
-        return false;
-    }
-
-    close(planets);
-
-    for (int i = 0; i <= CHEBYSHEV_DEGREE; i++) {
-        coefficients->xCoefficients[i] = record.getXCoefficient(i);
-        coefficients->yCoefficients[i] = record.getYCoefficient(i);
-        coefficients->zCoefficients[i] = record.getZCoefficient(i);
-    }
-
-    return true;
+    return result.state == RecordState::Synced;
 }
 
 
-bool get_star_vector(uint8_t star, uint32_t year, uint32_t month, Vector3D *direction, double *distance) {
-    if (!IS_STAR(star)) {
-        Serial.println("Body is not a star");
+bool get_star_vector(const uint8_t star, timepoint_t timepoint, Vector3D *direction, double *distance) {
+    position_result first = {};
+    position_result last = {};
+
+    starPositions.begin();
+
+    first = starPositions.getPosition(star, timepoint.year);
+    last = starPositions.getPosition(star, timepoint.year + 1);
+
+    starPositions.end();
+
+    if (first.state != RecordState::Synced || last.state != RecordState::Synced) {
         return false;
     }
 
-    int stars = open(ASTRO_STAR_EPHEMERIS, O_RDONLY);
-
-    if (!stars) {
-        Serial.println("No star positions");
-        return false;
-    }
-
-    StarPositionsHeader header = StarPositionsHeader(stars);
-    StarPositionsRecord record = StarPositionsRecord(stars, header);
-
-    header.read();
-
-    if (header.getState() != RecordState::Synced) {
-        close(stars);
-        return false;
-    }
-
-    if (header.getFileType() != 3) {
-        close(stars);
-        Serial.println("Star positions file is not a star positions file");
-        return false;
-    }
-
-    const uint8_t numberOfStars = header.getNumStars();
-    const uint32_t startYear = header.getStartYear();
-    const uint8_t numberOfYears = header.getNumYears();
-
-    if (STAR_INDEX(star) >= numberOfStars) {
-        close(stars);
-        Serial.println("Star not in position file");
-        return false;
-    }
-
-    if (startYear > year) {
-        close(stars);
-        Serial.println("Year before start of position file");
-        return false;
-    }
-
-    if (year > startYear + numberOfYears - 2) {
-        close(stars);
-        Serial.println("Year after end of position file");
-        return false;
-    }
-
-    record.readRecord(star, year - startYear);
-
-    if (record.getState() != RecordState::Synced) {
-        close(stars);
-        Serial.println(star);
-        Serial.println(year);
-        return false;
-    }
-
-    Vector3D startDirection = {.x = record.getX(), .y = record.getY(), .z = record.getZ()};
-    *distance = record.getDistance();
-
-    record.reset();
-    record.readRecord(star, year - startYear + 1);
-
-    if (record.getState() != RecordState::Synced) {
-        close(stars);
-        Serial.println(star);
-        Serial.println(int(year + 1));
-        return false;
-    }
-
-    Vector3D endDirection = {.x = record.getX(), .y = record.getY(), .z = record.getZ()};
-
-    close(stars);
-
-    *direction = unit((13 - month) * startDirection + (month - 1) * endDirection);
+    *distance = first.distance;
+    *direction = unit((13 - timepoint.month) * first.direction + (timepoint.month - 1) * last.direction);
 
     return true;
 }
 
 
 void step0_set_time_body(observation_t *observation, const timepoint_t timepoint, const uint8_t body) {
-    if (observation->state != observation->NEW) {
+    if (observation->state != observation_t::NEW) {
         return;
     }
 
-    observation->state = observation->ERROR;
+    observation->state = observation_t::ERROR;
 
     if (!IS_SOLAR(body) && !IS_STAR(body)) {
         Serial.println("Neither planet nor star");
         observation->step0.body = SOLAR_INVALID;
-        observation->reason = observation->BAD_BODY;
+        observation->reason = observation_t::BAD_BODY;
         return;
     }
 
@@ -259,9 +185,11 @@ void step1_compute_earth(observation_t *observation) {
 
     observation->state = observation->ERROR;
 
+    solarSystemEphemeris.begin();
+
     const bool beam_coefficients_loaded = load_solar_system_coefficients(
         SOLAR_BEAM,
-        observation->step0.timepoint.julianDay,
+        observation->step0.timepoint,
         &observation->step1.beam);
 
     if (!beam_coefficients_loaded) {
@@ -272,7 +200,7 @@ void step1_compute_earth(observation_t *observation) {
 
     const bool earth_coefficients_loaded = load_solar_system_coefficients(
         SOLAR_EARTH,
-        observation->step0.timepoint.julianDay,
+        observation->step0.timepoint,
         &observation->step1.earth);
 
     if (!earth_coefficients_loaded) {
@@ -280,6 +208,8 @@ void step1_compute_earth(observation_t *observation) {
         Serial.println("No coefficients for earth");
         return;
     }
+
+    solarSystemEphemeris.end();
 
     Vector3D A = {.x = 0, .y = 0, .z = 0};
     Vector3D B = {.x = 0, .y = 0, .z = 0};
@@ -316,7 +246,7 @@ void step2_compute_solar(observation_t *observation) {
 
     const bool body_coefficients_loaded = load_solar_system_coefficients(
         observation->step0.body,
-        observation->step0.timepoint.julianDay,
+        observation->step0.timepoint,
         &observation->step2.body);
 
     if (!body_coefficients_loaded) {
@@ -391,22 +321,22 @@ void step4_get_ls_chebyshev(observation_t *observation) {
     if (NEEDS_BEAM(observation->step0.body)) {
         beam_coefficients_loaded = load_solar_system_coefficients(
             SOLAR_BEAM,
-            observation->step3.timepoint.julianDay,
+            observation->step3.timepoint,
             &observation->step4.beam);
     } else {
-        observation->step4.beam = {0, 0, 0, 0, 0, 0, 0, 0};
+        observation->step4.beam = coefficient_set_t{};
         beam_coefficients_loaded = true;
     }
 
     if (!beam_coefficients_loaded) {
         observation->reason = observation->FILE_ERROR;
-        Serial.println("No coefficients for BEAM");
+        Serial.println("No coefficients for BEAM 2");
         return;
     }
 
     const bool body_coefficients_loaded = load_solar_system_coefficients(
         observation->step0.body,
-        observation->step3.timepoint.julianDay,
+        observation->step3.timepoint,
         &observation->step4.body);
 
     if (!body_coefficients_loaded) {
@@ -454,7 +384,7 @@ void step6_compute_star_direction(observation_t *observation) {
 
     const bool star_loaded = get_star_vector(
         observation->step0.body,
-        observation->step0.timepoint.year, observation->step0.timepoint.month,
+        observation->step0.timepoint,
         &observation->step5.direction, &observation->step5.distance);
 
     if (!star_loaded) {

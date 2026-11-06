@@ -86,6 +86,8 @@ void LoxoCalculationBase::calculateLoxoCourseDist(bool verbose) {
             screen.printScalar(Positions.speed.value);
         }
     }
+
+    Positions.save();
 }
 
 
@@ -132,6 +134,8 @@ void LoxoCalculationBase::calculateLoxoDest(bool verbose) {
     longitudeDifference = Positions.distance.value * cos(angle) / (60 * averageLatitudeCosine);
     Positions.destination.position.longitude = Positions.origin.position.longitude + longitudeDifference;
 
+    Positions.save();
+
     if (verbose) {
         screen.canvas->println("Destination:");
         screen.printPosition(Positions.destination.position);
@@ -159,6 +163,7 @@ void LoxoCalculationBase::calculateCourseOffset(bool verbose) {
     }
 
     Positions.clearDestination();
+    Positions.save();
 }
 
 

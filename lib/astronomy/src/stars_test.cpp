@@ -8,11 +8,6 @@
 #include <Arduino.h>
 #include "angles.h"
 
-static const char *ASTRO_TOP_DIR PROGMEM = "/navi";
-static const char *ASTRO_SOLAR_SYSTEM_EPHEMERIS PROGMEM = "/navi/solar.bin";
-static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/navi/stars.bin";
-static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/navi/star-catalog.bin";
-
 void serial_dump_observation(const observation_t &observation) {
 
     Serial.println("Step 0");
@@ -163,21 +158,22 @@ void AlmanacTest::compute_body(const uint8_t body) {
 void CheckStarFiles::display() {
     int starCatalogue = open(ASTRO_STAR_CATALOGUE, O_RDONLY);
 
-    if (!starCatalogue) {
-        screen.canvas->println("No star catalogue");
-        screen.update();
-        return;
-    }
+    StarCatalogueHeader catalogueHeader = StarCatalogueHeader();
+    StarCatalogueRecord catalogueRecord = StarCatalogueRecord();
 
-    StarCatalogueHeader catalogueHeader = StarCatalogueHeader(starCatalogue);
-    StarCatalogueRecord catalogueRecord = StarCatalogueRecord(starCatalogue);
+    catalogueHeader.setFileDescriptor(starCatalogue);
+    catalogueRecord.setFileDescriptor(starCatalogue);
 
     keys.setListener(this);
     screen.clearScreen();
     screen.canvas->println("Star file health");
     screen.update();
 
-
+    if (starCatalogue < 0) {
+        screen.canvas->println("No star catalogue");
+        screen.update();
+        return;
+    }
 
     screen.canvas->println("Star catalogue found");
     screen.update();
@@ -226,14 +222,17 @@ void CheckStarFiles::display() {
     /*****************************/
     int starPositions = open(ASTRO_STAR_EPHEMERIS, O_RDONLY);
 
-    if (!starPositions) {
+    if (starPositions < 0) {
         screen.canvas->println("No star positions");
         screen.update();
         return;
     }
 
-    StarPositionsHeader positionHeader = StarPositionsHeader(starPositions);
-    StarPositionsRecord positionsRecord = StarPositionsRecord(starPositions, positionHeader);
+    StarPositionsHeader positionHeader = StarPositionsHeader();
+    StarPositionsRecord positionsRecord = StarPositionsRecord(positionHeader);
+
+    positionHeader.setFileDescriptor(starPositions);
+    positionsRecord.setFileDescriptor(starPositions);
 
     screen.canvas->println("Star positions found");
     screen.update();
@@ -262,6 +261,7 @@ void CheckStarFiles::display() {
 
     for (int i = 0; i < numberOfStars; i++) {
         for (int j = 0; j < numberOfYears; j++) {
+            positionsRecord.reset();
             positionsRecord.readRecord(STAR(i), j);
             if (positionsRecord.getState() != RecordState::Synced) {
                 close(starPositions);
@@ -284,14 +284,17 @@ void CheckStarFiles::display() {
 
     int planets = open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, O_RDONLY);
 
-    PlanetsHeader planetsHeader = PlanetsHeader(planets);
-    PlanetsRecord planetsRecord = PlanetsRecord(planets, planetsHeader);
-
-    if (!planets) {
+    if (planets < 0) {
         screen.canvas->println("No planet positions");
         screen.update();
         return;
     }
+
+    PlanetsHeader planetsHeader = PlanetsHeader();
+    PlanetsRecord planetsRecord = PlanetsRecord(planetsHeader);
+
+    planetsHeader.setFileDescriptor(planets);
+    planetsRecord.setFileDescriptor(planets);
 
     screen.canvas->println("Planet positions found");
     screen.update();
@@ -316,11 +319,8 @@ void CheckStarFiles::display() {
 
     uint32_t startDay = planetsHeader.getJulianStart();
     uint16_t numberOfDays = planetsHeader.getNumDays();
-    Serial.println(startDay);
-    Serial.println(numberOfDays);
 
     for (int i = 0; i < 8; i++) {
-        Serial.println(i);
         for (int j = 0; j < numberOfDays; j++) {
             planetsRecord.reset();
             planetsRecord.readRecord(i, j);
@@ -338,6 +338,7 @@ void CheckStarFiles::display() {
     screen.canvas->println("Planet positions file checked out");
     runtime = micros() - runtime;
     screen.canvas->println(runtime);
+    screen.update();
 
     close(planets);
 }

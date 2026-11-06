@@ -4,19 +4,17 @@
 
 #ifndef NAVIPUTER_STARS_PERSISTENCE_H
 #define NAVIPUTER_STARS_PERSISTENCE_H
+#include <stars_base.h>
 #include <persistence.h>
 
-static const char *ASTRO_TOP_DIR PROGMEM = "/navi";
-static const char *ASTRO_SOLAR_SYSTEM_EPHEMERIS PROGMEM = "/navi/solar.bin";
-static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/navi/stars.bin";
-static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/navi/star-catalog.bin";
+static const char *ASTRO_TOP_DIR PROGMEM = "/sd/navi";
+static const char *ASTRO_SOLAR_SYSTEM_EPHEMERIS PROGMEM = "/sd/navi/solar.bin";
+static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/sd/navi/stars.bin";
+static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/sd/navi/stars-catalog.bin";
 
 
 class StarCatalogueHeader : public HeaderRecord<4> {
 public:
-    explicit StarCatalogueHeader(const int fd)
-        : HeaderRecord(fd) {
-    }
 
     uint8_t getFileType() const {
         return getByte(0);
@@ -29,10 +27,6 @@ public:
 
 class StarCatalogueRecord : public LineRecord<19, StarCatalogueHeader::bufferLength> {
 public:
-
-    explicit StarCatalogueRecord(const int fd)
-        : LineRecord(fd) {
-    }
 
     uint8_t getStarIndex() {
         return getByte(0);
@@ -49,9 +43,6 @@ protected:
 
 class StarPositionsHeader : public HeaderRecord<9> {
 public:
-    explicit StarPositionsHeader(const int fd)
-        : HeaderRecord(fd) {
-    }
 
     uint8_t getFileType() const {
         return getByte(0);
@@ -72,15 +63,17 @@ public:
 
 class StarPositionsRecord : public LineRecord<20, StarPositionsHeader::bufferLength> {
 public:
-    explicit StarPositionsRecord(const int fd, StarPositionsHeader& header)
-        : LineRecord(fd) {
+    explicit StarPositionsRecord(StarPositionsHeader& header) : LineRecord() {
         this->header = &header;
     }
 
     void readRecord(uint8_t star, uint8_t yearIndex) {
+        Serial.print("Trying to read index ");
+        Serial.println(( STAR_INDEX(star) * header->getNumYears() + yearIndex ));
         this->readAt( STAR_INDEX(star) * header->getNumYears() + yearIndex );
 
         if (this->getState() != RecordState::Synced) {
+        Serial.println("Read did not go well");
             return;
         }
 
@@ -122,15 +115,12 @@ protected:
 
     StarPositionsHeader *header;
 
-    uint32_t getIndex() override { return getStarIndex(); }
+    uint32_t getIndex() override { return getStarIndex() * header->getNumYears() + getYearIndex(); }
 };
 
 
 class PlanetsHeader : public HeaderRecord<9> {
 public:
-    explicit PlanetsHeader(const int fd)
-        : HeaderRecord(fd) {
-    }
 
     uint8_t getFileType() {
         return getByte(0);
@@ -148,8 +138,7 @@ public:
 
 class PlanetsRecord : public LineRecord<101, PlanetsHeader::bufferLength> {
 public:
-    explicit PlanetsRecord(const int fd, PlanetsHeader& header)
-        : LineRecord(fd) {
+    explicit PlanetsRecord(PlanetsHeader& header) {
         this->header = &header;
     }
 
@@ -211,5 +200,44 @@ protected:
 };
 
 
+class SolarSystemEphemeris {
+public:
+    SolarSystemEphemeris();
+
+    void begin();
+    void end();
+
+    void getCoefficients(uint8_t body, const timepoint_t timepoint, coefficient_result *result);
+
+private:
+
+    PlanetsHeader header;
+    PlanetsRecord record;
+    RecordState state = RecordState::Empty;
+    int fileDescriptor = -1;
+
+};
+
+class StarPositions {
+public:
+    StarPositions();
+
+    void begin();
+    void end();
+
+    position_result getPosition(uint8_t star, uint32_t year);
+
+private:
+
+    StarPositionsHeader header;
+    StarPositionsRecord record;
+    RecordState state = RecordState::Empty;
+    int fileDescriptor = -1;
+
+};
+
+
+extern SolarSystemEphemeris solarSystemEphemeris;
+extern  StarPositions starPositions;
 
 #endif

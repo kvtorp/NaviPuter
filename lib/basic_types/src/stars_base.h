@@ -30,13 +30,16 @@ constexpr bool NEEDS_BEAM(const uint8_t id) { return id == SOLAR_MOON || id == S
 constexpr uint8_t STAR_INDEX(const uint8_t id) { return IS_STAR(id) ? id - STAR_BIT : STAR_INVALID; }
 constexpr uint8_t SOLAR_INDEX(const uint8_t id) { return IS_SOLAR(id) ? id : SOLAR_INVALID; }
 
-static const uint32_t J2000 = 2451545;
+static constexpr uint32_t J2000 = 2451545; // Julian days until 2000-01-01 12:00:00 UTC
+constexpr double LIGHTSPEED = 299792.458; // km/s
+constexpr int CHEBYSHEV_DEGREE = 7; // Remember that a degree-N polynomial needs N+1 coefficients
 
 
-typedef struct {
-    float xCoefficients[CHEBYSHEV_DEGREE + 1];
-    float yCoefficients[CHEBYSHEV_DEGREE + 1];
-    float zCoefficients[CHEBYSHEV_DEGREE + 1];
+
+typedef struct coefficient_set_t {
+    float xCoefficients[CHEBYSHEV_DEGREE + 1] = {};
+    float yCoefficients[CHEBYSHEV_DEGREE + 1] = {};
+    float zCoefficients[CHEBYSHEV_DEGREE + 1] = {};
 } coefficient_set_t;
 
 
@@ -48,13 +51,13 @@ typedef struct observation_t {
         timepoint_t timepoint;
     } step0;
     struct {
-        coefficient_set_t beam = {0, 0, 0, 0, 0, 0, 0, 0};
-        coefficient_set_t earth = {0, 0, 0, 0, 0, 0, 0, 0};
+        coefficient_set_t beam = {};
+        coefficient_set_t earth = {};
         Vector3D earthPosition = { 0, 0, 0};
         Vector3D earthVelocity = { 0, 0, 0};
     } step1;
     struct {
-        coefficient_set_t body = {0, 0, 0, 0, 0, 0, 0, 0};
+        coefficient_set_t body = {};
         Vector3D preLightPosition = { 0, 0, 0};
         double distance = 0;
     } step2;
@@ -62,8 +65,8 @@ typedef struct observation_t {
         timepoint_t timepoint;
     } step3;
     struct {
-        coefficient_set_t beam = {0, 0, 0, 0, 0, 0, 0, 0};
-        coefficient_set_t body = {0, 0, 0, 0, 0, 0, 0, 0};
+        coefficient_set_t beam = {};
+        coefficient_set_t body = {};
     } step4;
     struct {
         Vector3D position = { 0, 0, 0};
@@ -81,6 +84,17 @@ typedef struct {
     const int length;
     const edge_function bullets[10];
 } magazine_t;
+
+typedef struct coefficient_result {
+    coefficient_set_t coefficients = {};
+    RecordState state = RecordState::Empty;
+} coefficient_result;
+
+typedef struct position_result {
+    Vector3D direction = {};
+    double distance = 0;
+    RecordState state = RecordState::Empty;
+} vector_result;
 
 
 #endif //NAVIPUTER_STARS_BASE_H

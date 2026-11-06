@@ -8,6 +8,8 @@
 #include <unistd.h>
 #include <basic_types.h>
 
+static const char *PERSISTENCE_FILE PROGMEM = "/sd/navi/persist.bin";
+
 class UbxChecksum {
 public:
     void reset();
@@ -23,16 +25,13 @@ public:
 };
 
 
-enum class RecordState : uint8_t { Empty, New, Updated, Synced, Corrupt};
-
 template<size_t SIZE, size_t HEADER_SIZE>
 class FileRecord {
 public:
     virtual ~FileRecord() = default;
 
-    explicit FileRecord(const int fd) {
+    void setFileDescriptor(const int fd) {
         fileDescriptor = fd;
-        state = RecordState::Empty;
     }
 
     RecordState getState() const {
@@ -48,6 +47,8 @@ public:
         }
 
         if ( lseek(fileDescriptor, position, SEEK_SET) != position ) {
+            Serial.print("Could not go to position ");
+            Serial.println(position);
             state = RecordState::Corrupt;
             return;
         }
@@ -58,7 +59,8 @@ public:
             return;
         }
 
-        if (position != getIndex()) {
+        if (index != getIndex()) {
+            Serial.print("Index mismatch");
             state = RecordState::Corrupt;
             return;
         }
@@ -107,7 +109,7 @@ public:
 protected:
 
     UbxChecksum checksum = UbxChecksum();
-    int fileDescriptor;
+    int fileDescriptor = -1;
     uint8_t buffer[SIZE] = {};
     RecordState state = RecordState::Empty;
 
@@ -188,7 +190,7 @@ protected:
 
     void setFloat(const size_t index, const float f) { setField<float>(index, f); }
     void setDouble(const size_t index, const double d) { setField<double>(index, d); }
-    void setByte(const size_t index, const uint8_t b) { setField<uint8_t>(index, b); }
+    void setByte(const size_t index, const uint8_t b)  { setField<uint8_t>(index, b); }
     void setShort(const size_t index, const uint16_t s) { setField<uint16_t>(index, s); }
     void setInteger(const size_t index, const uint32_t i) { setField<uint32_t>(index, i); }
     void set24BitInteger(const size_t index, const uint32_t i24) {
@@ -250,7 +252,7 @@ protected:
         state = ( state == RecordState::New ? RecordState::New : RecordState::Updated );
     }
 
-    off_t getFilePosition() const {
+    off_t getFilePosition() {
         const size_t position = getIndex() * bufferLength + headerLength;
 
         return position;
@@ -293,7 +295,6 @@ protected:
 
         if ( fsync(fileDescriptor) != 0) {
             Serial.println("Sync ambiguous");
-            return;
         }
 
         state = RecordState::Synced;
@@ -309,8 +310,6 @@ protected:
 template<size_t SIZE>
 class HeaderRecord : public FileRecord<SIZE, 0> {
 public:
-    explicit HeaderRecord(const int fd) : FileRecord<SIZE, 0>(fd) {
-    }
 
     void read() {
         if (this->state != RecordState::Empty) {
@@ -336,13 +335,258 @@ protected:
 
 template<size_t SIZE, size_t HEADER_SIZE>
 class LineRecord : public FileRecord<SIZE, HEADER_SIZE> {
-public:
-    explicit LineRecord(const int fd) : FileRecord<SIZE, HEADER_SIZE>(fd) {
-    }
 
 protected:
     uint32_t getIndex() override = 0;
 };
+
+/***
+ * Header:
+ * File type 1 byte
+ * Version 2 bytes
+ * Checksum 2 bytes
+ */
+
+class PersistenceHeader : public HeaderRecord<5> {
+public:
+
+    uint8_t getFileType() const {
+        return getByte(0);
+    }
+    void setFileType() {
+        updateByte(0, 10);
+    }
+
+    uint16_t getVersion() const {
+        return getShort(1);
+    }
+    void setVersion() {
+        updateShort(1, 1);
+    }
+
+    void saveHeader() {
+        save();
+    }
+};
+
+/***
+ * Record (singular):
+ * Time
+ * Hour 1 byte
+ * Minute 1 byte
+ * Second 1 byte
+ * Date
+ * Year 2 bytes
+ * Month 1 byte
+ * Day 1 byte
+ *
+ * Loxodromic data
+ * Origin
+ * Longitude 8 bytes
+ * Latitude 8 bytes
+ * Provenance 1 byte
+ * Destination
+ * Longitude 8 bytes
+ * Latitude 8 bytes
+ * Provenance 1 byte
+* Course 8 bytes
+ * Provenance 1 byte
+* Distance 8 bytes
+ * Provenance 1 byte
+* Speed 8 bytes
+ * Provenance 1 byte
+ * Duration 8 bytes
+ * Provenance 1 byte
+ * Odometer 8 bytes
+ *
+ *
+ *
+ *
+ * Checksum 2 bytes
+ */
+
+class PersistenceRecord : public LineRecord<87, PersistenceHeader::bufferLength> {
+public:
+
+    void saveRecord() {
+        save();
+
+    }
+
+    uint8_t getHour() const {
+        return getByte(0);
+    }
+    void setHour(uint8_t hour) {
+        updateByte(0, hour);
+    }
+
+    uint8_t getMinute() const {
+        return getByte(1);
+    }
+    void setMinute(uint8_t minute) {
+        updateByte(1, minute);
+    }
+
+    uint8_t getSecond() const {
+        return getByte(2);
+    }
+    void setSecond(uint8_t second) {
+        updateByte(2, second);
+    }
+
+    uint16_t getYear() const {
+        return getShort(3);
+    }
+    void setYear(uint16_t year) {
+        updateShort(3, year);
+    }
+
+    uint8_t getMonth() const {
+        return getByte(5);
+    }
+    void setMonth(uint8_t month) {
+        updateByte(5, month);
+    }
+
+    uint8_t getDay() const {
+        return getByte(6);
+    }
+    void setDay(uint8_t day) {
+        updateByte(6, day);
+    }
+
+/**
+ * Loxodromic data
+ * Origin
+ * Longitude 8 bytes
+ * Latitude 8 bytes
+ * Provenance 1 byte
+ * Destination
+ * Longitude 8 bytes
+ * Latitude 8 bytes
+ * Provenance 1 byte
+ * */
+
+    double getOriginLongitude() const {
+        return getDouble(7);
+    }
+    void setOriginLongitude(double lon) {
+        updateDouble(7, lon);
+    }
+    double getOriginLatitude() const {
+        return getDouble(15);
+    }
+    void setOriginLatitude(double lat) {
+        updateDouble(15, lat);
+    }
+    provenance_option getOriginProvenance() const {
+        return provenance_option(getByte(23));
+    }
+    void setOriginProvenance(provenance_option provenance) {
+        updateByte(23, provenance);
+    }
+
+    double getDestinationLongitude() const {
+        return getDouble(24);
+    }
+    void setDestinationLongitude(double lon) {
+        updateDouble(24, lon);
+    }
+    double getDestinationLatitude() const {
+        return getDouble(32);
+    }
+    void setDestinationLatitude(double lat) {
+        updateDouble(32, lat);
+    }
+    provenance_option getDestinationProvenance() const {
+        return provenance_option(getByte(40));
+    }
+    void setDestinationProvenance(provenance_option provenance) {
+        updateByte(40, provenance);
+    }
+
+    /**
+     * Course 8 bytes
+     * Provenance 1 byte
+     * Distance 8 bytes
+     * Provenance 1 byte
+     * Speed 8 bytes
+     * Provenance 1 byte
+     * Duration 8 bytes
+     * Provenance 1 byte
+     * Odometer 8 bytes
+     **/
+
+    double getCourse() const {
+        return getDouble(41);
+    }
+    void setCourse(double course) {
+        updateDouble(41, course);
+    }
+    provenance_option getCourseProvenance() const {
+        return provenance_option(getByte(49));
+    }
+    void setCourseProvenance(provenance_option provenance) {
+        updateByte(49, provenance);
+    }
+
+    double getDistance() const {
+        return getDouble(50);
+    }
+    void setDistance(double distance) {
+        updateDouble(50, distance);
+    }
+    provenance_option getDistanceProvenance() const {
+        return provenance_option(getByte(58));
+    }
+    void setDistanceProvenance(provenance_option provenance) {
+        updateByte(58, provenance);
+    }
+
+    double getSpeed() const {
+        return getDouble(59);
+    }
+    void setSpeed(double speed) {
+        updateDouble(59, speed);
+    }
+    provenance_option getSpeedProvenance() const {
+        return provenance_option(getByte(67));
+    }
+    void setSpeedProvenance(provenance_option provenance) {
+        updateByte(67, provenance);
+    }
+
+    double getDuration() const {
+        return getDouble(68);
+    }
+    void setDuration(double duration) {
+        updateDouble(68, duration);
+    }
+    provenance_option getDurationProvenance() const {
+        return provenance_option(getByte(76));
+    }
+    void setDurationProvenance(provenance_option provenance) {
+        updateByte(76, provenance);
+    }
+
+    double getOdometer() const {
+        return getDouble(77);
+    }
+    void setOdometer(double odo) {
+        updateDouble(77, odo);
+    }
+
+
+protected:
+
+    uint32_t getIndex() override { return 0; }
+};
+
+void setup_persistence();
+
+extern PersistenceRecord Persistence;
+
+
 
 
 #endif //NAVIPUTER_PERSISTENCE_H

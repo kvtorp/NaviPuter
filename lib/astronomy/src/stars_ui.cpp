@@ -96,3 +96,19 @@ void AlmanacBase::compute_body() {
     screen.canvas->println(seconds);
 }
 
+void DisplayDate::display() {
+    screen.message.setMessage("Date:");
+    screen.message.setDate(get_now());
+
+    screen.message.setParent(this->parent);
+    screen.message.display();
+}
+
+void DisplayTime::display() {
+    screen.message.setMessage("Time:");
+    screen.message.setTime(get_now());
+
+    screen.message.setParent(this->parent);
+    screen.message.display();
+}
+
