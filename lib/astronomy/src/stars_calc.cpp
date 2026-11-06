@@ -121,12 +121,16 @@ void get_solar_vectors(const double normalised_time, const coefficient_set_t &co
 
 
 bool load_solar_system_coefficients(uint8_t body, timepoint_t timepoint, coefficient_set_t *coefficients) {
+    Serial.println("LC00");
     coefficient_result result = {};
 
+    Serial.println("LC01");
     solarSystemEphemeris.getCoefficients(body, timepoint, &result);
 
+    Serial.println("LC02");
     *coefficients = result.coefficients;
 
+    Serial.println("LC03");
     return result.state == RecordState::Synced;
 }
 
@@ -179,58 +183,80 @@ void step0_set_time_body(observation_t *observation, const timepoint_t timepoint
 }
 
 void step1_compute_earth(observation_t *observation) {
+    Serial.println("CE00");
+
     if (observation->state != observation->TIME_BODY_SET) {
+    Serial.println("CE01");
         return;
     }
 
+    Serial.println("CE02");
     observation->state = observation->ERROR;
 
+    Serial.println("CE03");
     solarSystemEphemeris.begin();
 
+    Serial.println("CE04");
     const bool beam_coefficients_loaded = load_solar_system_coefficients(
         SOLAR_BEAM,
         observation->step0.timepoint,
         &observation->step1.beam);
 
+    Serial.println("CE05");
+
     if (!beam_coefficients_loaded) {
+    Serial.println("CE06");
         observation->reason = observation->FILE_ERROR;
         Serial.println("No coefficients for BEAM");
         return;
     }
 
+    Serial.println("CE07");
     const bool earth_coefficients_loaded = load_solar_system_coefficients(
         SOLAR_EARTH,
         observation->step0.timepoint,
         &observation->step1.earth);
 
+    Serial.println("CE08");
     if (!earth_coefficients_loaded) {
+    Serial.println("CE09");
         observation->reason = observation->FILE_ERROR;
         Serial.println("No coefficients for earth");
         return;
     }
+    Serial.println("CE10");
 
     solarSystemEphemeris.end();
+
+    Serial.println("CE11");
 
     Vector3D A = {.x = 0, .y = 0, .z = 0};
     Vector3D B = {.x = 0, .y = 0, .z = 0};
     Vector3D V1 = {.x = 0, .y = 0, .z = 0};
     Vector3D V2 = {.x = 0, .y = 0, .z = 0};
 
+    Serial.println("CE12");
     get_solar_vectors(
         observation->step0.timepoint.chebyshevTime,
         observation->step1.beam,
         &A, &V1);
+    Serial.println("CE13");
     get_solar_vectors(
         observation->step0.timepoint.chebyshevTime,
         observation->step1.earth,
         &B, &V2);
 
+    Serial.println("CE14");
     observation->step1.earthPosition = A + B;
+    Serial.println("CE15");
     observation->step1.earthVelocity = V1 + V2;
 
+    Serial.println("CE16");
 
     observation->state =
-            IS_STAR(observation->step0.body) ? observation->BODY_IS_STAR : observation->BODY_IS_SOLAR;
+            IS_STAR(observation->step0.body) ? observation_t::BODY_IS_STAR : observation_t::BODY_IS_SOLAR;
+    Serial.println("CE17");
+
 }
 
 void step2_compute_solar(observation_t *observation) {

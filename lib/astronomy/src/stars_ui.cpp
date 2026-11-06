@@ -35,6 +35,7 @@ void AlmanacBase::display() {
     screen.clearScreen();
     screen.canvas->println("Almanac");
 
+    Serial.println("Compute body");
     compute_body();
 
     screen.update();
@@ -43,31 +44,42 @@ void AlmanacBase::display() {
 void AlmanacBase::compute_body() {
     observation_t observation;
 
+    Serial.println("Step 0");
     step0_set_time_body(&observation, get_now(), body);
 
     for (int i = 0; i < calculate_sky_position.length; i++) {
+    Serial.println(R"(Step )" + i);
         calculate_sky_position.bullets[i](&observation);
         if (observation.state == observation.ERROR) {
+            Serial.println("Error calculating position");
             screen.canvas->println("Error calculating position");
             return;
         }
     }
 
     if (observation.state != observation.COMPLETE) {
+        Serial.println("State machine stuck");
         screen.canvas->println("State machine stuck");
         return;
     }
 
+    Serial.println("Steps stepped");
+    Serial.println("Preparing output");
+    Serial.println("O0");
+
     double latitude = rad2deg(asin(observation.step6.direction.z));
+    Serial.println("O1");
     double longitude = rad2deg(atan2(observation.step6.direction.y, observation.step6.direction.x));
 
     if (longitude < 0) {
+    Serial.println("O2");
         longitude+= 360;
     }
 
     int degrees, hours, minutes;
     double seconds;
 
+    Serial.println("O3");
     longitude = longitude / 15;
     hours = int(longitude);
     longitude = longitude - hours;
@@ -82,6 +94,7 @@ void AlmanacBase::compute_body() {
     screen.canvas->print(" ");
     screen.canvas->println(seconds);
 
+    Serial.println("O4");
     degrees = int(latitude);
     latitude = abs(latitude) - abs(degrees);
     latitude = latitude * 60;
