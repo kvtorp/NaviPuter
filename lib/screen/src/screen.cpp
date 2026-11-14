@@ -248,8 +248,9 @@ void KeyboardInput::update() {
         }
     }
 
-    if (promptUpdated)
+    if (promptUpdated) {
         prompt();
+    }
 }
 
 void KeyboardInput::clearPrompt() {

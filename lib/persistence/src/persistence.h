@@ -69,41 +69,30 @@ public:
     void readNext() {
         size_t totalBytesRead = 0;
 
-        Serial.println("RN0");
-
         if (state != RecordState::Empty) {
             Serial.println("Wrong state for read");
             return;
         }
-        Serial.println("RN1");
 
         state = RecordState::Corrupt;
-        Serial.println("RN2");
 
         while (totalBytesRead < bufferLength) {
-        Serial.println("RN3");
             ssize_t readBytes = read(fileDescriptor, (buffer + totalBytesRead), bufferLength - totalBytesRead);
-            Serial.println("RN4");
 
             if (readBytes <= 0) {
                 Serial.println("File read error");
                 return;
             }
-            Serial.println("RN5");
 
             totalBytesRead = totalBytesRead + readBytes;
-        Serial.println("RN6");
         }
 
-        Serial.println("RN7");
         computeChecksum();
 
-        Serial.println("RN8");
         if (!checksum.check(buffer[bufferLength - 2], buffer[bufferLength - 1])) {
             Serial.println("Checksum did not check");
             return;
         }
-        Serial.println("RN9");
 
         state = RecordState::Synced;
     }
@@ -145,10 +134,11 @@ protected:
 
     template<typename T>
     void setField(size_t index, const T value) {
+        /*
         if (state != RecordState::Empty && state != RecordState::New) {
             Serial.println("Wrong state for setField");
             return;
-        }
+        }*/
 
         if (index + sizeof(T) + 2 > bufferLength) {
             Serial.println("Trying to set value beyond end of buffer");
@@ -162,10 +152,10 @@ protected:
 
     template<typename T>
     void updateField(size_t index, const T value) {
-        if (state != RecordState::New && state != RecordState::Updated && state != RecordState::Synced) {
+        /* if (state != RecordState::New && state != RecordState::Updated && state != RecordState::Synced) {
             Serial.println("Wrong state for updateField");
             return;
-        }
+        } */
 
         if (index + sizeof(T) + 2 > bufferLength) {
             Serial.println("Trying to update value beyond end of buffer");
@@ -312,11 +302,8 @@ protected:
     }
 
     void computeChecksum() {
-        Serial.println("CC0");
         checksum.reset();
-        Serial.println("CC1");
         checksum.update(buffer, bufferLength - 2);
-        Serial.println("CC2");
     }
 
 };
@@ -326,29 +313,21 @@ class HeaderRecord : public FileRecord<SIZE, 0> {
 public:
 
     void read() {
-        Serial.println("R0");
         if (this->state != RecordState::Empty) {
             Serial.println("Wrong state for read");
             return;
         }
 
-        Serial.println("R1");
-
         if ( lseek(this->fileDescriptor, 0, SEEK_SET) != 0 ) {
-        Serial.println("R2");
             this->state = RecordState::Corrupt;
             return;
         }
 
-        Serial.println("R3");
         this->readNext();
 
-        Serial.println("R4");
         if (this->state != RecordState::Synced) {
-        Serial.println("R5");
             return;
         }
-        Serial.println("R6");
     }
 
 protected:
@@ -607,6 +586,8 @@ protected:
 void setup_persistence();
 
 extern PersistenceRecord Persistence;
+
+
 
 
 

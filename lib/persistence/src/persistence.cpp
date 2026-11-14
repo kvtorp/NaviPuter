@@ -16,7 +16,7 @@ void setup_persistence() {
         : open(PERSISTENCE_FILE, O_RDWR | O_CREAT | O_EXCL);
 
     if (fileDescriptor < 0) {
-        Serial.println("Failed to open existing persistence file for RW");
+        Serial.println("Failed to open persistence file for RW");
         return;
     }
 

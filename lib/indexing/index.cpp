@@ -1,3 +1,450 @@
 //
 // Created by kvtor on 24/09/2026.
 //
+#include "index.h"
+
+Index::Index(const char *fn) {
+    fileName = fn;
+}
+
+
+void Index::makeNextVertex(uint8_t edge) {
+    nextVertex.reset();
+    nextVertex.setVertexIndex(header.getVertexCount());
+    nextVertex.setParent(vertex.getVertexIndex());
+    nextVertex.saveVertex();
+
+    if (nextVertex.getState() != RecordState::Synced) {
+        Serial.println("Could not add vertex");
+        return;
+    }
+
+    header.incrementVertexCount();
+    if (header.getState() != RecordState::Synced) {
+        Serial.println("Could not increment vertex count");
+        return;
+    }
+
+    vertex.setNext(edge, nextVertex.getVertexIndex());
+    if (vertex.getState() != RecordState::Synced) {
+        Serial.println("Could not update edge in parent vertex");
+        return;
+    }
+}
+
+void Index::initialise() {
+    fileDescriptor = access(fileName, F_OK) == 0
+                         ? open(fileName, O_RDWR) // known to exist
+                         : open(fileName, O_RDWR | O_CREAT | O_EXCL);
+
+    if (fileDescriptor < 0) {
+        state = RecordState::Corrupt;
+        Serial.println("Failed to open index file for RW");
+        return;
+    }
+
+    header.setFileDescriptor(fileDescriptor);
+    nextVertex.setFileDescriptor(fileDescriptor);
+
+    header.read();
+    nextVertex.readAt(0);
+
+    if (header.getState() != RecordState::Synced || Persistence.getState() != RecordState::Synced) {
+        Serial.println("Index file did not load cleanly, building it");
+
+        header.reset();
+        header.setFileType();
+        header.incrementVertexCount();
+
+        nextVertex.reset();
+        nextVertex.setVertexIndex(0);
+        nextVertex.setParent(0);
+        nextVertex.saveVertex();
+
+        fsync(fileDescriptor);
+    }
+
+    close(fileDescriptor);
+
+    if (header.getState() != RecordState::Synced) {
+        state = RecordState::Corrupt;
+        Serial.println("Index header not OK");
+    } else {
+    }
+    if (nextVertex.getState() != RecordState::Synced) {
+        state = RecordState::Corrupt;
+        Serial.println("Index record not OK");
+    } else {
+    }
+
+    state = RecordState::Synced;
+}
+
+
+lookup_seq Index::sanitise(file_string input) {
+    lookup_seq result = {};
+
+    for (int i = 0; i < 16 && input.buffer[i] != 0; i++) {
+        if (isLegalCharacter(input.buffer[i])) {
+            result.buffer[result.length] = getIndexEdge(input.buffer[i]);
+            result.length++;
+        }
+    }
+
+    return result;
+}
+
+index_result_t Index::lookup(file_string in) {
+    return lookup(sanitise(in));
+}
+
+index_result_t Index::lookup(lookup_seq in) {
+    index_result_t result = {};
+
+    openFile();
+    result = wrapLookup(in);
+    closeFile();
+
+    return result;
+}
+
+index_result_t Index::wrapLookup(lookup_seq in) {
+    index_result_t result = {};
+
+    vertex.reset();
+    vertex.readAt(0);
+
+    for (int i = 0; i < in.length; i++) {
+        uint32_t next = vertex.getNext(in.buffer[i]);
+
+        if (next == 0) {
+            // Not found, return the still-empty result
+            return result;
+        }
+
+        vertex.reset();
+        vertex.readAt(next);
+    }
+
+    if (vertex.isResult()) {
+        result.count = 1;
+        result.results[0] = vertex.getValue();
+
+        // Was that it?
+        if (vertex.getEdgeCount() == 0) {
+            return result;
+        }
+    }
+
+    // Take the first vertex with multiple outbound edges and create hit list from that
+    // First follow the string of single-edge vertices if they exist, registering any hits along the way
+    while (vertex.getEdgeCount() == 1 && result.count < 6) {
+        for (int i = 0; i < INDEX_MAX_EDGES && result.count < 6; i++) {
+            uint32_t next = vertex.getNext(i);
+
+            if (next > 0) {
+                vertex.reset();
+                vertex.readAt(next);
+
+                if (vertex.isResult()) {
+                    result.results[result.count] = vertex.getValue();
+                    result.count++;
+                }
+
+                break;
+            }
+        }
+    }
+
+    // Did we stop because all result slots got filled, then stop
+    if (result.count == 6) {
+        return result;
+    }
+    // Did we stop because we hid the bottom, then stop
+    if (vertex.getEdgeCount() == 0) {
+        return result;
+    }
+
+    // That leaves
+    for (int i = 0; i < INDEX_MAX_EDGES && result.count < 6; i++) {
+        uint32_t next = vertex.getNext(i);
+
+        if (next == 0) {
+            continue;
+        }
+
+        findFirstMatch(next, &result);
+    }
+
+    return result;
+}
+
+
+bool Index::exists(file_string in) {
+    return exists(sanitise(in));
+}
+
+bool Index::exists(lookup_seq in) {
+    bool result = false;
+
+    openFile();
+    result = wrapExists(in);
+    closeFile();
+
+    return result;
+}
+
+bool Index::wrapExists(lookup_seq in) {
+    vertex.reset();
+    vertex.readAt(0);
+
+    for (int i = 0; i < in.length; i++) {
+        uint32_t next = vertex.getNext(in.buffer[i]);
+
+        if (next == 0) {
+            // Not found
+            return false;
+        }
+
+        vertex.reset();
+        vertex.readAt(next);
+    }
+
+    return vertex.getFlags() & 1;
+}
+
+void Index::add(file_string in, uint32_t value) {
+    add(sanitise(in), value);
+}
+
+void Index::add(lookup_seq in, uint32_t value) {
+//    openFile(true);
+    wrapAdd(in, value);
+//    closeFile();
+}
+
+void Index::wrapAdd(lookup_seq in, uint32_t value) {
+
+    vertex.reset();
+    vertex.readAt(0);
+
+    for (int i = 0; i < in.length; i++) {
+        if (vertex.getState() != RecordState::Synced) {
+            return;
+        }
+
+        uint32_t next = vertex.getNext(in.buffer[i]);
+
+        if (next == 0) {
+            makeNextVertex(in.buffer[i]);
+
+            if (nextVertex.getState() != RecordState::Synced) {
+                return;
+            }
+
+            next = nextVertex.getVertexIndex();
+        }
+
+        vertex.reset();
+        vertex.readAt(next);
+    }
+
+    if (vertex.getState() != RecordState::Synced) {
+        return;
+    }
+
+    vertex.setValue(value);
+}
+
+
+bool Index::findFirstMatch(uint32_t root, index_result_t *result) {
+    nextVertex.reset();
+    nextVertex.readAt(root);
+
+    if (nextVertex.getState() != RecordState::Synced) {
+        Serial.println(R"(Failed to read node)" + root);
+        return false;
+    }
+
+    if (nextVertex.getFlags() & 1) {
+        result->results[ result->count ] = nextVertex.getValue();
+        result->count++;
+        return true;
+    }
+
+    for (int i = 0; i < INDEX_MAX_EDGES; i++) {
+        uint32_t next = nextVertex.getNext(i);
+
+        if (next == 0) {
+            continue;
+        }
+
+        return findFirstMatch(next, result);
+    }
+
+    return false;
+}
+
+void Index::openFile(bool rw) {
+    fileDescriptor = open(fileName, rw ? O_RDWR : O_RDONLY);
+
+    if (fileDescriptor < 0) {
+        Serial.println("Failed to open existing index file");
+        Serial.println(errno);
+        state = RecordState::Corrupt;
+        return;
+    }
+    header.setFileDescriptor(fileDescriptor);
+    vertex.setFileDescriptor(fileDescriptor);
+    nextVertex.setFileDescriptor(fileDescriptor);
+
+    state = RecordState::Synced;
+}
+
+void Index::closeFile() {
+    fsync(fileDescriptor);
+    close(fileDescriptor);
+    fileDescriptor = -1;
+}
+
+void Index::autocomplete(file_string *input) {
+    lookup_seq lookup = sanitise(*input);
+
+    openFile();
+    lookup = wrapAutocomplete(lookup);
+    closeFile();
+
+    int i = 0;
+
+    for (; i < lookup.length; i++) {
+        input->buffer[i] = getCharForEdge(lookup.buffer[i]);
+    }
+
+    input->buffer[i] = 0;
+
+}
+
+lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
+    lookup_seq result;
+
+    vertex.reset();
+    vertex.readAt(0);
+
+    int lastResult = 0;
+
+    // First go through the lookup sequence, to position correctly
+    // And incidentally discover if there is no match
+    for (int i = 0; i < lookup.length; i++) {
+        Serial.println(getCharForEdge(lookup.buffer[i]));
+
+        uint32_t next = vertex.getNext(lookup.buffer[i]);
+
+        // Uh, all letters are not there, go for the longest match so far
+        if (next == 0) {
+            Serial.println("Nonmatch");
+            result.length = lastResult;
+            return result;
+        }
+
+        result.buffer[i] = lookup.buffer[i];
+        result.length = i + 1;
+
+        vertex.reset();
+        vertex.readAt(next);
+
+        if (vertex.isResult() || vertex.getEdgeCount() > 1) {
+            lastResult = i+1;
+            Serial.print("last result ");
+            Serial.println(i);
+        }
+
+    }
+
+    int edgeCount = vertex.getEdgeCount();
+
+    if (edgeCount > 1) {
+        return result;
+    }
+    if (edgeCount == 1 && vertex.isResult()) {
+        return result;
+    }
+    if (edgeCount == 0 && vertex.isResult()) {
+        return result;
+    }
+    if (edgeCount == 0 && !vertex.isResult()) {
+        result.length = lastResult;
+        return result;
+    }
+
+    // Edge count is now 1
+    // And the last vertex was not a result in itself
+
+    // Spool along vertices where there is only one letter leading out
+    // And no result
+    // a result is an empty edge out, really, so a result + 1 edge out is a decision point, Deneb and Denebola)
+    // or it is the single result at the end of the string, which is the final point and also a good return value
+    while (vertex.getEdgeCount() == 1 && !vertex.isResult()) {
+        for (int i = 0; i < INDEX_MAX_EDGES; i++) {
+            uint32_t next = vertex.getNext(i);
+
+            if (next == 0) {
+                continue;
+            }
+
+            result.buffer[result.length] = i;
+            result.length++;
+
+            vertex.reset();
+            vertex.readAt(next);
+            break;
+        }
+    }
+
+    // The while stops either when out of characters or a decision point is reached
+    // Out of characters with no match is bad and has to fall back on last known good value
+    if (vertex.getEdgeCount() == 0 && !vertex.isResult()) {
+        result.length = lastResult;
+    }
+
+    // Otherwise, the result is good as it is
+    return result;
+}
+
+
+
+
+bool Index::isLegalCharacter(char c) {
+    return
+            (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            (c == '-') ||
+            (c == '/') ||
+            (c == '.');
+}
+
+uint8_t Index::getIndexEdge(char c) {
+    uint8_t result = INDEX_ILLEGAL_CHARACTER;
+
+    result = c >= 'a' && c <= 'z' ? c - 'a' : result;
+    result = c >= 'A' && c <= 'Z' ? c - 'A' : result;
+    result = c >= '0' && c <= '9' ? c - '0' + 26 : result;
+    result = c == '-' ? 36 : result;
+    result = c == '/' ? 37 : result;
+    result = c == '.' ? 38 : result;
+
+    return result;
+}
+
+char Index::getCharForEdge(uint8_t e) {
+    char result = ' ';
+
+    result = e < 26 ? 'a' + e : result;
+    result = e >= 26 && e < 36 ? '0' + e : result;
+
+    result = e == 36 ? '-' : result;
+    result = e == 37 ? '/' : result;
+    result = e == 38 ? '.' : result;
+
+    return result;
+}

@@ -12,7 +12,10 @@
 
 #include <persistence.h>
 
-#include "stars_calc.h"
+#include <stars_calc.h>
+#include <index.h>
+
+#include "stars_persistence.h"
 
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39
@@ -236,6 +239,225 @@ void test_random_access() {
     // If you instead see the overwrite bytes tacked on at position 16,
     // something in the mount is forcing append behavior after all.
 }
+
+void buildBodyCatalog() {
+    int starCatalogue = open(ASTRO_STAR_CATALOGUE, O_RDONLY);
+
+    unsigned long start = micros();
+    BodyIndex.openFile(true);
+
+    StarCatalogueHeader catalogueHeader = StarCatalogueHeader();
+    StarCatalogueRecord catalogueRecord = StarCatalogueRecord();
+
+    catalogueHeader.setFileDescriptor(starCatalogue);
+    catalogueRecord.setFileDescriptor(starCatalogue);
+
+    if (starCatalogue < 0) {
+        Serial.println("No star catalogue");
+        return;
+    }
+
+    Serial.println("Star catalogue found");
+
+    catalogueHeader.read();
+
+    if (catalogueHeader.getState() != RecordState::Synced) {
+        close(starCatalogue);
+        Serial.println("Star catalogue header could not be read");
+        return;
+    }
+
+    if (catalogueHeader.getFileType() != 2) {
+        close(starCatalogue);
+        Serial.println("Star catalogue file is not a star catalogue");
+        return;
+    }
+
+    int numberOfStars = catalogueHeader.getNumStars();
+
+    for (int i = 0; i < numberOfStars; i++) {
+        catalogueRecord.reset();
+        catalogueRecord.readNext();
+        if (catalogueRecord.getState() != RecordState::Synced) {
+            Serial.print("Star catalogue record could not be read: ");
+            Serial.println(i);
+            continue;
+        }
+
+        BodyIndex.add(catalogueRecord.getStarName(), STAR(catalogueRecord.getStarIndex()));
+    }
+
+    int solarCatalogue = open(ASTRO_SOLAR_SYSTEM_CATALOGUE, O_RDONLY);
+
+    if (solarCatalogue < 0) {
+        Serial.println("No star catalogue");
+        return;
+    }
+
+    SolarCatalogHeader solarHeader = SolarCatalogHeader();
+    SolarCatalogBody solarBody = SolarCatalogBody();
+
+    solarHeader.setFileDescriptor(solarCatalogue);
+    solarBody.setFileDescriptor(solarCatalogue);
+
+    Serial.println("Solar catalogue found");
+
+    solarHeader.read();
+
+    if (solarHeader.getState() != RecordState::Synced) {
+        close(solarCatalogue);
+        Serial.println("Solar catalogue header could not be read");
+        return;
+    }
+
+    if (solarHeader.getFileType() != 4) {
+        close(solarCatalogue);
+        Serial.println("Solar catalogue file is not a solar catalogue");
+        return;
+    }
+
+    int numberOfBodies = solarHeader.getNumObjects();
+
+    for (int i = 0; i < numberOfBodies; i++) {
+        solarBody.reset();
+        solarBody.readNext();
+
+        if (solarBody.getState() != RecordState::Synced) {
+            Serial.print("Solar catalogue record could not be read: ");
+            Serial.println(i);
+            continue;
+        }
+
+        if (solarBody.getUsed() == 0) {
+            Serial.print("Skipping ");
+            Serial.println(solarBody.getName().buffer);
+            continue;
+        }
+
+        Serial.print("Adding ");
+        Serial.println(solarBody.getName().buffer);
+        BodyIndex.add(solarBody.getName(), SOLAR(solarBody.getBodyIndex()));
+    }
+
+    BodyIndex.closeFile();
+
+    unsigned long end = micros();
+
+    Serial.println("Runtime");
+    Serial.println(end - start);
+
+    file_string name = { };
+
+    name = { };
+    memcpy(name.buffer, "s", 1);
+    index_result_t lr = BodyIndex.lookup(name);
+
+    Serial.println("Result of lookup of s");
+    Serial.println(lr.count);
+    for (int i = 0; i < lr.count; i++) {
+        if (IS_STAR(lr.results[i])) {
+            catalogueRecord.reset();
+            catalogueRecord.readAt(STAR_INDEX(lr.results[i]));
+            Serial.println(catalogueRecord.getStarName().buffer);
+        } else {
+            solarBody.reset();
+            solarBody.readAt(lr.results[i]);
+            Serial.println(solarBody.getName().buffer);
+        }
+    }
+
+    name = { };
+    memcpy(name.buffer, "ve", 2);
+    lr = BodyIndex.lookup(name);
+
+    Serial.println("Result of lookup of ve");
+    Serial.println(lr.count);
+    for (int i = 0; i < lr.count; i++) {
+        if (IS_STAR(lr.results[i])) {
+            catalogueRecord.reset();
+            catalogueRecord.readAt(STAR_INDEX(lr.results[i]));
+            Serial.println(catalogueRecord.getStarName().buffer);
+        } else {
+            solarBody.reset();
+            solarBody.readAt(lr.results[i]);
+            Serial.println(solarBody.getName().buffer);
+        }
+    }
+
+    name = { };
+    memcpy(name.buffer, "v", 2);
+    lr = BodyIndex.lookup(name);
+
+    Serial.println("Result of lookup of v");
+    Serial.println(lr.count);
+    for (int i = 0; i < lr.count; i++) {
+        if (IS_STAR(lr.results[i])) {
+            catalogueRecord.reset();
+            catalogueRecord.readAt(STAR_INDEX(lr.results[i]));
+            Serial.println(catalogueRecord.getStarName().buffer);
+        } else {
+            solarBody.reset();
+            solarBody.readAt(lr.results[i]);
+            Serial.println(solarBody.getName().buffer);
+        }
+    }
+
+    name = { };
+    memcpy(name.buffer, "de", 2);
+    lr = BodyIndex.lookup(name);
+
+    Serial.println("Result of lookup of de");
+    Serial.println(lr.count);
+    for (int i = 0; i < lr.count; i++) {
+        if (IS_STAR(lr.results[i])) {
+            catalogueRecord.reset();
+            catalogueRecord.readAt(STAR_INDEX(lr.results[i]));
+            Serial.println(catalogueRecord.getStarName().buffer);
+        } else {
+            solarBody.reset();
+            solarBody.readAt(lr.results[i]);
+            Serial.println(solarBody.getName().buffer);
+        }
+    }
+
+    name = { };
+    memcpy(name.buffer, "a", 1);
+    lr = BodyIndex.lookup(name);
+
+    Serial.println("Result of lookup of a");
+    Serial.println(lr.count);
+    for (int i = 0; i < lr.count; i++) {
+        if (IS_STAR(lr.results[i])) {
+            catalogueRecord.reset();
+            catalogueRecord.readAt(STAR_INDEX(lr.results[i]));
+            Serial.println(catalogueRecord.getStarName().buffer);
+        } else {
+            solarBody.reset();
+            solarBody.readAt(lr.results[i]);
+            Serial.println(solarBody.getName().buffer);
+        }
+    }
+
+    name = { };
+    memcpy(name.buffer, "ac", 2);
+    lr = BodyIndex.lookup(name);
+
+    Serial.println("Result of lookup of ac");
+    Serial.println(lr.count);
+    for (int i = 0; i < lr.count; i++) {
+        if (IS_STAR(lr.results[i])) {
+            catalogueRecord.reset();
+            catalogueRecord.readAt(STAR_INDEX(lr.results[i]));
+            Serial.println(catalogueRecord.getStarName().buffer);
+        } else {
+            solarBody.reset();
+            solarBody.readAt(lr.results[i]);
+            Serial.println(solarBody.getName().buffer);
+        }
+    }
+
+}
+
 void setup() {
     auto cfg = M5.config();
     M5Cardputer.begin(cfg, true);
@@ -243,10 +465,9 @@ void setup() {
     WiFi.mode(WIFI_OFF);
 
     Serial.begin(115200);
-delay(3000);
 
     SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
-    if (!SD.begin(SD_SPI_CS_PIN, SPI, 25000000)) {
+    if (!SD.begin(SD_SPI_CS_PIN, SPI, 25000000, "/sd", 20, true)) {
         Serial.println("Card failed, or not present");
     }
     else {/*
@@ -263,11 +484,14 @@ delay(3000);
     setup_persistence();
     load_now();
     Positions.load();
+    BodyIndex.initialise();
     screen.init(&canvas);
     KeyboardListener* root = getRootMenu();
     keys.setRootListener(root);
     root->display();
     Serial.println("Init done");
+
+//    buildBodyCatalog();
 }
 
 void loop() {

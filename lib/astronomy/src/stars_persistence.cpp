@@ -1,9 +1,9 @@
 //
 // Created by kvtor on 03/11/2026.
 //
-
-
 #include "stars_persistence.h"
+
+Index BodyIndex = Index(INDEX_HEAVENLY_BODY);
 
 SolarSystemEphemeris::SolarSystemEphemeris() : header(), record(header) {
 }
@@ -12,32 +12,21 @@ SolarSystemEphemeris::SolarSystemEphemeris() : header(), record(header) {
 void SolarSystemEphemeris::begin() {
     state = RecordState::Corrupt;
 
-    Serial.println("SSB01");
-
     // TODO: Here could go logic to choose the best file
     fileDescriptor = open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, O_RDONLY);
-
-    Serial.println("SSB02");
 
     if (fileDescriptor < 0) {
         Serial.println("No planet positions");
         return;
     }
 
-    Serial.println("SSB03");
-
     header.setFileDescriptor(fileDescriptor);
-    Serial.println("SSB04");
     record.setFileDescriptor(fileDescriptor);
 
-    Serial.println("SSB05");
     header.reset();
-    Serial.println("SSB06");
     record.reset();
-    Serial.println("SSB07");
 
     header.read();
-    Serial.println("SSB08");
 
     if (header.getState() != RecordState::Synced) {
         close(fileDescriptor);
@@ -50,7 +39,6 @@ void SolarSystemEphemeris::begin() {
         Serial.println("Planet positions file is not a planet positions file");
         return;
     }
-    Serial.println("SSB09");
 
     state = RecordState::Synced;
 }
@@ -64,45 +52,30 @@ void SolarSystemEphemeris::end() {
 void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t timepoint, coefficient_result *result) {
     bool lazy = false;
 
-    Serial.println("SS01");
-
     *result = {};
     result->state = RecordState::Empty;
 
-    Serial.println("SS02");
-
     if (!IS_SOLAR(body)) {
-        Serial.println("SS03");
-    result->state = RecordState::OutOfBounds;
+        result->state = RecordState::OutOfBounds;
         return;
     }
 
-    Serial.println("SS04");
     if (state == RecordState::Empty) {
-    Serial.println("SS05");
         begin();
         lazy = true;
     }
 
-    Serial.println("SS06");
-
     if (state == RecordState::Corrupt) {
-        Serial.println("SS07");
-    result->state = RecordState::Corrupt;
+        result->state = RecordState::Corrupt;
         return;
     }
 
-    Serial.println("SS08");
     const uint32_t startDay = header.getJulianStart();
-    Serial.println("SS09");
     const uint16_t numberOfDays = header.getNumDays();
-    Serial.println("SS10");
 
     if (timepoint.julianDay < startDay || timepoint.julianDay > startDay + numberOfDays - 1) {
         if (lazy)
             end();
-
-        Serial.println("SS11");
 
         result->state = RecordState::OutOfBounds;
 
@@ -114,17 +87,13 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
         return;
     }
 
-    Serial.println("SS12");
     record.reset();
     record.readRecord(body, timepoint.julianDay - startDay);
 
-    Serial.println("SS13");
     if (lazy)
         end();
 
-    Serial.println("SS14");
     if (record.getState() != RecordState::Synced) {
-    Serial.println("SS15");
         // TODO This would be a great point to find a better file
         state = RecordState::Corrupt;
         result->state = RecordState::Corrupt;
@@ -132,15 +101,12 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
         return;
     }
 
-    Serial.println("SS16");
     for (int i = 0; i <= CHEBYSHEV_DEGREE; i++) {
-    Serial.println("SS17");
         result->coefficients.xCoefficients[i] = record.getXCoefficient(i);
         result->coefficients.yCoefficients[i] = record.getYCoefficient(i);
         result->coefficients.zCoefficients[i] = record.getZCoefficient(i);
     }
 
-    Serial.println("SS18");
     result->state = RecordState::Synced;
 }
 
@@ -177,7 +143,7 @@ void StarPositions::begin() {
         return;
     }
 
-    if (header.getFileType() != 1) {
+    if (header.getFileType() != 3) {
         close(fileDescriptor);
         Serial.println("Star positions file is not a star positions file");
         return;
@@ -265,4 +231,56 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
     return result;
 }
 
+file_string HeavenlyBodies::getName(uint8_t body) {
+    file_string result;
+
+    if (IS_STAR(body)) {
+        openStarFile();
+        result = getStarName(STAR_INDEX(body));
+    }
+
+    if (IS_SOLAR(body)) {
+        openSolarFile();
+        result = getSolarName(SOLAR_INDEX(body));
+    }
+
+    closeFile();
+
+    return result;
+}
+
+file_string HeavenlyBodies::getStarName(uint8_t body) {
+    star.reset();
+    star.readAt(body);
+
+    return star.getStarName();
+}
+
+file_string HeavenlyBodies::getSolarName(uint8_t body) {
+    solar.reset();
+    solar.readAt(body);
+
+    return  solar.getName();
+}
+
+void HeavenlyBodies::openStarFile() {
+    fileDescriptor = open(ASTRO_STAR_CATALOGUE, O_RDONLY);
+    star.setFileDescriptor(fileDescriptor);
+}
+
+void HeavenlyBodies::openSolarFile() {
+    fileDescriptor = open(ASTRO_SOLAR_SYSTEM_CATALOGUE, O_RDONLY);
+    solar.setFileDescriptor(fileDescriptor);
+}
+
+void HeavenlyBodies::closeFile() {
+    close(fileDescriptor);
+    fileDescriptor = -1;
+}
+
+
+
+
+
 StarPositions starPositions = StarPositions();
+HeavenlyBodies starNames = HeavenlyBodies();

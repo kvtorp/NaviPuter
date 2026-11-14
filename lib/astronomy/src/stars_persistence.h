@@ -6,11 +6,14 @@
 #define NAVIPUTER_STARS_PERSISTENCE_H
 #include <stars_base.h>
 #include <persistence.h>
+#include <index.h>
 
 static const char *ASTRO_TOP_DIR PROGMEM = "/sd/navi";
 static const char *ASTRO_SOLAR_SYSTEM_EPHEMERIS PROGMEM = "/sd/navi/solar.bin";
+static const char *ASTRO_SOLAR_SYSTEM_CATALOGUE PROGMEM = "/sd/navi/solar-catalog.bin";
 static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/sd/navi/stars.bin";
 static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/sd/navi/stars-catalog.bin";
+static const char *INDEX_HEAVENLY_BODY PROGMEM = "/sd/navi/body.idx";
 
 
 class StarCatalogueHeader : public HeaderRecord<4> {
@@ -119,6 +122,42 @@ protected:
 };
 
 
+class SolarCatalogHeader : public  HeaderRecord<4> {
+public:
+    uint8_t getFileType() {
+        return getByte(0);
+    }
+
+    uint16_t getNumObjects() {
+        return getByte(1);
+    }
+};
+
+class SolarCatalogBody : public  LineRecord<20, SolarCatalogHeader::bufferLength> {
+public:
+
+    uint8_t getBodyIndex() {
+        return getIndex();
+    }
+
+    uint8_t getUsed() {
+        return getByte(1);
+    }
+
+    file_string getName() {
+        return getString(2);
+    }
+
+
+protected:
+
+    uint32_t getIndex() override {
+        return getByte(0);
+    }
+
+};
+
+
 class PlanetsHeader : public HeaderRecord<9> {
 public:
 
@@ -207,7 +246,7 @@ public:
     void begin();
     void end();
 
-    void getCoefficients(uint8_t body, const timepoint_t timepoint, coefficient_result *result);
+    void getCoefficients(uint8_t body, timepoint_t timepoint, coefficient_result *result);
 
 private:
 
@@ -237,7 +276,29 @@ private:
 };
 
 
+class HeavenlyBodies {
+public:
+
+    file_string getName(uint8_t body);
+
+private:
+    SolarCatalogBody solar = SolarCatalogBody();
+    StarCatalogueRecord star = StarCatalogueRecord();
+    int fileDescriptor = -1;
+
+    file_string getStarName(uint8_t body);
+    file_string getSolarName(uint8_t body);
+
+    void openStarFile();
+    void openSolarFile();
+    void closeFile();
+
+};
+
+
 extern SolarSystemEphemeris solarSystemEphemeris;
-extern  StarPositions starPositions;
+extern StarPositions starPositions;
+extern HeavenlyBodies starNames;
+extern Index BodyIndex;
 
 #endif

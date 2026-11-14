@@ -13,7 +13,7 @@ public:
 
   void setParent(KeyboardListener *p) override;
   void display() override;
-  bool notifyCharacter(const char c) override;
+  bool notifyCharacter(char c) override;
   void notifyEsc() override;
   void notifyTab() override;
   void notifyDel() override;

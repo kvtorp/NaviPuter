@@ -89,19 +89,12 @@ KeyboardListener* getRootMenu() {
   loxo->addSubMenu(new CourseOffsetCalculationWizard());
 
   KeyboardListener *ortho = mainMenu->addSubMenu(new MenuBase("Ortho"));
-  KeyboardListener *time = ortho->addSubMenu(new MenuBase("Time"));
-  time->addSubMenu(new DateWizard());
-  time->addSubMenu(new TimeWizard());
-  time->addSubMenu(new DisplayDate());
-  time->addSubMenu(new DisplayTime());
-
-  KeyboardListener *almanac = ortho->addSubMenu(new MenuBase("Almanac"));
-  almanac->addSubMenu(new AlmanacBase(0));
-  almanac->addSubMenu(new AlmanacBase(1));
-  almanac->addSubMenu(new AlmanacBase(4));
-  almanac->addSubMenu(new AlmanacBase(5));
-  almanac->addSubMenu(new AlmanacBase(6));
-  almanac->addSubMenu(new AlmanacBase(7));
+  KeyboardListener *almanacMenu = ortho->addSubMenu(new MenuBase("Almanac"));
+  almanacMenu->addSubMenu(new DateWizard());
+  almanacMenu->addSubMenu(new TimeWizard());
+  almanacMenu->addSubMenu(new DisplayDate());
+  almanacMenu->addSubMenu(new DisplayTime());
+  almanacMenu->addSubMenu(new BodyChooser());
 
   KeyboardListener *device = mainMenu->addSubMenu(new MenuBase("Device"));
   device->addSubMenu(new CheckStarFiles());

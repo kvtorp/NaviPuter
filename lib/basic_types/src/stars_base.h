@@ -34,6 +34,7 @@ static constexpr uint32_t J2000 = 2451545; // Julian days until 2000-01-01 12:00
 constexpr double LIGHTSPEED = 299792.458; // km/s
 constexpr int CHEBYSHEV_DEGREE = 7; // Remember that a degree-N polynomial needs N+1 coefficients
 
+constexpr double TIME_TT_UTC_DIFFERENCE_JD = 69.184 / 86400.0;
 
 
 typedef struct coefficient_set_t {

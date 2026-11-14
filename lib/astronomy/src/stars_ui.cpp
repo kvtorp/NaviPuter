@@ -7,28 +7,14 @@
 #include <stars_ui.h>
 #include <angles.h>
 
+#include "stars_persistence.h"
 
 
-
-const char *AlmanacBase::getBodyname(uint8_t b) {
-    const char * bodies[] = {
-        "Sol",
-        "Venus",
-        "BEAM",
-        "Earth",
-        "Moon",
-        "Mars",
-        "Jupiter",
-        "Saturn"
-    };
-
-    return bodies[b];
-}
-
-
-AlmanacBase::AlmanacBase(uint8_t b) : CalculationBase(getBodyname(b)) {
+void AlmanacBase::setBody(uint8_t b) {
     body = b;
 }
+
+
 
 void AlmanacBase::display() {
     keys.setListener(this);
@@ -36,50 +22,45 @@ void AlmanacBase::display() {
     screen.canvas->println("Almanac");
 
     Serial.println("Compute body");
-    compute_body();
+    computeBody();
 
     screen.update();
 }
 
-void AlmanacBase::compute_body() {
+void AlmanacBase::computeBody() {
     observation_t observation;
 
-    Serial.println("Step 0");
     step0_set_time_body(&observation, get_now(), body);
 
     for (int i = 0; i < calculate_sky_position.length; i++) {
-    Serial.println(R"(Step )" + i);
         calculate_sky_position.bullets[i](&observation);
-        if (observation.state == observation.ERROR) {
+        if (observation.state == observation_t::ERROR) {
             Serial.println("Error calculating position");
             screen.canvas->println("Error calculating position");
             return;
         }
     }
 
-    if (observation.state != observation.COMPLETE) {
+    if (observation.state != observation_t::COMPLETE) {
         Serial.println("State machine stuck");
         screen.canvas->println("State machine stuck");
         return;
     }
 
-    Serial.println("Steps stepped");
-    Serial.println("Preparing output");
-    Serial.println("O0");
+    serial_dump_observation(observation);
 
     double latitude = rad2deg(asin(observation.step6.direction.z));
-    Serial.println("O1");
     double longitude = rad2deg(atan2(observation.step6.direction.y, observation.step6.direction.x));
 
     if (longitude < 0) {
-    Serial.println("O2");
-        longitude+= 360;
+        longitude += 360;
     }
+
+    screen.canvas->println(starNames.getName(body).buffer);
 
     int degrees, hours, minutes;
     double seconds;
 
-    Serial.println("O3");
     longitude = longitude / 15;
     hours = int(longitude);
     longitude = longitude - hours;
@@ -94,7 +75,6 @@ void AlmanacBase::compute_body() {
     screen.canvas->print(" ");
     screen.canvas->println(seconds);
 
-    Serial.println("O4");
     degrees = int(latitude);
     latitude = abs(latitude) - abs(degrees);
     latitude = latitude * 60;
@@ -125,3 +105,93 @@ void DisplayTime::display() {
     screen.message.display();
 }
 
+void BodyChooser::display() {
+    input = {};
+    found = BodyIndex.lookup(input);
+    keys.setListener(this);
+    keys.clearPrompt();
+    draw();
+}
+
+bool BodyChooser::notifyCharacter(char c) {
+    if (input.length >= FILE_STRING_LENGTH || !Index::isLegalCharacter(c)) {
+        return false;
+    }
+
+    input.buffer[input.length] = Index::getIndexEdge(c);
+    input.length++;
+    found = BodyIndex.lookup(input);
+    draw();
+
+    return true;
+}
+
+void BodyChooser::draw() {
+    screen.clearScreen();
+    if (found.count == 0) {
+        screen.canvas->println("No matches");
+    }
+    for (int i = 0; i < found.count; i++) {
+        screen.canvas->println(starNames.getName(found.results[i]).buffer);
+    }
+    screen.update();
+}
+
+void BodyChooser::notifyEsc() {
+    keys.clearPrompt();
+    parent->display();
+}
+
+void BodyChooser::notifyTab() {
+    // Spool forward to the first vertex with a number of edges different from one
+    // Autocompletes either to what is being written, or to the first choice of letter
+    // Eg V - tab gives VE as VEnus and VEga are the two options
+    file_string in;
+
+    for (int i = 0; i < FILE_STRING_LENGTH && keys.buffer[i] != 0; i++) {
+        in.buffer[i] = keys.buffer[i];
+    }
+
+    BodyIndex.autocomplete(&in);
+
+    for (int i = 0; i <= FILE_STRING_LENGTH; i++) {
+        keys.buffer[i] = in.buffer[i];
+    }
+
+    keys.length = strlen(keys.buffer);
+
+    input = {};
+
+    for (int i = 0; i < FILE_STRING_LENGTH && in.buffer[i] != 0; i++) {
+        if (Index::isLegalCharacter(in.buffer[i])) {
+            input.buffer[input.length] = Index::getIndexEdge(in.buffer[i]);
+            input.length++;
+        }
+    }
+
+    found = BodyIndex.lookup(input);
+
+    draw();
+    keys.prompt();
+}
+
+void BodyChooser::notifyDel() {
+    input.length--;
+    found = BodyIndex.lookup(input);
+    draw();
+}
+
+void BodyChooser::notifyEnter() {
+    if (found.count == 0) {
+        return;
+    }
+
+    almanac.setParent(this->parent);
+    almanac.setBody(found.results[0]);
+    almanac.display();
+    keys.clearPrompt();
+    keys.prompt();
+}
+
+
+AlmanacBase almanac = AlmanacBase();
