@@ -48,7 +48,7 @@ public:
     }
 
     void setFileType() {
-        setByte(0, 100);
+        setByte(0, FILE_TYPE_INDEX);
         save();
     }
 

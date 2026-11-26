@@ -7,6 +7,7 @@
 #include <stars_base.h>
 #include <persistence.h>
 #include <index.h>
+#include <type_traits>
 
 static const char *ASTRO_TOP_DIR PROGMEM = "/sd/navi";
 static const char *ASTRO_SOLAR_SYSTEM_EPHEMERIS PROGMEM = "/sd/navi/solar.bin";
@@ -14,6 +15,9 @@ static const char *ASTRO_SOLAR_SYSTEM_CATALOGUE PROGMEM = "/sd/navi/solar-catalo
 static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/sd/navi/stars.bin";
 static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/sd/navi/stars-catalog.bin";
 static const char *INDEX_HEAVENLY_BODY PROGMEM = "/sd/navi/body.idx";
+static const char *ASTRO_OBSERVATIONS PROGMEM = "/sd/navi/observations.bin";
+
+static_assert(std::is_trivially_copyable<observation_t>::value, "observation_t is stored by memcpy");
 
 
 class StarCatalogueHeader : public HeaderRecord<4> {
@@ -239,6 +243,101 @@ protected:
 };
 
 
+/***
+ * Observations header:
+ * File type 1 byte
+ * Number of observations 4 bytes
+ * Checksum 2 bytes
+ */
+class ObservationsHeader : public HeaderRecord<7> {
+public:
+
+    uint8_t getFileType() const {
+        return getByte(0);
+    }
+    void setFileType() {
+        updateByte(0, FILE_TYPE_OBSERVATIONS);
+    }
+
+    uint32_t getObservationCount() const {
+        return getInteger(1);
+    }
+    void setObservationCount(const uint32_t count) {
+        updateInteger(1, count);
+    }
+
+    void saveHeader() {
+        save();
+    }
+};
+
+/***
+ * Observation line:
+ * Observation number 4 bytes
+ * observation_t sizeof(observation_t) bytes, raw memory image
+ * Checksum 2 bytes
+ *
+ * Being a raw image, any change to observation_t invalidates existing files. Once the device is in use by others,
+ * a change to observation_t should increment FILE_TYPE_OBSERVATIONS (and possibly provide a conversion).
+ */
+class ObservationRecord : public LineRecord<4 + sizeof(observation_t) + 2, ObservationsHeader::bufferLength> {
+public:
+
+    uint32_t getObservationNumber() const {
+        return getInteger(0);
+    }
+    void setObservationNumber(const uint32_t number) {
+        updateInteger(0, number);
+    }
+
+    bool getObservation(observation_t *observation) const {
+        if (state == RecordState::Empty || state == RecordState::Corrupt) {
+            Serial.println("Wrong state for getObservation");
+            return false;
+        }
+
+        memcpy(observation, buffer + OBSERVATION_OFFSET, sizeof(observation_t));
+        return true;
+    }
+    void setObservation(const observation_t *observation) {
+        memcpy(buffer + OBSERVATION_OFFSET, observation, sizeof(observation_t));
+        state = ( state == RecordState::Empty || state == RecordState::New ) ? RecordState::New : RecordState::Updated;
+    }
+
+    void saveObservation() {
+        save();
+    }
+
+protected:
+    static constexpr size_t OBSERVATION_OFFSET = 4;
+
+    uint32_t getIndex() override { return getObservationNumber(); }
+};
+
+
+class ObservationList {
+public:
+
+    void begin();
+    void end();
+
+    uint32_t getObservationCount();
+    bool getObservation(uint32_t number, observation_t *observation);
+    bool setObservation(uint32_t number, const observation_t *observation);
+    bool addObservation(const observation_t *observation, uint32_t *number = nullptr);
+
+private:
+
+    ObservationsHeader header;
+    ObservationRecord record;
+    RecordState state = RecordState::Empty;
+    int fileDescriptor = -1;
+
+    void initialise();
+    bool beginLazily(bool *lazy);
+};
+
+
 class SolarSystemEphemeris {
 public:
     SolarSystemEphemeris();
@@ -299,6 +398,7 @@ private:
 extern SolarSystemEphemeris solarSystemEphemeris;
 extern StarPositions starPositions;
 extern HeavenlyBodies starNames;
+extern ObservationList observationList;
 extern Index BodyIndex;
 
 #endif

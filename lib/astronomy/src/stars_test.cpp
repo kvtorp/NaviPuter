@@ -310,7 +310,7 @@ void CheckStarFiles::display() {
         return;
     }
 
-    if (catalogueHeader.getFileType() != 2) {
+    if (catalogueHeader.getFileType() != FILE_TYPE_STAR_CATALOGUE) {
         close(starCatalogue);
         screen.canvas->println("Star catalogue file is not a star catalogue");
         screen.update();
@@ -370,7 +370,7 @@ void CheckStarFiles::display() {
     }
 
 
-    if (positionHeader.getFileType() != 3) {
+    if (positionHeader.getFileType() != FILE_TYPE_STAR_POSITIONS) {
         close(starPositions);
         screen.canvas->println("Star positions file is not a star positions file");
         screen.update();
@@ -431,7 +431,7 @@ void CheckStarFiles::display() {
         return;
     }
 
-    if (planetsHeader.getFileType() != 1) {
+    if (planetsHeader.getFileType() != FILE_TYPE_SOLAR_EPHEMERIS) {
         close(planets);
         screen.canvas->println("Planet positions file is not a planet positions file");
         screen.update();

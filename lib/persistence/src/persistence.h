@@ -10,6 +10,15 @@
 
 static const char *PERSISTENCE_FILE PROGMEM = "/sd/navi/persist.bin";
 
+// File types, stored in the first byte of every file header
+constexpr uint8_t FILE_TYPE_SOLAR_EPHEMERIS = 1;
+constexpr uint8_t FILE_TYPE_STAR_CATALOGUE = 2;
+constexpr uint8_t FILE_TYPE_STAR_POSITIONS = 3;
+constexpr uint8_t FILE_TYPE_SOLAR_CATALOGUE = 4;
+constexpr uint8_t FILE_TYPE_PERSISTENCE = 10;
+constexpr uint8_t FILE_TYPE_OBSERVATIONS = 11;
+constexpr uint8_t FILE_TYPE_INDEX = 100;
+
 class UbxChecksum {
 public:
     void reset();
@@ -355,7 +364,7 @@ public:
         return getByte(0);
     }
     void setFileType() {
-        updateByte(0, 10);
+        updateByte(0, FILE_TYPE_PERSISTENCE);
     }
 
     uint16_t getVersion() const {

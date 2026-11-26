@@ -267,7 +267,7 @@ void buildBodyCatalog() {
         return;
     }
 
-    if (catalogueHeader.getFileType() != 2) {
+    if (catalogueHeader.getFileType() != FILE_TYPE_STAR_CATALOGUE) {
         close(starCatalogue);
         Serial.println("Star catalogue file is not a star catalogue");
         return;
@@ -310,7 +310,7 @@ void buildBodyCatalog() {
         return;
     }
 
-    if (solarHeader.getFileType() != 4) {
+    if (solarHeader.getFileType() != FILE_TYPE_SOLAR_CATALOGUE) {
         close(solarCatalogue);
         Serial.println("Solar catalogue file is not a solar catalogue");
         return;
