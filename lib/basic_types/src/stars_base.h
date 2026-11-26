@@ -38,6 +38,7 @@ constexpr double AVERAGE_EARTH_RADIUS = 6371008.7714; // Average, m
 constexpr double WGS84_EQUATORIAL_RADIUS = 6378.137; // km
 constexpr double WGS84_FLATTENING = 1 / 298.257223563;
 constexpr double WGS84_POLAR_RADIUS = WGS84_EQUATORIAL_RADIUS * (1 - WGS84_FLATTENING); // km
+constexpr double EARTH_ROTATION_RATE = 7.292115146706979e-5; // rad/s, rate of the Earth Rotation Angle (IERS 2010)
 constexpr double STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT = 0.17;
 
 constexpr double REFRACTION_BENNETT_NOMINATOR = 7.31 * DEG_TO_RAD; // Radians
@@ -74,7 +75,9 @@ typedef struct almanac_t {
         LIGHT_TIME_ESTIMATED,
         LIGHT_TIME_COEFFICIENTS_LOADED,
         BODY_IS_STAR,
-        GEOCENTRIC_DIRECTION_KNOWN,
+        BODY_LOCATED, // Observer-independent work done; rewind here to iterate on a new observer position
+        OBSERVER_POSITION_SET,
+        OBSERVED_DIRECTION_KNOWN,
         ABERRATION_APPLIED,
         COMPLETE, ERROR
     } state = NEW;
@@ -96,7 +99,7 @@ typedef struct almanac_t {
     struct {
         coefficient_set_t beam = {};
         coefficient_set_t earth = {};
-        Vector3D earthPosition = { 0, 0, 0};
+        Vector3D earthPosition = { 0, 0, 0}; // km, ICRS, barycentric position of earth's center
         Vector3D earthVelocity = { 0, 0, 0};
     } step1;
     struct {
@@ -112,17 +115,27 @@ typedef struct almanac_t {
         coefficient_set_t body = {};
     } step4;
     struct {
-        Vector3D position = { 0, 0, 0};
-        Vector3D direction = { 0, 0, 0};
-        double distance = 0;
-        double angularRadius = 0; // radians
+        Vector3D position = { 0, 0, 0}; // km, ICRS, barycentric, light-time corrected
     } step5;
     struct {
-        Vector3D directionIcrs = { 0, 0, 0};
+        Vector3D direction = { 0, 0, 0};
+        double distance = 0;
+    } step6;
+    struct {
+        Vector3D observerPosition = { 0, 0, 0}; // km, ICRS, barycentric
+        Vector3D observerVelocity = { 0, 0, 0}; // km/s, ICRS, barycentric: orbital plus diurnal
     } step7;
     struct {
-        Vector3D directionOfDate = { 0, 0, 0};
+        Vector3D direction = { 0, 0, 0}; // ICRS, from the observer
+        double distance = 0;
+        double angularRadius = 0; // radians
     } step8;
+    struct {
+        Vector3D directionIcrs = { 0, 0, 0};
+    } step9;
+    struct {
+        Vector3D directionOfDate = { 0, 0, 0};
+    } step10;
 } almanac_t;
 
 typedef void (*almanac_edge)(almanac_t *o);

@@ -101,28 +101,29 @@ void serial_dump_observation(const almanac_t &observation) {
     Serial.print(" z ");
     Serial.print(observation.step5.position.z, 6);
     Serial.println();
-    Serial.println("Direction from E");
+    Serial.println("Step 8");
+    Serial.println("Direction from observer");
     Serial.print("x ");
-    Serial.print(observation.step5.direction.x, 6);
+    Serial.print(observation.step8.direction.x, 6);
     Serial.print(" y ");
-    Serial.print(observation.step5.direction.y, 6);
+    Serial.print(observation.step8.direction.y, 6);
     Serial.print(" z ");
-    Serial.print(observation.step5.direction.z, 6);
+    Serial.print(observation.step8.direction.z, 6);
     Serial.println();
-    Serial.println(observation.step5.distance, 6);
+    Serial.println(observation.step8.distance, 6);
     Serial.println();
-    Serial.println("Step 7");
+    Serial.println("Step 9");
     Serial.println("Aberrated direction");
     Serial.print("x ");
-    Serial.print(observation.step7.directionIcrs.x, 6);
+    Serial.print(observation.step9.directionIcrs.x, 6);
     Serial.print(" y ");
-    Serial.print(observation.step7.directionIcrs.y, 6);
+    Serial.print(observation.step9.directionIcrs.y, 6);
     Serial.print(" z ");
-    Serial.print(observation.step7.directionIcrs.z, 6);
+    Serial.print(observation.step9.directionIcrs.z, 6);
     Serial.println();
 
-    double latitude = rad2deg(asin(observation.step7.directionIcrs.z));
-    double longitude = rad2deg(atan2(observation.step7.directionIcrs.y, observation.step7.directionIcrs.x));
+    double latitude = rad2deg(asin(observation.step9.directionIcrs.z));
+    double longitude = rad2deg(atan2(observation.step9.directionIcrs.y, observation.step9.directionIcrs.x));
     int degrees, hours, minutes;
     double seconds;
 
@@ -156,10 +157,10 @@ void serial_dump_observation(const almanac_t &observation) {
     Serial.print(" m ");
     Serial.println(seconds);
 
-    Serial.println("Step 8");
+    Serial.println("Step 10");
     Serial.println("Precessed and Nutated direction");
-    latitude = rad2deg(asin(observation.step8.directionOfDate.z));
-    longitude = rad2deg(atan2(observation.step8.directionOfDate.y, observation.step8.directionOfDate.x));
+    latitude = rad2deg(asin(observation.step10.directionOfDate.z));
+    longitude = rad2deg(atan2(observation.step10.directionOfDate.y, observation.step10.directionOfDate.x));
 
     if (longitude < 0)
         longitude+= 360;
@@ -235,8 +236,8 @@ void AlmanacTest::compute_body(const uint8_t body) {
     }
 
     // rad2deg() multiplies by 57.295779513082320876798154814105
-    double latitude = rad2deg(asin(observation.step7.directionIcrs.z));
-    double longitude = rad2deg(atan2(observation.step7.directionIcrs.y, observation.step7.directionIcrs.x));
+    double latitude = rad2deg(asin(observation.step9.directionIcrs.z));
+    double longitude = rad2deg(atan2(observation.step9.directionIcrs.y, observation.step9.directionIcrs.x));
 
     if (longitude < 0) {
         longitude+= 360;

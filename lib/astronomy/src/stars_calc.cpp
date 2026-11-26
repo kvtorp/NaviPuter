@@ -186,8 +186,8 @@ bool compute_intercepts(
         return false;
     }
 
-    const Vector3D leftDirection = leftBody->step1.almanac.step8.directionOfDate;
-    const Vector3D rightDirection = rightBody->step1.almanac.step8.directionOfDate;
+    const Vector3D leftDirection = leftBody->step1.almanac.step10.directionOfDate;
+    const Vector3D rightDirection = rightBody->step1.almanac.step10.directionOfDate;
 
     const double axis_dot = clamp_unit(dot(leftDirection, rightDirection));
     *separationAngle = acos(axis_dot);
@@ -299,7 +299,7 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDat
     const Vector3D north = north_raw / north_length;
     const Vector3D east = cross(north, geodetic_location);
 
-    const Vector3D &direction = almanac->step8.directionOfDate;
+    const Vector3D &direction = almanac->step10.directionOfDate;
     double azimuth = atan2(dot(direction, east), dot(direction, north));
 
     if (azimuth < 0) {
@@ -402,7 +402,7 @@ void step1_compute_earth(almanac_t *almanac) {
         almanac->step1.earth,
         &B, &V2);
 
-    almanac->step1.earthPosition = A + B + almanac->step0.observerPosition;
+    almanac->step1.earthPosition = A + B;
     almanac->step1.earthVelocity = V1 + V2;
 
     almanac->state =
@@ -545,8 +545,72 @@ void step5_compute_ls_corrected_position(almanac_t *almanac) {
         &B, &V);
 
     almanac->step5.position = A + B;
-    almanac->step5.distance = norm(almanac->step5.position - almanac->step1.earthPosition);
-    almanac->step5.direction = unit(almanac->step5.position - almanac->step1.earthPosition);
+
+    almanac->state = almanac_t::BODY_LOCATED;
+}
+
+void step6_compute_star_direction(almanac_t *almanac) {
+    if (almanac->state != almanac_t::BODY_IS_STAR) {
+        return;
+    }
+
+    almanac->state = almanac_t::ERROR;
+
+    const bool star_loaded = get_star_vector(
+        almanac->step0.body,
+        almanac->step0.timepoint,
+        &almanac->step6.direction, &almanac->step6.distance);
+
+    if (!star_loaded) {
+        almanac->reason = almanac_t::FILE_ERROR;
+        Serial.println("No direction for star");
+        return;
+    }
+
+    almanac->state = almanac_t::BODY_LOCATED;
+}
+
+/*
+ * Everything up to here is independent of the observer's position (light time is computed from earth's center).
+ * To iterate on a new observer position: set step0.observerPosition, rewind the state to BODY_LOCATED, and run
+ * steps 7 to 10 again.
+ */
+void step7_add_observer_position(almanac_t *almanac) {
+    if (almanac->state != almanac_t::BODY_LOCATED) {
+        return;
+    }
+
+    almanac->step7.observerPosition = almanac->step1.earthPosition + almanac->step0.observerPosition;
+
+    // Diurnal velocity: omega x r, with the rotation axis along the celestial intermediate pole.
+    // Up to 0.465 km/s at the equator, i.e. up to 0.32" of aberration. Zero on the geocentric pass.
+    const Vector3D diurnal_velocity =
+        EARTH_ROTATION_RATE * cross(almanac->step0.celestialPoleZAxis, almanac->step0.observerPosition);
+
+    almanac->step7.observerVelocity = almanac->step1.earthVelocity + diurnal_velocity;
+
+    almanac->state = almanac_t::OBSERVER_POSITION_SET;
+}
+
+void step8_compute_observed_direction(almanac_t *almanac) {
+    if (almanac->state != almanac_t::OBSERVER_POSITION_SET) {
+        return;
+    }
+
+    if (IS_STAR(almanac->step0.body)) {
+        // Stellar parallax from the observer's position is negligible
+        almanac->step8.direction = almanac->step6.direction;
+        almanac->step8.distance = almanac->step6.distance;
+        almanac->step8.angularRadius = 0;
+
+        almanac->state = almanac_t::OBSERVED_DIRECTION_KNOWN;
+        return;
+    }
+
+    const Vector3D line_of_sight = almanac->step5.position - almanac->step7.observerPosition;
+
+    almanac->step8.distance = norm(line_of_sight);
+    almanac->step8.direction = line_of_sight / almanac->step8.distance;
 
     double radiusInKM = 0;
 
@@ -561,52 +625,31 @@ void step5_compute_ls_corrected_position(almanac_t *almanac) {
             break;
     }
 
-    almanac->step5.angularRadius = asin( radiusInKM / almanac->step5.distance);
+    almanac->step8.angularRadius = asin( radiusInKM / almanac->step8.distance);
 
-    almanac->state = almanac_t::GEOCENTRIC_DIRECTION_KNOWN;
+    almanac->state = almanac_t::OBSERVED_DIRECTION_KNOWN;
 }
 
-void step6_compute_star_direction(almanac_t *almanac) {
-    if (almanac->state != almanac_t::BODY_IS_STAR) {
+void step9_apply_aberration(almanac_t *almanac) {
+    if (almanac->state != almanac_t::OBSERVED_DIRECTION_KNOWN) {
         return;
     }
 
-    almanac->state = almanac_t::ERROR;
+    const Vector3D correction = almanac->step7.observerVelocity / LIGHTSPEED;
 
-    const bool star_loaded = get_star_vector(
-        almanac->step0.body,
-        almanac->step0.timepoint,
-        &almanac->step5.direction, &almanac->step5.distance);
-
-    if (!star_loaded) {
-        almanac->reason = almanac_t::FILE_ERROR;
-        Serial.println("No direction for star");
-        return;
-    }
-
-    almanac->state = almanac_t::GEOCENTRIC_DIRECTION_KNOWN;
-}
-
-void step7_apply_aberration(almanac_t *almanac) {
-    if (almanac->state != almanac_t::GEOCENTRIC_DIRECTION_KNOWN) {
-        return;
-    }
-
-    const Vector3D correction = almanac->step1.earthVelocity / LIGHTSPEED;
-
-    almanac->step7.directionIcrs = unit(almanac->step5.direction + correction);
+    almanac->step9.directionIcrs = unit(almanac->step8.direction + correction);
 
     almanac->state = almanac_t::ABERRATION_APPLIED;
 }
 
-void step8_apply_precession_nutation(almanac_t *almanac) {
+void step10_apply_precession_nutation(almanac_t *almanac) {
     if (almanac->state != almanac_t::ABERRATION_APPLIED) {
         return;
     }
 
-    const Vector3D &direction_in = almanac->step7.directionIcrs;
+    const Vector3D &direction_in = almanac->step9.directionIcrs;
 
-    almanac->step8.directionOfDate = {
+    almanac->step10.directionOfDate = {
         .x = dot(almanac->step0.equinoxXAxis, direction_in),
         .y = dot(almanac->step0.equatorYAxis, direction_in),
         .z = dot(almanac->step0.celestialPoleZAxis, direction_in)
@@ -759,7 +802,7 @@ void step5_apply_limb(observation_t *observation) {
 
     observation->step5.bodyCenterAltitude =
         observation->step4.unrefractedAltitude -
-        observation->step0.limb * observation->step1.almanac.step5.angularRadius;
+        observation->step0.limb * observation->step1.almanac.step8.angularRadius;
 
     observation->state = observation_t::BODY_RADIUS_APPLIED;
 }

@@ -49,8 +49,8 @@ void AlmanacBase::computeBody() {
 
     serial_dump_observation(observation);
 
-    double latitude = rad2deg(asin(observation.step8.directionOfDate.z));
-    double longitude = rad2deg(atan2(observation.step8.directionOfDate.y, observation.step8.directionOfDate.x));
+    double latitude = rad2deg(asin(observation.step10.directionOfDate.z));
+    double longitude = rad2deg(atan2(observation.step10.directionOfDate.y, observation.step10.directionOfDate.x));
 
     if (longitude < 0) {
         longitude += 360;
