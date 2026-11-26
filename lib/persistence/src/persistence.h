@@ -108,10 +108,10 @@ public:
 
 protected:
 
-    UbxChecksum checksum = UbxChecksum();
     int fileDescriptor = -1;
-    uint8_t buffer[SIZE] = {};
+    UbxChecksum checksum = UbxChecksum();
     RecordState state = RecordState::Empty;
+    uint8_t buffer[SIZE] = {};
 
     template<typename T>
     T getField(size_t index) const {

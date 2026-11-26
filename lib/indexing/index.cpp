@@ -80,6 +80,10 @@ void Index::initialise() {
     state = RecordState::Synced;
 }
 
+RecordState Index::getState() const {
+    return state;
+}
+
 
 lookup_seq Index::sanitise(file_string input) {
     lookup_seq result = {};
@@ -223,10 +227,9 @@ void Index::add(lookup_seq in, uint32_t value) {
 //    closeFile();
 }
 
-void Index::wrapAdd(lookup_seq in, uint32_t value) {
+void Index::wrapAdd(const lookup_seq &in, uint32_t value) {
 
-    vertex.reset();
-    vertex.readAt(0);
+    vertex = vertex0;
 
     for (int i = 0; i < in.length; i++) {
         if (vertex.getState() != RecordState::Synced) {
@@ -285,7 +288,7 @@ bool Index::findFirstMatch(uint32_t root, index_result_t *result) {
     return false;
 }
 
-void Index::openFile(bool rw) {
+void Index::openFile(const bool rw) {
     fileDescriptor = open(fileName, rw ? O_RDWR : O_RDONLY);
 
     if (fileDescriptor < 0) {
@@ -295,10 +298,16 @@ void Index::openFile(bool rw) {
         return;
     }
     header.setFileDescriptor(fileDescriptor);
+    vertex0.setFileDescriptor(fileDescriptor);
     vertex.setFileDescriptor(fileDescriptor);
     nextVertex.setFileDescriptor(fileDescriptor);
 
-    state = RecordState::Synced;
+    header.read();
+    vertex0.readAt(0);
+
+    state = header.getState() == RecordState::Synced && vertex0.getState() == RecordState::Synced ?
+        RecordState::Synced :
+        RecordState::Corrupt;
 }
 
 void Index::closeFile() {
@@ -327,8 +336,7 @@ void Index::autocomplete(file_string *input) {
 lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
     lookup_seq result;
 
-    vertex.reset();
-    vertex.readAt(0);
+    vertex = vertex0;
 
     int lastResult = 0;
 

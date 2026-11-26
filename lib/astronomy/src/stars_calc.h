@@ -8,31 +8,55 @@
 #include "stars_base.h"
 
 
+void step0_set_time_body(almanac_t *almanac, timepoint_t timepoint, uint8_t body, Vector3D observerPosition);
+void step0_iterate_position(almanac_t *observation, Vector3D observerPosition);
+void step1_compute_earth(almanac_t *almanac);
+void step2_compute_solar(almanac_t *almanac);
+void step3_compute_ls_travel_time(almanac_t *almanac);
+void step4_get_ls_chebyshev(almanac_t *almanac);
+void step5_compute_ls_corrected_position(almanac_t *almanac);
+void step6_compute_star_direction(almanac_t *almanac);
+void step7_apply_aberration(almanac_t *almanac);
+void step8_apply_precession_nutation(almanac_t *almanac);
 
-void step0_set_time_body(observation_t *observation, timepoint_t timepoint, uint8_t body);
-void step1_compute_earth(observation_t *observation);
-void step2_compute_solar(observation_t *observation);
-void step3_compute_ls_travel_time(observation_t *observation);
-void step4_get_ls_chebyshev(observation_t *observation);
-void step5_compute_ls_corrected_position(observation_t *observation);
-void step6_compute_star_direction(observation_t *observation);
-void step7_apply_aberration(observation_t *observation);
 
-void compute_ls_position(observation_t *observation);
+void compute_ls_position(almanac_t *observation);
+void compute_earth_attitude(timepoint_t timepoint, Vector3D attitude);
 bool load_solar_system_coefficients(uint8_t body, timepoint_t *timepoint, coefficient_set_t *coefficients);
 void evaluate_chebyshev(double normalised_time, const float *coefficients, double *position, double *speed);
 void get_solar_location_and_speed(uint8_t body, uint32_t julianDay, double julianTime, Vector3D *position, Vector3D *speed);
 bool get_star_vector(uint8_t star, timepoint_t timepoint, Vector3D *direction, double *distance);
 
-void serial_dump_observation(const observation_t &observation);
+
+void step0_set_measurements(
+    observation_t *observation,
+    uint8_t body, timepoint_t timepoint, double sight, limb_t limb,
+    double index_compensation, double height_of_eye);
+void step1_compute_almanac(observation_t *observation);
+void step2_correct_instrument_error(observation_t *observation);
+void step3_convert_to_astronomical_horizon(observation_t *observation);
+void step4_compensate_refraction(observation_t *observation);
+void step5_apply_limb(observation_t *observation);
+void step6_convert_to_geocentric_altitude(observation_t *observation);
+
+bool compute_intercepts(
+    const observation_t *leftBody,
+    const observation_t *rightBody,
+    Vector3D *intercept,
+    Vector3D *inverseIntercept,
+    double *separationAngle);
+
+bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDate);
+
+void serial_dump_observation(const almanac_t &observation);
 
 void load_now();
 
 void set_now(timepoint_t n);
 timepoint_t get_now();
 
-constexpr magazine_t calculate_sky_position = {
-    .length = 7,
+constexpr almanac_magazine_t calculate_sky_position = {
+    .length = 8,
     .bullets = {
         step1_compute_earth,
         step2_compute_solar,
@@ -40,7 +64,66 @@ constexpr magazine_t calculate_sky_position = {
         step4_get_ls_chebyshev,
         step5_compute_ls_corrected_position,
         step6_compute_star_direction,
-        step7_apply_aberration
+        step7_apply_aberration,
+        step8_apply_precession_nutation
+    }
+};
+
+constexpr almanac_magazine_t calculate_star_position = {
+    .length = 8,
+    .bullets = {
+        step1_compute_earth,
+        step6_compute_star_direction,
+        step7_apply_aberration,
+        step8_apply_precession_nutation
+    }
+};
+
+constexpr almanac_magazine_t calculate_solar_position = {
+    .length = 8,
+    .bullets = {
+        step1_compute_earth,
+        step2_compute_solar,
+        step3_compute_ls_travel_time,
+        step4_get_ls_chebyshev,
+        step5_compute_ls_corrected_position,
+        step7_apply_aberration,
+        step8_apply_precession_nutation
+    }
+};
+
+constexpr almanac_magazine_t iterate_star_position = {
+    .length = 8,
+    .bullets = {
+        step1_compute_earth,
+        step6_compute_star_direction,
+        step7_apply_aberration,
+        step8_apply_precession_nutation
+    }
+};
+
+constexpr almanac_magazine_t iterate_solar_position = {
+    .length = 8,
+    .bullets = {
+        step1_compute_earth,
+        step2_compute_solar,
+        step3_compute_ls_travel_time,
+        step4_get_ls_chebyshev,
+        step5_compute_ls_corrected_position,
+        step7_apply_aberration,
+        step8_apply_precession_nutation
+    }
+};
+
+constexpr observation_magazine_t reduce_sight = {
+    .length = 6,
+    .bullets = {
+        step1_compute_almanac,
+        step2_correct_instrument_error,
+        step3_convert_to_astronomical_horizon,
+        step4_compensate_refraction,
+        step5_apply_limb,
+        step6_convert_to_geocentric_altitude
     }
 };
 

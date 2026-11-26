@@ -477,21 +477,23 @@ void setup() {
         test_big_file_diagnostics();
         Serial.println("Testing random access");
         test_random_access();
-
-//        Positions.load(); */
+ */
     }
     Serial.println("Starting init");
     setup_persistence();
     load_now();
     Positions.load();
     BodyIndex.initialise();
+    if (BodyIndex.getState() != RecordState::Synced) {
+        Serial.println("Body index did not load, trying to regenerate");
+        buildBodyCatalog();
+        BodyIndex.initialise();
+    }
     screen.init(&canvas);
     KeyboardListener* root = getRootMenu();
     keys.setRootListener(root);
     root->display();
     Serial.println("Init done");
-
-//    buildBodyCatalog();
 }
 
 void loop() {

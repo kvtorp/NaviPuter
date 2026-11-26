@@ -6,7 +6,9 @@
 #include "stars_base.h"
 #include "stars_persistence.h"
 #include "stars_calc.h"
+#include <erfa.h>
 
+#include "angles.h"
 
 
 static timepoint_t now;
@@ -43,7 +45,6 @@ void load_now() {
     now.minute = Persistence.getMinute();
     now.second = Persistence.getSecond();
 }
-
 
 
 void compute_julian_date(timepoint_t *timepoint) {
@@ -152,281 +153,657 @@ bool get_star_vector(const uint8_t star, timepoint_t timepoint, Vector3D *direct
     return true;
 }
 
+static inline double clamp_unit(double value) {
+    if (value < -1.0) return -1.0;
+    if (value >  1.0) return  1.0;
+    return value;
+}
 
-void step0_set_time_body(observation_t *observation, const timepoint_t timepoint, const uint8_t body) {
-    if (observation->state != observation_t::NEW) {
+bool compute_intercepts(
+    const observation_t *leftBody,
+    const observation_t *rightBody,
+    Vector3D *intercept,
+    Vector3D *inverseIntercept,
+    double *separationAngle) {
+
+/*
+ * Calculation:
+ * Given two directions to observed bodies, as well as the zenith angle to each:
+ * 1. Calculate the planes that each direction is normal to, with distance from origin so that the intersection
+ * with the unit sphere is exactly the points where the observed zenith angle holds true
+ * 2. Calculate the line of intersection of the two planes
+ * 3. Calculate the intersection points of that line with the unit sphere, these are the intercepts, position estimates
+ * 4. If an observer faces the smallest angle between the two observed bodies, and has the leftBody on his left hand side
+ * and the rightBody on his right hand, intercept will be the estimate for his location, while inverseIntercept
+ * will be the outlier position. If this ordering is not observed/unknown, both intercepts will be valid position estimates
+ * 5. The pair of bodies must be in general position: Not too close (more than 10 degrees), and providing two intercepts
+ * that are at a distance of at least 1000 nm, which translates to a z_squared check: z_squared < 0.021
+ * Zero-intercept and single-intercept pairs are rejected
+ *
+ * Returns value: if two distinct, well-conditioned solutions exist.
+ */
+    const Vector3D leftDirection = leftBody->step1.almanac.step8.directionOfDate;
+    const Vector3D rightDirection = rightBody->step1.almanac.step8.directionOfDate;
+
+    const double axis_dot = clamp_unit(dot(leftDirection, rightDirection));
+    *separationAngle = acos(axis_dot);
+
+    /* Reject shallow central angles where sin(angle) is too small for accurate intercepts */
+    if (*separationAngle <= deg2rad(10.0)) {
+        return false;
+    }
+
+    const double separation_angle_sine = sin(*separationAngle);
+
+    /* Orthonormal basis: basis_z is unit cross product of first_unit and second_unit */
+    const Vector3D ortho_raw = rightDirection - axis_dot * leftDirection;
+    const Vector3D basis_y = ortho_raw / separation_angle_sine;
+    const Vector3D basis_z = cross(leftDirection, basis_y);
+
+    const double cos_right = cos(rightBody->step7.zenithAngle);
+
+    const double coord_x = cos(leftBody->step7.zenithAngle);
+    const double coord_y = (cos_right - axis_dot * coord_x) / separation_angle_sine;
+
+    const double z_squared = 1.0 - coord_x * coord_x - coord_y * coord_y;
+
+    if (z_squared <= 0.021) {
+        return false;
+    }
+
+    const Vector3D xy_component = leftDirection * coord_x + basis_y * coord_y;
+    const Vector3D z_component = basis_z * sqrt(z_squared);
+
+    *inverseIntercept = xy_component + z_component;
+    *intercept = xy_component - z_component;
+
+    return true;
+}
+
+
+bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDate) {
+
+/*
+ * Calculation:
+ * Given a geocentric location (true-of-date unit vector pointing out a surface point on earth), as produced by
+ * compute_intercepts on the unit sphere, and a completed almanac entry:
+ * 1. Find where the ray from earth's center along the location meets the WGS84 ellipsoid. For semi-axes
+ * a (equatorial) and b (polar), and location l, the radius along l is
+ *     r = a b / sqrt(b^2 (l_x^2 + l_y^2) + a^2 l_z^2)
+ * and the surface point is s = r l (km, true-of-date).
+ * 2. Rotate s from true-of-date into ICRS to get the observer position. The almanac's step0 axes are the rows of
+ * the precession-nutation matrix, so the inverse (the transpose) is s_x * X + s_y * Y + s_z * Z.
+ * 3. The geodetic location is the ellipsoid normal at s, proportional to (s_x / a^2, s_y / a^2, s_z / b^2).
+ * The vertical deflection is the angle between the geocentric and geodetic locations.
+ * 4. The true azimuth is measured in the observer's physical horizon, i.e. around the geodetic location, which is
+ * what the sextant's horizon and the compass refer to. north = celestial pole projected onto that horizon,
+ * east = north x up, and the azimuth is atan2(d . east, d . north), in [0, 2*PI), clockwise from true north.
+ * Being in true-of-date, earth rotation (GAST) is not needed.
+ *
+ * Sea level is assumed, and polar motion is ignored (~10 m).
+ * The azimuth is based on the almanac's direction, so it carries whatever parallax the almanac was computed with.
+ *
+ * Results are stored in almanac->step0: observerPosition, geodeticLocationOfDate, verticalDeflection and
+ * trueAzimuth. The almanac state is not changed; rewinding it for the next iteration is up to the caller.
+ *
+ * Return value: false if the almanac is not complete or the location is a zero vector; the almanac is then left
+ * untouched. At the poles all values are valid except trueAzimuth, which is undefined and set to NAN.
+ */
+    if (almanac->state != almanac_t::COMPLETE) {
+        return false;
+    }
+
+    const double length = norm(locationOfDate);
+
+    if (length == 0) {
+        return false;
+    }
+
+    const Vector3D location = locationOfDate / length;
+    const double a = WGS84_EQUATORIAL_RADIUS;
+    const double b = WGS84_POLAR_RADIUS;
+    const double radius = a * b / sqrt(b * b * (location.x * location.x + location.y * location.y) +
+                                       a * a * location.z * location.z);
+
+    const Vector3D surface_point_of_date = radius * location;
+
+    almanac->step0.observerPosition =
+        surface_point_of_date.x * almanac->step0.equinoxXAxis +
+        surface_point_of_date.y * almanac->step0.equatorYAxis +
+        surface_point_of_date.z * almanac->step0.celestialPoleZAxis;
+
+    const Vector3D geodetic_location = unit(Vector3D{
+        .x = surface_point_of_date.x / (a * a),
+        .y = surface_point_of_date.y / (a * a),
+        .z = surface_point_of_date.z / (b * b)
+    });
+
+    // atan2 keeps precision for these small angles
+    almanac->step0.geodeticLocationOfDate = geodetic_location;
+    almanac->step0.verticalDeflection =
+        atan2(norm(cross(geodetic_location, location)), dot(geodetic_location, location));
+
+    const Vector3D pole = { .x = 0, .y = 0, .z = 1 };
+    const Vector3D north_raw = pole - dot(pole, geodetic_location) * geodetic_location;
+    const double north_length = norm(north_raw);
+
+    if (north_length < 1e-12) {
+        almanac->step0.trueAzimuth = NAN;
+        return true;
+    }
+
+    const Vector3D north = north_raw / north_length;
+    const Vector3D east = cross(north, geodetic_location);
+
+    const Vector3D &direction = almanac->step8.directionOfDate;
+    double azimuth = atan2(dot(direction, east), dot(direction, north));
+
+    if (azimuth < 0) {
+        azimuth += 2 * M_PI;
+    }
+
+    almanac->step0.trueAzimuth = azimuth;
+
+    return true;
+}
+
+
+void step0_set_time_body(almanac_t *almanac, const timepoint_t timepoint, const uint8_t body, Vector3D observerPosition) {
+    if (almanac->state != almanac_t::NEW) {
         return;
     }
 
-    observation->state = observation_t::ERROR;
+    almanac->state = almanac_t::ERROR;
 
     if (!IS_SOLAR(body) && !IS_STAR(body)) {
         Serial.println("Neither planet nor star");
-        observation->step0.body = SOLAR_INVALID;
-        observation->reason = observation_t::BAD_BODY;
+        almanac->step0.body = SOLAR_INVALID;
+        almanac->reason = almanac_t::BAD_BODY;
         return;
     }
 
-    observation->step0.body = body;
+    almanac->step0.body = body;
+    almanac->step0.observerPosition = observerPosition;
 
-    observation->step0.timepoint = timepoint;
+    almanac->step0.timepoint = timepoint;
 
-    compute_julian_date(&observation->step0.timepoint);
+    compute_julian_date(&almanac->step0.timepoint);
 
-    observation->step0.timepoint.chebyshevTime = 2 * observation->step0.timepoint.julianDateFraction - 1;
+    almanac->step0.timepoint.chebyshevTime = 2 * almanac->step0.timepoint.julianDateFraction - 1;
 
-    observation->state = observation_t::TIME_BODY_SET;
+    double precessionNutation[3][3] = {};
+
+    eraPnm06a(almanac->step0.timepoint.julianDay, almanac->step0.timepoint.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD, precessionNutation);
+
+    almanac->step0.equinoxXAxis = { .x = precessionNutation[0][0], .y = precessionNutation[0][1], .z = precessionNutation[0][2] };
+    almanac->step0.equatorYAxis = { .x = precessionNutation[1][0], .y = precessionNutation[1][1], .z = precessionNutation[1][2] };
+    almanac->step0.celestialPoleZAxis = { .x = precessionNutation[2][0], .y = precessionNutation[2][1], .z = precessionNutation[2][2] };
+
+    almanac->step0.angleGAST = eraGst06(
+        almanac->step0.timepoint.julianDay, almanac->step0.timepoint.julianDateFraction + TIME_UT1_UTC_DIFFERENCE,
+        almanac->step0.timepoint.julianDay, almanac->step0.timepoint.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD,
+        precessionNutation);
+    Serial.println("GAST angle");
+    Serial.println(almanac->step0.angleGAST);
+
+    almanac->state = almanac_t::TIME_BODY_SET;
 }
 
-void step1_compute_earth(observation_t *observation) {
-    Serial.println("CE00");
+void step1_compute_earth(almanac_t *almanac) {
 
-    if (observation->state != observation_t::TIME_BODY_SET) {
-    Serial.println("CE01");
+    if (almanac->state != almanac_t::TIME_BODY_SET) {
         return;
     }
 
-    Serial.println("CE02");
-    observation->state = observation_t::ERROR;
+    almanac->state = almanac_t::ERROR;
 
-    Serial.println("CE03");
     solarSystemEphemeris.begin();
 
-    Serial.println("CE04");
     const bool beam_coefficients_loaded = load_solar_system_coefficients(
         SOLAR_BEAM,
-        observation->step0.timepoint,
-        &observation->step1.beam);
-
-    Serial.println("CE05");
+        almanac->step0.timepoint,
+        &almanac->step1.beam);
 
     if (!beam_coefficients_loaded) {
-    Serial.println("CE06");
-        observation->reason = observation_t::FILE_ERROR;
+        almanac->reason = almanac_t::FILE_ERROR;
         Serial.println("No coefficients for BEAM");
         return;
     }
 
-    Serial.println("CE07");
     const bool earth_coefficients_loaded = load_solar_system_coefficients(
         SOLAR_EARTH,
-        observation->step0.timepoint,
-        &observation->step1.earth);
+        almanac->step0.timepoint,
+        &almanac->step1.earth);
 
-    Serial.println("CE08");
     if (!earth_coefficients_loaded) {
-    Serial.println("CE09");
-        observation->reason = observation_t::FILE_ERROR;
+        almanac->reason = almanac_t::FILE_ERROR;
         Serial.println("No coefficients for earth");
         return;
     }
-    Serial.println("CE10");
 
     solarSystemEphemeris.end();
-
-    Serial.println("CE11");
 
     Vector3D A = {.x = 0, .y = 0, .z = 0};
     Vector3D B = {.x = 0, .y = 0, .z = 0};
     Vector3D V1 = {.x = 0, .y = 0, .z = 0};
     Vector3D V2 = {.x = 0, .y = 0, .z = 0};
 
-    Serial.println("CE12");
     get_solar_vectors(
-        observation->step0.timepoint.chebyshevTime,
-        observation->step1.beam,
+        almanac->step0.timepoint.chebyshevTime,
+        almanac->step1.beam,
         &A, &V1);
-    Serial.println("CE13");
+
     get_solar_vectors(
-        observation->step0.timepoint.chebyshevTime,
-        observation->step1.earth,
+        almanac->step0.timepoint.chebyshevTime,
+        almanac->step1.earth,
         &B, &V2);
 
-    Serial.println("CE14");
-    observation->step1.earthPosition = A + B;
-    Serial.println("CE15");
-    observation->step1.earthVelocity = V1 + V2;
+    almanac->step1.earthPosition = A + B + almanac->step0.observerPosition;
+    almanac->step1.earthVelocity = V1 + V2;
 
-    Serial.println("CE16");
-
-    observation->state =
-            IS_STAR(observation->step0.body) ? observation_t::BODY_IS_STAR : observation_t::BODY_IS_SOLAR;
-    Serial.println("CE17");
-
+    almanac->state =
+            IS_STAR(almanac->step0.body) ? almanac_t::BODY_IS_STAR : almanac_t::BODY_IS_SOLAR;
 }
 
-void step2_compute_solar(observation_t *observation) {
-    if (observation->state != observation_t::BODY_IS_SOLAR) {
+void step2_compute_solar(almanac_t *almanac) {
+    if (almanac->state != almanac_t::BODY_IS_SOLAR) {
         return;
     }
 
-    observation->state = observation_t::ERROR;
+    almanac->state = almanac_t::ERROR;
 
     Vector3D A = {.x = 0, .y = 0, .z = 0};
     Vector3D B = {.x = 0, .y = 0, .z = 0};
     Vector3D Vdummy = {.x = 0, .y = 0, .z = 0};
 
     const bool body_coefficients_loaded = load_solar_system_coefficients(
-        observation->step0.body,
-        observation->step0.timepoint,
-        &observation->step2.body);
+        almanac->step0.body,
+        almanac->step0.timepoint,
+        &almanac->step2.body);
 
     if (!body_coefficients_loaded) {
-        observation->reason = observation_t::FILE_ERROR;
+        almanac->reason = almanac_t::FILE_ERROR;
         Serial.println("No coefficients for body");
         return;
     }
 
-    if (NEEDS_BEAM(observation->step0.body)) {
+    if (NEEDS_BEAM(almanac->step0.body)) {
         get_solar_vectors(
-            observation->step0.timepoint.chebyshevTime,
-            observation->step1.beam,
+            almanac->step0.timepoint.chebyshevTime,
+            almanac->step1.beam,
             &A, &Vdummy);
     } else {
         A = {.x = 0, .y = 0, .z = 0};
     }
 
     get_solar_vectors(
-        observation->step0.timepoint.chebyshevTime,
-        observation->step2.body,
+        almanac->step0.timepoint.chebyshevTime,
+        almanac->step2.body,
         &B, &Vdummy);
 
-    observation->step2.preLightPosition = A + B;
+    almanac->step2.preLightPosition = A + B;
 
-    observation->step2.distance = norm(observation->step1.earthPosition - (A + B));
+    almanac->step2.distance = norm(almanac->step1.earthPosition - (A + B));
 
-    observation->state = observation_t::TRIAL_DISTANCE_KNOWN;
+    almanac->state = almanac_t::TRIAL_DISTANCE_KNOWN;
 }
 
-void step3_compute_ls_travel_time(observation_t *observation) {
-    if (observation->state != observation_t::TRIAL_DISTANCE_KNOWN) {
+void step3_compute_ls_travel_time(almanac_t *almanac) {
+    if (almanac->state != almanac_t::TRIAL_DISTANCE_KNOWN) {
         return;
     }
 
-    observation->state = observation_t::ERROR;
+    almanac->state = almanac_t::ERROR;
 
     constexpr double LIGHTSPEED_DAY = LIGHTSPEED * 24 * 60 * 60; // km/day
-    const double fractional_day = observation->step2.distance / LIGHTSPEED_DAY;
+    const double fractional_day = almanac->step2.distance / LIGHTSPEED_DAY;
 
-    observation->step3.timepoint = observation->step0.timepoint;
-    observation->step3.timepoint.year = 0;
-    observation->step3.timepoint.month = 0;
-    observation->step3.timepoint.day = 0;
-    observation->step3.timepoint.hour = 0;
-    observation->step3.timepoint.minute = 0;
-    observation->step3.timepoint.second = 0;
+    almanac->step3.timepoint = almanac->step0.timepoint;
+    almanac->step3.timepoint.year = 0;
+    almanac->step3.timepoint.month = 0;
+    almanac->step3.timepoint.day = 0;
+    almanac->step3.timepoint.hour = 0;
+    almanac->step3.timepoint.minute = 0;
+    almanac->step3.timepoint.second = 0;
 
-    observation->step3.timepoint.julianDateFraction -= fractional_day;
+    almanac->step3.timepoint.julianDateFraction -= fractional_day;
 
-    if (observation->step3.timepoint.julianDateFraction < 0) {
-        observation->step3.timepoint.julianDateFraction += 1;
-        observation->step3.timepoint.julianDay -= 1;
+    if (almanac->step3.timepoint.julianDateFraction < 0) {
+        almanac->step3.timepoint.julianDateFraction += 1;
+        almanac->step3.timepoint.julianDay -= 1;
     }
 
-    observation->step3.timepoint.julianDate =
-            double(observation->step3.timepoint.julianDay) +
-            observation->step3.timepoint.julianDateFraction;
+    almanac->step3.timepoint.julianDate =
+            double(almanac->step3.timepoint.julianDay) +
+            almanac->step3.timepoint.julianDateFraction;
 
-    observation->step3.timepoint.chebyshevTime = 2 * observation->step3.timepoint.julianDateFraction - 1;
+    almanac->step3.timepoint.chebyshevTime = 2 * almanac->step3.timepoint.julianDateFraction - 1;
 
-    observation->state = observation_t::LIGHT_TIME_ESTIMATED;
+    almanac->state = almanac_t::LIGHT_TIME_ESTIMATED;
 }
 
-void step4_get_ls_chebyshev(observation_t *observation) {
-    if (observation->state != observation_t::LIGHT_TIME_ESTIMATED) {
+void step4_get_ls_chebyshev(almanac_t *almanac) {
+    if (almanac->state != almanac_t::LIGHT_TIME_ESTIMATED) {
         return;
     }
 
-    observation->state = observation_t::ERROR;
+    almanac->state = almanac_t::ERROR;
     bool beam_coefficients_loaded = false;
 
-    if (NEEDS_BEAM(observation->step0.body)) {
+    if (NEEDS_BEAM(almanac->step0.body)) {
         beam_coefficients_loaded = load_solar_system_coefficients(
             SOLAR_BEAM,
-            observation->step3.timepoint,
-            &observation->step4.beam);
+            almanac->step3.timepoint,
+            &almanac->step4.beam);
     } else {
-        observation->step4.beam = coefficient_set_t{};
+        almanac->step4.beam = coefficient_set_t{};
         beam_coefficients_loaded = true;
     }
 
     if (!beam_coefficients_loaded) {
-        observation->reason = observation_t::FILE_ERROR;
+        almanac->reason = almanac_t::FILE_ERROR;
         Serial.println("No coefficients for BEAM 2");
         return;
     }
 
     const bool body_coefficients_loaded = load_solar_system_coefficients(
-        observation->step0.body,
-        observation->step3.timepoint,
-        &observation->step4.body);
+        almanac->step0.body,
+        almanac->step3.timepoint,
+        &almanac->step4.body);
 
     if (!body_coefficients_loaded) {
-        observation->reason = observation_t::FILE_ERROR;
+        almanac->reason = almanac_t::FILE_ERROR;
         Serial.println("No coefficients for body");
         return;
     }
 
-    observation->state = observation_t::LIGHT_TIME_COEFFICIENTS_LOADED;
+    almanac->state = almanac_t::LIGHT_TIME_COEFFICIENTS_LOADED;
 }
 
-void step5_compute_ls_corrected_position(observation_t *observation) {
-    if (observation->state != observation_t::LIGHT_TIME_COEFFICIENTS_LOADED) {
+void step5_compute_ls_corrected_position(almanac_t *almanac) {
+    if (almanac->state != almanac_t::LIGHT_TIME_COEFFICIENTS_LOADED) {
         return;
     }
 
-    observation->state = observation_t::ERROR;
+    almanac->state = almanac_t::ERROR;
 
     Vector3D A = {.x = 0, .y = 0, .z = 0};
     Vector3D B = {.x = 0, .y = 0, .z = 0};
     Vector3D V = {.x = 0, .y = 0, .z = 0};
 
     get_solar_vectors(
-        observation->step3.timepoint.chebyshevTime,
-        observation->step4.beam,
+        almanac->step3.timepoint.chebyshevTime,
+        almanac->step4.beam,
         &A, &V);
     get_solar_vectors(
-        observation->step3.timepoint.chebyshevTime,
-        observation->step4.body,
+        almanac->step3.timepoint.chebyshevTime,
+        almanac->step4.body,
         &B, &V);
 
-    observation->step5.position = A + B;
-    observation->step5.distance = norm(observation->step5.position - observation->step1.earthPosition);
-    observation->step5.direction = unit(observation->step5.position - observation->step1.earthPosition);
+    almanac->step5.position = A + B;
+    almanac->step5.distance = norm(almanac->step5.position - almanac->step1.earthPosition);
+    almanac->step5.direction = unit(almanac->step5.position - almanac->step1.earthPosition);
 
-    observation->state = observation_t::GEOCENTRIC_DIRECTION_KNOWN;
+    double radiusInKM = 0;
+
+    switch ( almanac->step0.body ) {
+        case SOLAR_SUN:
+            radiusInKM = SUN_RADIUS;
+            break;
+        case SOLAR_MOON:
+            radiusInKM = MOON_RADIUS;
+            break;
+        default:
+            break;
+    }
+
+    almanac->step5.angularRadius = asin( radiusInKM / almanac->step5.distance);
+
+    almanac->state = almanac_t::GEOCENTRIC_DIRECTION_KNOWN;
 }
 
-void step6_compute_star_direction(observation_t *observation) {
-    if (observation->state != observation_t::BODY_IS_STAR) {
+void step6_compute_star_direction(almanac_t *almanac) {
+    if (almanac->state != almanac_t::BODY_IS_STAR) {
         return;
     }
 
-    observation->state = observation_t::ERROR;
+    almanac->state = almanac_t::ERROR;
 
     const bool star_loaded = get_star_vector(
-        observation->step0.body,
-        observation->step0.timepoint,
-        &observation->step5.direction, &observation->step5.distance);
+        almanac->step0.body,
+        almanac->step0.timepoint,
+        &almanac->step5.direction, &almanac->step5.distance);
 
     if (!star_loaded) {
-        observation->reason = observation_t::FILE_ERROR;
-        Serial.println("No direcction for star");
+        almanac->reason = almanac_t::FILE_ERROR;
+        Serial.println("No direction for star");
         return;
     }
 
-    observation->state = observation_t::GEOCENTRIC_DIRECTION_KNOWN;
+    almanac->state = almanac_t::GEOCENTRIC_DIRECTION_KNOWN;
 }
 
-void step7_apply_aberration(observation_t *observation) {
-    if (observation->state != observation_t::GEOCENTRIC_DIRECTION_KNOWN) {
+void step7_apply_aberration(almanac_t *almanac) {
+    if (almanac->state != almanac_t::GEOCENTRIC_DIRECTION_KNOWN) {
         return;
     }
 
-    const Vector3D correction = observation->step1.earthVelocity / LIGHTSPEED;
+    const Vector3D correction = almanac->step1.earthVelocity / LIGHTSPEED;
 
-    observation->step6.direction = unit(observation->step5.direction + correction);
+    almanac->step7.directionIcrs = unit(almanac->step5.direction + correction);
 
-    observation->state = observation_t::COMPLETE;
+    almanac->state = almanac_t::ABERRATION_APPLIED;
+}
+
+void step8_apply_precession_nutation(almanac_t *almanac) {
+    if (almanac->state != almanac_t::ABERRATION_APPLIED) {
+        return;
+    }
+
+    const Vector3D &direction_in = almanac->step7.directionIcrs;
+
+    almanac->step8.directionOfDate = {
+        .x = dot(almanac->step0.equinoxXAxis, direction_in),
+        .y = dot(almanac->step0.equatorYAxis, direction_in),
+        .z = dot(almanac->step0.celestialPoleZAxis, direction_in)
+    };
+
+    almanac->state = almanac_t::COMPLETE;
+}
+
+
+void step0_set_measurements(
+    observation_t *observation,
+    const uint8_t body, const timepoint_t timepoint, const double sight, const limb_t limb,
+    const double index_compensation, const double height_of_eye) {
+
+    if (observation->state != observation_t::NEW) {
+        return;
+    }
+
+    if (!(sight >= 0 && sight <= deg2rad(120))) {
+        Serial.println("Sight is implausible");
+        observation->state = observation_t::ERROR;
+        return;
+    }
+
+    if (!(height_of_eye >= 0 && height_of_eye < 20000)) {
+        Serial.println("Height of eye is implausible");
+        observation->state = observation_t::ERROR;
+        return;
+    }
+
+    if (!(limb >= -1 && limb <= 1)) {
+        Serial.println("Limb is out of range");
+        observation->state = observation_t::ERROR;
+        return;
+    }
+
+    if (!(index_compensation > deg2rad(-1) && index_compensation < deg2rad(1))) {
+        Serial.println("Index compensation is implausible");
+        observation->state = observation_t::ERROR;
+        return;
+    }
+
+    if (!(STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT >= 0 && STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT < 1)) {
+        Serial.println("Atmospheric refraction constant is wrong");
+        observation->state = observation_t::ERROR;
+        return;
+    }
+
+
+    observation->step0.timepoint = timepoint;
+    observation->step0.body = body;
+    observation->step0.rawSight = sight;
+    observation->step0.limb = limb;
+    observation->step0.indexCompensation = index_compensation;
+    observation->step0.heightOfEye = height_of_eye;
+    observation->step0.terrestrialRefractionCoefficient = STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT;
+
+    // Starting geocentrically
+    observation->step0.observerLocation = { .x = 0, .y = 0, .z = 0 };
+
+    observation->state = observation_t::MEASUREMENTS_SET;
+}
+
+void step1_compute_almanac(observation_t *observation) {
+    if (observation->state != observation_t::MEASUREMENTS_SET) {
+        return;
+    }
+
+    step0_set_time_body(
+        &observation->step1.almanac,
+        observation->step0.timepoint,
+        observation->step0.body,
+        { .x = 0, .y = 0, .z = 0 });
+
+    for (int i = 0; i < calculate_sky_position.length; i++) {
+        calculate_sky_position.bullets[i](&observation->step1.almanac);
+        if (observation->step1.almanac.state == almanac_t::ERROR) {
+            Serial.println("Error calculating position");
+            observation->state = observation_t::ERROR;
+            return;
+        }
+    }
+
+    if (observation->step1.almanac.state != almanac_t::COMPLETE) {
+        observation->state = observation_t::ERROR;
+        return;
+    }
+
+    observation->state = observation_t::ALMANAC_COMPUTED;
+}
+
+void step2_correct_instrument_error(observation_t *observation) {
+    if (observation->state != observation_t::ALMANAC_COMPUTED) {
+        return;
+    }
+
+    observation->step2.instrumentErrorCorrectedSight = observation->step0.rawSight + observation->step0.indexCompensation;
+
+    observation->state = observation_t::INSTRUMENT_CORRECTION_APPLIED;
+}
+
+void step3_convert_to_astronomical_horizon(observation_t *observation) {
+    if (observation->state != observation_t::INSTRUMENT_CORRECTION_APPLIED) {
+        return;
+    }
+
+    const double height_of_eye = observation->step0.heightOfEye;
+    const double effective_earth_radius = AVERAGE_EARTH_RADIUS / (1 - observation->step0.terrestrialRefractionCoefficient);
+
+    observation->step3.dip =
+        atan2(
+            sqrt( 2 * effective_earth_radius * height_of_eye + height_of_eye * height_of_eye),
+            effective_earth_radius);
+
+    observation->step3.astronomicalHorizonAltitude =
+        observation->step2.instrumentErrorCorrectedSight - observation->step3.dip;
+
+    if (!(observation->step3.astronomicalHorizonAltitude > deg2rad(1))) {
+        Serial.println("Sight too low to process");
+        observation->state = observation_t::ERROR;
+        return;
+    }
+
+    observation->state = observation_t::ASTRONOMICAL_HORIZON_CONVERSION_APPLIED;
+}
+
+void step4_compensate_refraction(observation_t *observation) {
+    if (observation->state != observation_t::ASTRONOMICAL_HORIZON_CONVERSION_APPLIED) {
+        return;
+    }
+
+    const double h = observation->step3.astronomicalHorizonAltitude;
+
+    const double RInMinutes = 1 / tan(h + REFRACTION_BENNETT_NOMINATOR / (h + REFRACTION_BENNETT_DENOMINATOR ));
+    const double RinRadians = deg2rad(RInMinutes / 60);
+    const double temperatureAndPressureScaling =
+        (REFRACTION_DEFAULT_PRESSURE / REFRACTION_BENNETT_PRESSURE_REFERENCE) *
+        (REFRACTION_BENNETT_TEMPERATURE_REFERENCE / REFRACTION_DEFAULT_TEMPERATURE);
+
+    observation->step4.refraction = RinRadians * temperatureAndPressureScaling;
+    observation->step4.unrefractedAltitude = observation->step3.astronomicalHorizonAltitude - observation->step4.refraction;
+
+    observation->state = observation_t::REFRACTION_APPLIED;
+}
+
+void step5_apply_limb(observation_t *observation) {
+    if (observation->state != observation_t::REFRACTION_APPLIED) {
+        return;
+    }
+
+    observation->step5.bodyCenterAltitude =
+        observation->step4.unrefractedAltitude -
+        observation->step0.limb * observation->step1.almanac.step5.angularRadius;
+
+    observation->state = observation_t::BODY_RADIUS_APPLIED;
+}
+
+void step6_convert_to_geocentric_altitude(observation_t *observation) {
+    if (observation->state != observation_t::BODY_RADIUS_APPLIED) {
+        return;
+    }
+
+/*
+ * The body center altitude is measured against the geodetic horizon (perpendicular to the plumb line). This step
+ * re-expresses it against the geocentric horizon (perpendicular to the geocentric location).
+ *
+ * In the geodetic horizon frame (east, north, up) the body direction is
+ *     d = (cos h sin A, cos h cos A, sin h)
+ * The geodetic and geocentric locations differ by the vertical deflection delta, in the meridian plane, with the
+ * geocentric location tilted towards the equator. Hence, in the same frame, the geocentric location is
+ *     l = (0, -s sin delta, cos delta),  s = sign of the geodetic latitude
+ * and the geocentric altitude is
+ *     asin(d . l) = asin(sin h cos delta - s sin delta cos h cos A)
+ * This is exact, not an approximation in delta.
+ *
+ * On the geocentric first pass (observer position is a true zero vector), or when the azimuth is undefined
+ * (at a pole, where the deflection is zero anyway), the altitude is passed on unchanged.
+ */
+    const almanac_t &almanac = observation->step1.almanac;
+    const double h = observation->step5.bodyCenterAltitude;
+
+    const bool is_geocentric_pass =
+        almanac.step0.observerPosition.x == 0 &&
+        almanac.step0.observerPosition.y == 0 &&
+        almanac.step0.observerPosition.z == 0;
+
+    if (is_geocentric_pass || isnan(almanac.step0.trueAzimuth)) {
+        observation->step6.geocentricAltitude = h;
+        observation->state = observation_t::CONVERTED_TO_GEOCENTRIC;
+        return;
+    }
+
+    const double delta = almanac.step0.verticalDeflection;
+    const double azimuth = almanac.step0.trueAzimuth;
+    const double latitude_sign = almanac.step0.geodeticLocationOfDate.z < 0 ? -1.0 : 1.0;
+
+    const double sine_altitude =
+        sin(h) * cos(delta) - latitude_sign * sin(delta) * cos(h) * cos(azimuth);
+
+    observation->step6.geocentricAltitude = asin(clamp_unit(sine_altitude));
+
+    observation->state = observation_t::CONVERTED_TO_GEOCENTRIC;
 }
 

@@ -181,6 +181,7 @@ public:
     void add(file_string input, uint32_t value);
     void add(lookup_seq input, uint32_t value);
 
+    void autocomplete(file_string *input);
 
     static bool isLegalCharacter(char c);
     static uint8_t getIndexEdge(char c);
@@ -189,7 +190,7 @@ public:
     void openFile(bool rw = false);
     void closeFile();
 
-    void autocomplete(file_string *input);
+    RecordState getState() const;
 
 private:
 
@@ -197,6 +198,7 @@ private:
     int fileDescriptor = -1;
     RecordState state = RecordState::New;
     IndexHeader header = IndexHeader();
+    IndexVertex vertex0 = IndexVertex();
     IndexVertex vertex = IndexVertex();
     IndexVertex nextVertex = IndexVertex();
 
@@ -205,7 +207,7 @@ private:
 
     index_result_t wrapLookup(lookup_seq lookup);
     bool wrapExists(lookup_seq lookup);
-    void wrapAdd(lookup_seq input, uint32_t value);
+    void wrapAdd(const lookup_seq &input, uint32_t value);
     lookup_seq wrapAutocomplete(lookup_seq lookup);
 
 };

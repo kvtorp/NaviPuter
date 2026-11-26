@@ -8,12 +8,63 @@
 #include <Arduino.h>
 #include "angles.h"
 
-void serial_dump_observation(const observation_t &observation) {
+void serial_dump_observation(const almanac_t &observation) {
 
     Serial.println("Step 0");
     Serial.println("JD of observation");
     Serial.println(observation.step0.timepoint.julianDate, 6);
+    Serial.println(observation.step0.timepoint.julianDay);
+    Serial.println(observation.step0.timepoint.julianDateFraction, 8);
+    Serial.println("Earth attitude");
+    Serial.print("x ( ");
+    Serial.print(observation.step0.equinoxXAxis.x, 6);
+    Serial.print(", ");
+    Serial.print(observation.step0.equinoxXAxis.y, 6);
+    Serial.print(", ");
+    Serial.print(observation.step0.equinoxXAxis.z, 6);
+    Serial.println(")");
     Serial.println();
+    Serial.print("y ( ");
+    Serial.print(observation.step0.equatorYAxis.x, 6);
+    Serial.print(", ");
+    Serial.print(observation.step0.equatorYAxis.y, 6);
+    Serial.print(", ");
+    Serial.print(observation.step0.equatorYAxis.z, 6);
+    Serial.println(")");
+    Serial.println();
+    Serial.print("z ( ");
+    Serial.print(observation.step0.celestialPoleZAxis.x, 6);
+    Serial.print(", ");
+    Serial.print(observation.step0.celestialPoleZAxis.y, 6);
+    Serial.print(", ");
+    Serial.print(observation.step0.celestialPoleZAxis.z, 6);
+    Serial.println(")");
+
+    Serial.print("|x| = ");
+    Serial.println(norm(observation.step0.equinoxXAxis), 8);
+    Serial.print("|y| = ");
+    Serial.println(norm(observation.step0.equatorYAxis), 8);
+    Serial.print("|z| = ");
+    Serial.println(norm(observation.step0.celestialPoleZAxis), 8);
+
+    Vector3D v = cross(observation.step0.equinoxXAxis, observation.step0.equatorYAxis);
+    Serial.print("x cross y = ( ");
+    Serial.print(v.x, 6);
+    Serial.print(", ");
+    Serial.print(v.y, 6);
+    Serial.print(", ");
+    Serial.print(v.z, 6);
+    Serial.println(")");
+    Serial.print("|x cross y| = ");
+    Serial.println(norm(v));
+    Serial.print("|x cross y - z| = ");
+    v = v - observation.step0.celestialPoleZAxis;
+    Serial.println(norm(v), 8);
+
+
+    Serial.println();
+
+
     Serial.println("Step 1");
     Serial.println("Earth position");
     Serial.print("x ");
@@ -60,16 +111,85 @@ void serial_dump_observation(const observation_t &observation) {
     Serial.println();
     Serial.println(observation.step5.distance, 6);
     Serial.println();
-    Serial.println("Step 6");
+    Serial.println("Step 7");
     Serial.println("Aberrated direction");
     Serial.print("x ");
-    Serial.print(observation.step6.direction.x, 6);
+    Serial.print(observation.step7.directionIcrs.x, 6);
     Serial.print(" y ");
-    Serial.print(observation.step6.direction.y, 6);
+    Serial.print(observation.step7.directionIcrs.y, 6);
     Serial.print(" z ");
-    Serial.print(observation.step6.direction.z, 6);
+    Serial.print(observation.step7.directionIcrs.z, 6);
     Serial.println();
 
+    double latitude = rad2deg(asin(observation.step7.directionIcrs.z));
+    double longitude = rad2deg(atan2(observation.step7.directionIcrs.y, observation.step7.directionIcrs.x));
+    int degrees, hours, minutes;
+    double seconds;
+
+    longitude = longitude / 15;
+    hours = int(longitude);
+    longitude = longitude - hours;
+    longitude = longitude * 60;
+    if (longitude < 0)
+        longitude+= 360;
+
+    minutes = int(longitude);
+    longitude = longitude - minutes;
+    seconds = longitude * 60;
+
+    Serial.print(hours);
+    Serial.print(" h ");
+    Serial.print(minutes);
+    Serial.print(" m ");
+    Serial.println(seconds);
+
+    degrees = int(latitude);
+    latitude = abs(latitude) - abs(degrees);
+    latitude = latitude * 60;
+    minutes = int(latitude);
+    latitude = latitude - minutes;
+    seconds = latitude * 60;
+
+    Serial.print(degrees);
+    Serial.print(" d ");
+    Serial.print(minutes);
+    Serial.print(" m ");
+    Serial.println(seconds);
+
+    Serial.println("Step 8");
+    Serial.println("Precessed and Nutated direction");
+    latitude = rad2deg(asin(observation.step8.directionOfDate.z));
+    longitude = rad2deg(atan2(observation.step8.directionOfDate.y, observation.step8.directionOfDate.x));
+
+    if (longitude < 0)
+        longitude+= 360;
+
+    longitude = longitude / 15;
+    hours = int(longitude);
+    longitude = longitude - hours;
+    longitude = longitude * 60;
+    minutes = int(longitude);
+    longitude = longitude - minutes;
+    seconds = longitude * 60;
+
+    Serial.print(hours);
+    Serial.print(" h ");
+    Serial.print(minutes);
+    Serial.print(" m ");
+    Serial.println(seconds);
+
+    degrees = int(latitude);
+    latitude = abs(latitude) - abs(degrees);
+    latitude = latitude * 60;
+    minutes = int(latitude);
+    latitude = latitude - minutes;
+    seconds = latitude * 60;
+
+    Serial.print(degrees);
+    Serial.print(" d ");
+    Serial.print(minutes);
+    Serial.print(" m ");
+    Serial.println(seconds);
 }
 
 
@@ -88,7 +208,7 @@ void AlmanacTest::display() {
 }
 
 void AlmanacTest::compute_body(const uint8_t body) {
-    observation_t observation;
+    almanac_t observation;
     timepoint_t t;
     t.year = 2026;
     t.month = 9;
@@ -97,7 +217,7 @@ void AlmanacTest::compute_body(const uint8_t body) {
     t.minute = 0;
     t.second = 0;
 
-    step0_set_time_body(&observation, t, body);
+    step0_set_time_body(&observation, t, body, { .x = 0, .y = 0, .z = 0 });
 
     unsigned long tst = micros();
 
@@ -115,8 +235,8 @@ void AlmanacTest::compute_body(const uint8_t body) {
     }
 
     // rad2deg() multiplies by 57.295779513082320876798154814105
-    double latitude = rad2deg(asin(observation.step6.direction.z));
-    double longitude = rad2deg(atan2(observation.step6.direction.y, observation.step6.direction.x));
+    double latitude = rad2deg(asin(observation.step7.directionIcrs.z));
+    double longitude = rad2deg(atan2(observation.step7.directionIcrs.y, observation.step7.directionIcrs.x));
 
     if (longitude < 0) {
         longitude+= 360;

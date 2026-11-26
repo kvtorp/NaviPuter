@@ -28,20 +28,20 @@ void AlmanacBase::display() {
 }
 
 void AlmanacBase::computeBody() {
-    observation_t observation;
+    almanac_t observation;
 
-    step0_set_time_body(&observation, get_now(), body);
+    step0_set_time_body(&observation, get_now(), body, { .x = 0, .y = 0, .z = 0 });
 
     for (int i = 0; i < calculate_sky_position.length; i++) {
         calculate_sky_position.bullets[i](&observation);
-        if (observation.state == observation_t::ERROR) {
+        if (observation.state == almanac_t::ERROR) {
             Serial.println("Error calculating position");
             screen.canvas->println("Error calculating position");
             return;
         }
     }
 
-    if (observation.state != observation_t::COMPLETE) {
+    if (observation.state != almanac_t::COMPLETE) {
         Serial.println("State machine stuck");
         screen.canvas->println("State machine stuck");
         return;
@@ -49,8 +49,8 @@ void AlmanacBase::computeBody() {
 
     serial_dump_observation(observation);
 
-    double latitude = rad2deg(asin(observation.step6.direction.z));
-    double longitude = rad2deg(atan2(observation.step6.direction.y, observation.step6.direction.x));
+    double latitude = rad2deg(asin(observation.step8.directionOfDate.z));
+    double longitude = rad2deg(atan2(observation.step8.directionOfDate.y, observation.step8.directionOfDate.x));
 
     if (longitude < 0) {
         longitude += 360;

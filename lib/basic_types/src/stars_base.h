@@ -4,6 +4,7 @@
 
 #ifndef NAVIPUTER_STARS_BASE_H
 #define NAVIPUTER_STARS_BASE_H
+#include <Arduino.h>
 #include <basic_types.h>
 #include <vector.h>
 
@@ -33,8 +34,28 @@ constexpr uint8_t SOLAR_INDEX(const uint8_t id) { return IS_SOLAR(id) ? id : SOL
 static constexpr uint32_t J2000 = 2451545; // Julian days until 2000-01-01 12:00:00 UTC
 constexpr double LIGHTSPEED = 299792.458; // km/s
 constexpr int CHEBYSHEV_DEGREE = 7; // Remember that a degree-N polynomial needs N+1 coefficients
+constexpr double AVERAGE_EARTH_RADIUS = 6371008.7714; // Average, m
+constexpr double WGS84_EQUATORIAL_RADIUS = 6378.137; // km
+constexpr double WGS84_FLATTENING = 1 / 298.257223563;
+constexpr double WGS84_POLAR_RADIUS = WGS84_EQUATORIAL_RADIUS * (1 - WGS84_FLATTENING); // km
+constexpr double STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT = 0.17;
+
+constexpr double REFRACTION_BENNETT_NOMINATOR = 7.31 * DEG_TO_RAD; // Radians
+constexpr double REFRACTION_BENNETT_DENOMINATOR = 4.4 * DEG_TO_RAD; // Radians
+constexpr double REFRACTION_BENNETT_PRESSURE_REFERENCE = 101000; // Pascal
+constexpr double REFRACTION_BENNETT_TEMPERATURE_REFERENCE = 283.15; // Kelvin
+constexpr double REFRACTION_DEFAULT_PRESSURE = 101325; // Pascal
+constexpr double REFRACTION_DEFAULT_TEMPERATURE = 297.15; // Kelvin
+
+
+constexpr double SUN_RADIUS = 695700; // km
+constexpr double MOON_RADIUS = 1737.4; // km
+
 
 constexpr double TIME_TT_UTC_DIFFERENCE_JD = 69.184 / 86400.0;
+constexpr double TIME_UT1_UTC_DIFFERENCE = 0;
+
+constexpr double ARCSECONDS_TO_RADIANS = 4.84813681109536e-6;
 
 
 typedef struct coefficient_set_t {
@@ -44,12 +65,33 @@ typedef struct coefficient_set_t {
 } coefficient_set_t;
 
 
-typedef struct observation_t {
-    enum { NEW, TIME_BODY_SET, BODY_IS_SOLAR, TRIAL_DISTANCE_KNOWN, LIGHT_TIME_ESTIMATED, LIGHT_TIME_COEFFICIENTS_LOADED, BODY_IS_STAR, GEOCENTRIC_DIRECTION_KNOWN, COMPLETE, ERROR } state = NEW;
-    enum { NONE, BAD_BODY, FILE_ERROR  } reason = NONE;
+typedef struct almanac_t {
+    enum {
+        NEW,
+        TIME_BODY_SET,
+        BODY_IS_SOLAR,
+        TRIAL_DISTANCE_KNOWN,
+        LIGHT_TIME_ESTIMATED,
+        LIGHT_TIME_COEFFICIENTS_LOADED,
+        BODY_IS_STAR,
+        GEOCENTRIC_DIRECTION_KNOWN,
+        ABERRATION_APPLIED,
+        COMPLETE, ERROR
+    } state = NEW;
+    enum : uint8_t { NONE, BAD_BODY, FILE_ERROR  } reason = NONE;
     struct {
-        uint8_t body = 255;
+        uint8_t body = SOLAR_INVALID;
         timepoint_t timepoint;
+
+        // True-of-date axes in ICRS
+        Vector3D equinoxXAxis = {};
+        Vector3D equatorYAxis = {};
+        Vector3D celestialPoleZAxis = {};
+        double angleGAST = 0;
+        Vector3D observerPosition = {}; // km, ICRS, relative to earth's center
+        double trueAzimuth = 0; // Radians, clockwise from true north, measured around the geodetic location
+        Vector3D geodeticLocationOfDate = {}; // Ellipsoid normal (local plumb vertical) at the observer, true-of-date
+        double verticalDeflection = 0; // Angle between geodetic and geocentric location, radians
     } step0;
     struct {
         coefficient_set_t beam = {};
@@ -73,18 +115,82 @@ typedef struct observation_t {
         Vector3D position = { 0, 0, 0};
         Vector3D direction = { 0, 0, 0};
         double distance = 0;
+        double angularRadius = 0; // radians
     } step5;
     struct {
-        Vector3D direction = { 0, 0, 0};
+        Vector3D directionIcrs = { 0, 0, 0};
+    } step7;
+    struct {
+        Vector3D directionOfDate = { 0, 0, 0};
+    } step8;
+} almanac_t;
+
+typedef void (*almanac_edge)(almanac_t *o);
+
+typedef enum : int8_t { LIMB_CENTER = 0, LIMB_LOWER = -1, LIMB_UPPER = 1 } limb_t;
+
+typedef struct observation_t {
+    enum {
+        NEW,
+        MEASUREMENTS_SET,
+        ALMANAC_COMPUTED,
+        INSTRUMENT_CORRECTION_APPLIED,
+        ASTRONOMICAL_HORIZON_CONVERSION_APPLIED,
+        REFRACTION_APPLIED,
+        BODY_RADIUS_APPLIED,
+        CONVERTED_TO_GEOCENTRIC,
+        ZENITH_ANGLE_COMPUTED,
+        ERROR
+    } state = NEW;
+
+    struct {
+        timepoint_t timepoint;
+        uint8_t body = SOLAR_INVALID;
+        double rawSight = 0;
+        limb_t limb = LIMB_CENTER;
+        double indexCompensation = 0;
+        double heightOfEye = 0;  // Meters
+        Vector3D observerLocation = {};
+        double terrestrialRefractionCoefficient = 0;
+    } step0;
+
+    struct {
+        almanac_t almanac;
+    } step1;
+
+    struct {
+        double instrumentErrorCorrectedSight = 0;
+    } step2;
+
+    struct {
+        double dip = 0;
+        double astronomicalHorizonAltitude = 0;
+    } step3;
+
+    struct {
+        double refraction = 0;
+        double unrefractedAltitude = 0;
+    } step4;
+
+    struct {
+        double bodyCenterAltitude = 0;
+    } step5;
+
+    struct {
+        double geocentricAltitude = 0;
     } step6;
+
+    struct {
+        double zenithAngle = 0;
+    } step7;
+
 } observation_t;
 
-typedef void (*edge_function)(observation_t *o);
 
-typedef struct {
+typedef struct almanac_magazine_t {
     const int length;
-    const edge_function bullets[10];
-} magazine_t;
+    const almanac_edge bullets[10];
+} almanac_magazine_t;
 
 typedef struct coefficient_result {
     coefficient_set_t coefficients = {};
@@ -95,7 +201,16 @@ typedef struct position_result {
     Vector3D direction = {};
     double distance = 0;
     RecordState state = RecordState::Empty;
-} vector_result;
+} position_result;
+
+typedef void (*observation_edge)(observation_t *o);
+
+typedef struct observation_magazine_t {
+    const int length;
+    const observation_edge bullets[10];
+} observation_magazine_t;
+
+
 
 
 #endif //NAVIPUTER_STARS_BASE_H
