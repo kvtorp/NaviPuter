@@ -139,7 +139,7 @@ typedef struct observation_t {
         REFRACTION_APPLIED,
         BODY_RADIUS_APPLIED,
         CONVERTED_TO_GEOCENTRIC,
-        ZENITH_ANGLE_COMPUTED,
+        COMPLETE,
         ERROR
     } state = NEW;
 

@@ -38,6 +38,7 @@ void step3_convert_to_astronomical_horizon(observation_t *observation);
 void step4_compensate_refraction(observation_t *observation);
 void step5_apply_limb(observation_t *observation);
 void step6_convert_to_geocentric_altitude(observation_t *observation);
+void step7_compute_zenith_angle(observation_t *observation);
 
 bool compute_intercepts(
     const observation_t *leftBody,
@@ -116,14 +117,15 @@ constexpr almanac_magazine_t iterate_solar_position = {
 };
 
 constexpr observation_magazine_t reduce_sight = {
-    .length = 6,
+    .length = 7,
     .bullets = {
         step1_compute_almanac,
         step2_correct_instrument_error,
         step3_convert_to_astronomical_horizon,
         step4_compensate_refraction,
         step5_apply_limb,
-        step6_convert_to_geocentric_altitude
+        step6_convert_to_geocentric_altitude,
+        step7_compute_zenith_angle
     }
 };
 

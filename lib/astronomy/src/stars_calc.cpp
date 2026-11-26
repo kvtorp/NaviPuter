@@ -180,8 +180,12 @@ bool compute_intercepts(
  * that are at a distance of at least 1000 nm, which translates to a z_squared check: z_squared < 0.021
  * Zero-intercept and single-intercept pairs are rejected
  *
- * Returns value: if two distinct, well-conditioned solutions exist.
+ * Returns value: if both sight reductions are complete, and two distinct, well-conditioned solutions exist.
  */
+    if (leftBody->state != observation_t::COMPLETE || rightBody->state != observation_t::COMPLETE) {
+        return false;
+    }
+
     const Vector3D leftDirection = leftBody->step1.almanac.step8.directionOfDate;
     const Vector3D rightDirection = rightBody->step1.almanac.step8.directionOfDate;
 
@@ -805,5 +809,16 @@ void step6_convert_to_geocentric_altitude(observation_t *observation) {
     observation->step6.geocentricAltitude = asin(clamp_unit(sine_altitude));
 
     observation->state = observation_t::CONVERTED_TO_GEOCENTRIC;
+}
+
+void step7_compute_zenith_angle(observation_t *observation) {
+    if (observation->state != observation_t::CONVERTED_TO_GEOCENTRIC) {
+        return;
+    }
+
+    // Zenith distance: the radius, on the unit sphere, of the circle of equal altitude around the body's direction
+    observation->step7.zenithAngle = M_PI / 2 - observation->step6.geocentricAltitude;
+
+    observation->state = observation_t::COMPLETE;
 }
 
