@@ -75,18 +75,15 @@ public:
     }
 
     void readRecord(uint8_t star, uint8_t yearIndex) {
-        Serial.println(( STAR_INDEX(star) * header->getNumYears() + yearIndex ));
         this->readAt( STAR_INDEX(star) * header->getNumYears() + yearIndex );
 
         if (this->getState() != RecordState::Synced) {
-        Serial.print("Trying to read index ");
-        Serial.println("Read did not go well");
+            LOG_ERROR("ER0301", "Star position record %u read failed", (unsigned) (STAR_INDEX(star) * header->getNumYears() + yearIndex));
             return;
         }
 
         if (STAR_INDEX(star) != getStarIndex() || yearIndex != getYearIndex()) {
-        Serial.print("Trying to read index ");
-            Serial.println("Unaligned read");
+            LOG_ERROR("ER0302", "Unaligned star position read");
             this->state = RecordState::Corrupt;
             return;
         }
@@ -194,7 +191,7 @@ public:
         }
 
         if (bodyIndex != getBodyIndex() || dayOffset != getDayOffset()) {
-            Serial.println("Unaligned read");
+            LOG_ERROR("ER0303", "Unaligned planet position read");
             this->state = RecordState::Corrupt;
             return;
         }
@@ -293,7 +290,7 @@ public:
 
     bool getObservation(observation_t *observation) const {
         if (state == RecordState::Empty || state == RecordState::Corrupt) {
-            Serial.println("Wrong state for getObservation");
+            LOG_ERROR("ER0304", "Wrong state for getObservation");
             return false;
         }
 

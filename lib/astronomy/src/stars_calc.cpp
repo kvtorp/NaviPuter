@@ -9,6 +9,7 @@
 #include <erfa.h>
 
 #include "angles.h"
+#include <logging.h>
 
 
 static timepoint_t now;
@@ -254,14 +255,14 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDat
  * untouched. At the poles all values are valid except trueAzimuth, which is undefined and set to NAN.
  */
     if (almanac->state != almanac_t::COMPLETE) {
-        Serial.println("Almanac not complete, cannot compute observer position");
+        LOG_ERROR("ER0401", "Almanac not complete, cannot compute observer position");
         return false;
     }
 
     const double length = norm(locationOfDate);
 
     if (length == 0) {
-        Serial.println("Location is a zero vector, cannot compute observer position");
+        LOG_ERROR("ER0402", "Location is a zero vector, cannot compute observer position");
         return false;
     }
 
@@ -322,7 +323,7 @@ void step0_set_time_body(almanac_t *almanac, const timepoint_t timepoint, const 
     almanac->state = almanac_t::ERROR;
 
     if (!IS_SOLAR(body) && !IS_STAR(body)) {
-        Serial.println("Neither planet nor star");
+        LOG_ERROR("ER0403", "Neither planet nor star");
         almanac->step0.body = SOLAR_INVALID;
         almanac->reason = almanac_t::BAD_BODY;
         return;
@@ -349,8 +350,6 @@ void step0_set_time_body(almanac_t *almanac, const timepoint_t timepoint, const 
         almanac->step0.timepoint.julianDay, almanac->step0.timepoint.julianDateFraction + TIME_UT1_UTC_DIFFERENCE,
         almanac->step0.timepoint.julianDay, almanac->step0.timepoint.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD,
         precessionNutation);
-    Serial.println("GAST angle");
-    Serial.println(almanac->step0.angleGAST);
 
     almanac->state = almanac_t::TIME_BODY_SET;
 }
@@ -372,7 +371,7 @@ void step1_compute_earth(almanac_t *almanac) {
 
     if (!beam_coefficients_loaded) {
         almanac->reason = almanac_t::FILE_ERROR;
-        Serial.println("No coefficients for BEAM");
+        LOG_ERROR("ER0404", "No coefficients for BEAM");
         return;
     }
 
@@ -383,7 +382,7 @@ void step1_compute_earth(almanac_t *almanac) {
 
     if (!earth_coefficients_loaded) {
         almanac->reason = almanac_t::FILE_ERROR;
-        Serial.println("No coefficients for earth");
+        LOG_ERROR("ER0405", "No coefficients for earth");
         return;
     }
 
@@ -429,7 +428,7 @@ void step2_compute_solar(almanac_t *almanac) {
 
     if (!body_coefficients_loaded) {
         almanac->reason = almanac_t::FILE_ERROR;
-        Serial.println("No coefficients for body");
+        LOG_ERROR("ER0406", "No coefficients for body");
         return;
     }
 
@@ -508,7 +507,7 @@ void step4_get_ls_chebyshev(almanac_t *almanac) {
 
     if (!beam_coefficients_loaded) {
         almanac->reason = almanac_t::FILE_ERROR;
-        Serial.println("No coefficients for BEAM 2");
+        LOG_ERROR("ER0407", "No coefficients for BEAM, light time");
         return;
     }
 
@@ -519,7 +518,7 @@ void step4_get_ls_chebyshev(almanac_t *almanac) {
 
     if (!body_coefficients_loaded) {
         almanac->reason = almanac_t::FILE_ERROR;
-        Serial.println("No coefficients for body");
+        LOG_ERROR("ER0408", "No coefficients for body, light time");
         return;
     }
 
@@ -565,7 +564,7 @@ void step6_compute_star_direction(almanac_t *almanac) {
 
     if (!star_loaded) {
         almanac->reason = almanac_t::FILE_ERROR;
-        Serial.println("No direction for star");
+        LOG_ERROR("ER0409", "No direction for star");
         return;
     }
 
@@ -671,31 +670,31 @@ void step0_set_measurements(
     }
 
     if (!(sight >= 0 && sight <= deg2rad(120))) {
-        Serial.println("Sight is implausible");
+        LOG_ERROR("ER0410", "Sight is implausible");
         observation->state = observation_t::ERROR;
         return;
     }
 
     if (!(height_of_eye >= 0 && height_of_eye < 20000)) {
-        Serial.println("Height of eye is implausible");
+        LOG_ERROR("ER0411", "Height of eye is implausible");
         observation->state = observation_t::ERROR;
         return;
     }
 
     if (!(limb >= -1 && limb <= 1)) {
-        Serial.println("Limb is out of range");
+        LOG_ERROR("ER0412", "Limb is out of range");
         observation->state = observation_t::ERROR;
         return;
     }
 
     if (!(index_compensation > deg2rad(-1) && index_compensation < deg2rad(1))) {
-        Serial.println("Index compensation is implausible");
+        LOG_ERROR("ER0413", "Index compensation is implausible");
         observation->state = observation_t::ERROR;
         return;
     }
 
     if (!(STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT >= 0 && STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT < 1)) {
-        Serial.println("Atmospheric refraction constant is wrong");
+        LOG_ERROR("ER0414", "Atmospheric refraction constant is wrong");
         observation->state = observation_t::ERROR;
         return;
     }
@@ -729,7 +728,7 @@ void step1_compute_almanac(observation_t *observation) {
     for (int i = 0; i < calculate_sky_position.length; i++) {
         calculate_sky_position.bullets[i](&observation->step1.almanac);
         if (observation->step1.almanac.state == almanac_t::ERROR) {
-            Serial.println("Error calculating position");
+            LOG_ERROR("ER0415", "Error calculating almanac for sight");
             observation->state = observation_t::ERROR;
             return;
         }
@@ -770,7 +769,7 @@ void step3_convert_to_astronomical_horizon(observation_t *observation) {
         observation->step2.instrumentErrorCorrectedSight - observation->step3.dip;
 
     if (!(observation->step3.astronomicalHorizonAltitude > deg2rad(1))) {
-        Serial.println("Sight too low to process");
+        LOG_ERROR("ER0416", "Sight too low to process");
         observation->state = observation_t::ERROR;
         return;
     }

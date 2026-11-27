@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <unistd.h>
 #include <basic_types.h>
+#include <logging.h>
 
 static const char *PERSISTENCE_FILE PROGMEM = "/sd/navi/persist.bin";
 
@@ -51,13 +52,12 @@ public:
         size_t position = headerLength + index * bufferLength;
 
         if (state != RecordState::Empty) {
-            Serial.println("Wrong state for read");
+            LOG_ERROR("ER0101", "Wrong state for readAt");
             return;
         }
 
         if ( lseek(fileDescriptor, position, SEEK_SET) != position ) {
-            Serial.print("Could not go to position ");
-            Serial.println(position);
+            LOG_ERROR("ER0102", "Could not go to position %lu", (unsigned long) position);
             state = RecordState::Corrupt;
             return;
         }
@@ -69,7 +69,7 @@ public:
         }
 
         if (index != getIndex()) {
-            Serial.print("Index mismatch");
+            LOG_ERROR("ER0103", "Index mismatch");
             state = RecordState::Corrupt;
             return;
         }
@@ -79,7 +79,7 @@ public:
         size_t totalBytesRead = 0;
 
         if (state != RecordState::Empty) {
-            Serial.println("Wrong state for read");
+            LOG_ERROR("ER0104", "Wrong state for readNext");
             return;
         }
 
@@ -89,7 +89,7 @@ public:
             ssize_t readBytes = read(fileDescriptor, (buffer + totalBytesRead), bufferLength - totalBytesRead);
 
             if (readBytes <= 0) {
-                Serial.println("File read error");
+                LOG_ERROR("ER0105", "File read error");
                 return;
             }
 
@@ -99,7 +99,7 @@ public:
         computeChecksum();
 
         if (!checksum.check(buffer[bufferLength - 2], buffer[bufferLength - 1])) {
-            Serial.println("Checksum did not check");
+            LOG_ERROR("ER0106", "Checksum did not check");
             return;
         }
 
@@ -127,12 +127,12 @@ protected:
         T result{};
 
         if (state == RecordState::Empty || state == RecordState::Corrupt) {
-            Serial.println("Wrong state for getField");
+            LOG_ERROR("ER0107", "Wrong state for getField");
             return result;
         }
 
         if (index + sizeof(T) + 2 > bufferLength) {
-            Serial.println("Trying to read beyond end of buffer");
+            LOG_ERROR("ER0108", "Trying to read beyond end of buffer");
             return result;
         }
 
@@ -150,7 +150,7 @@ protected:
         }*/
 
         if (index + sizeof(T) + 2 > bufferLength) {
-            Serial.println("Trying to set value beyond end of buffer");
+            LOG_ERROR("ER0109", "Trying to set value beyond end of buffer");
             return;
         }
 
@@ -167,7 +167,7 @@ protected:
         } */
 
         if (index + sizeof(T) + 2 > bufferLength) {
-            Serial.println("Trying to update value beyond end of buffer");
+            LOG_ERROR("ER0110", "Trying to update value beyond end of buffer");
             return;
         }
 
@@ -183,7 +183,7 @@ protected:
     uint32_t getInteger(const size_t index) const { return getField<uint32_t>(index); }
     uint32_t get24BitInteger(const size_t index) const {
         if (index + 3 + 2 > bufferLength) {
-            Serial.println("Trying to read beyond end of buffer");
+            LOG_ERROR("ER0111", "Trying to read 24 bit integer beyond end of buffer");
             return 0;
         }
 
@@ -205,7 +205,7 @@ protected:
     void setInteger(const size_t index, const uint32_t i) { setField<uint32_t>(index, i); }
     void set24BitInteger(const size_t index, const uint32_t i24) {
         if (index + 3 + 2 > bufferLength) {
-            Serial.println("Trying to set value beyond end of buffer");
+            LOG_ERROR("ER0112", "Trying to set 24 bit integer beyond end of buffer");
             return;
         }
 
@@ -216,12 +216,12 @@ protected:
 
     void setString(const size_t index, const file_string s) {
         if (state != RecordState::Empty && state != RecordState::New) {
-            Serial.println("Wrong state for setField");
+            LOG_ERROR("ER0113", "Wrong state for setString");
             return;
         }
 
         if (index + FILE_STRING_LENGTH + 2 > bufferLength) {
-            Serial.println("Trying to set value beyond end of buffer");
+            LOG_ERROR("ER0114", "Trying to set string beyond end of buffer");
             return;
         }
 
@@ -238,7 +238,7 @@ protected:
     void updateInteger(const size_t index, const uint32_t i) { updateField<uint32_t>(index, i); }
     void update24BitInteger(const size_t index, const uint32_t i24) {
         if (index + 3 + 2 > bufferLength) {
-            Serial.println("Trying to update value beyond end of buffer");
+            LOG_ERROR("ER0115", "Trying to update 24 bit integer beyond end of buffer");
             return;
         }
 
@@ -248,12 +248,12 @@ protected:
     }
     void updateString(size_t index, const file_string s) {
         if (state != RecordState::New && state != RecordState::Updated && state != RecordState::Synced) {
-            Serial.println("Wrong state for updateField");
+            LOG_ERROR("ER0116", "Wrong state for updateString");
             return;
         }
 
         if (index + FILE_STRING_LENGTH + 2 > bufferLength) {
-            Serial.println("Trying to update value beyond end of buffer");
+            LOG_ERROR("ER0117", "Trying to update string beyond end of buffer");
             return;
         }
 
@@ -276,7 +276,7 @@ protected:
         if (state != RecordState::New && state != RecordState::Updated) {
             // Re-saving a saved record is not an error
             if ( state != RecordState::Synced ) {
-                Serial.println("Wrong state for saving");
+                LOG_ERROR("ER0118", "Wrong state for saving");
             }
             return;
         }
@@ -286,7 +286,7 @@ protected:
         buffer[bufferLength - 1] = checksum.checkB;
 
         if ( lseek(fileDescriptor, getFilePosition(), SEEK_SET) != getFilePosition()) {
-            Serial.println("File seek error");
+            LOG_ERROR("ER0119", "File seek error");
             return;
         }
 
@@ -296,7 +296,7 @@ protected:
             ssize_t writtenBytes = write(fileDescriptor, buffer + totalBytesWritten, bufferLength - totalBytesWritten);
 
             if (writtenBytes <= 0) {
-                Serial.println("File write error");
+                LOG_ERROR("ER0120", "File write error");
                 return;
             }
 
@@ -304,7 +304,7 @@ protected:
         }
 
         if ( fsync(fileDescriptor) != 0) {
-            Serial.println("Sync ambiguous");
+            LOG_ERROR("ER0121", "Sync ambiguous");
         }
 
         state = RecordState::Synced;
@@ -323,7 +323,7 @@ public:
 
     void read() {
         if (this->state != RecordState::Empty) {
-            Serial.println("Wrong state for read");
+            LOG_ERROR("ER0122", "Wrong state for header read");
             return;
         }
 

@@ -15,19 +15,19 @@ void Index::makeNextVertex(uint8_t edge) {
     nextVertex.saveVertex();
 
     if (nextVertex.getState() != RecordState::Synced) {
-        Serial.println("Could not add vertex");
+        LOG_ERROR("ER0201", "Could not add vertex");
         return;
     }
 
     header.incrementVertexCount();
     if (header.getState() != RecordState::Synced) {
-        Serial.println("Could not increment vertex count");
+        LOG_ERROR("ER0202", "Could not increment vertex count");
         return;
     }
 
     vertex.setNext(edge, nextVertex.getVertexIndex());
     if (vertex.getState() != RecordState::Synced) {
-        Serial.println("Could not update edge in parent vertex");
+        LOG_ERROR("ER0203", "Could not update edge in parent vertex");
         return;
     }
 }
@@ -39,7 +39,7 @@ void Index::initialise() {
 
     if (fileDescriptor < 0) {
         state = RecordState::Corrupt;
-        Serial.println("Failed to open index file for RW");
+        LOG_ERROR("ER0204", "Failed to open index file for RW");
         return;
     }
 
@@ -53,7 +53,7 @@ void Index::initialise() {
     vertex0.readAt(0);
 
     if (header.getState() != RecordState::Synced || Persistence.getState() != RecordState::Synced) {
-        Serial.println("Index file did not load cleanly, building it");
+        LOG_ERROR("ER0205", "Index file did not load cleanly, building it");
 
         header.reset();
         header.setFileType();
@@ -71,12 +71,12 @@ void Index::initialise() {
 
     if (header.getState() != RecordState::Synced) {
         state = RecordState::Corrupt;
-        Serial.println("Index header not OK");
+        LOG_ERROR("ER0206", "Index header not OK");
     } else {
     }
     if (vertex0.getState() != RecordState::Synced) {
         state = RecordState::Corrupt;
-        Serial.println("Index record not OK");
+        LOG_ERROR("ER0207", "Index record not OK");
     } else {
     }
 
@@ -269,7 +269,7 @@ bool Index::findFirstMatch(uint32_t root, index_result_t *result) {
     nextVertex.readAt(root);
 
     if (nextVertex.getState() != RecordState::Synced) {
-        Serial.println(R"(Failed to read node)" + root);
+        LOG_ERROR("ER0208", "Failed to read node %lu", (unsigned long) root);
         return false;
     }
 
@@ -296,8 +296,7 @@ void Index::openFile(const bool rw) {
     fileDescriptor = open(fileName, rw ? O_RDWR : O_RDONLY);
 
     if (fileDescriptor < 0) {
-        Serial.println("Failed to open existing index file");
-        Serial.println(errno);
+        LOG_ERROR("ER0209", "Failed to open existing index file, errno %d", errno);
         state = RecordState::Corrupt;
         return;
     }
@@ -354,13 +353,11 @@ lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
     // First go through the lookup sequence, to position correctly
     // And incidentally discover if there is no match
     for (int i = 0; i < lookup.length; i++) {
-        Serial.println(getCharForEdge(lookup.buffer[i]));
 
         uint32_t next = vertex.getNext(lookup.buffer[i]);
 
         // Uh, all letters are not there, go for the longest match so far
         if (next == 0) {
-            Serial.println("Nonmatch");
             result.length = lastResult;
             return result;
         }
@@ -373,8 +370,6 @@ lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
 
         if (vertex.isResult() || vertex.getEdgeCount() > 1) {
             lastResult = i+1;
-            Serial.print("last result ");
-            Serial.println(i);
         }
 
     }

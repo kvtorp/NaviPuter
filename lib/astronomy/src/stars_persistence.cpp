@@ -16,7 +16,7 @@ void SolarSystemEphemeris::begin() {
     fileDescriptor = open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, O_RDONLY);
 
     if (fileDescriptor < 0) {
-        Serial.println("No planet positions");
+        LOG_ERROR("ER0305", "No planet positions");
         return;
     }
 
@@ -30,13 +30,13 @@ void SolarSystemEphemeris::begin() {
 
     if (header.getState() != RecordState::Synced) {
         close(fileDescriptor);
-        Serial.println("Planets positions header could not be read");
+        LOG_ERROR("ER0306", "Planet positions header could not be read");
         return;
     }
 
     if (header.getFileType() != FILE_TYPE_SOLAR_EPHEMERIS) {
         close(fileDescriptor);
-        Serial.println("Planet positions file is not a planet positions file");
+        LOG_ERROR("ER0307", "Planet positions file is not a planet positions file");
         return;
     }
 
@@ -80,10 +80,7 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
         result->state = RecordState::OutOfBounds;
 
         // TODO This would be a great point to find a better file
-        Serial.println("Date outside file range");
-        Serial.println(timepoint.julianDay);
-        Serial.println(startDay);
-        Serial.println(numberOfDays);
+        LOG_ERROR("ER0308", "Date outside planet file range: day %lu, file starts %lu and has %u days", (unsigned long) timepoint.julianDay, (unsigned long) startDay, (unsigned) numberOfDays);
         return;
     }
 
@@ -97,7 +94,7 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
         // TODO This would be a great point to find a better file
         state = RecordState::Corrupt;
         result->state = RecordState::Corrupt;
-        Serial.println("Record read failed");
+        LOG_ERROR("ER0309", "Planet record read failed");
         return;
     }
 
@@ -125,7 +122,7 @@ void StarPositions::begin() {
     fileDescriptor = open(ASTRO_STAR_EPHEMERIS, O_RDONLY);
 
     if (fileDescriptor < 0) {
-        Serial.println("No star positions");
+        LOG_ERROR("ER0310", "No star positions");
         return;
     }
 
@@ -139,13 +136,13 @@ void StarPositions::begin() {
 
     if (header.getState() != RecordState::Synced) {
         close(fileDescriptor);
-        Serial.println("Star positions header could not be read");
+        LOG_ERROR("ER0311", "Star positions header could not be read");
         return;
     }
 
     if (header.getFileType() != FILE_TYPE_STAR_POSITIONS) {
         close(fileDescriptor);
-        Serial.println("Star positions file is not a star positions file");
+        LOG_ERROR("ER0312", "Star positions file is not a star positions file");
         return;
     }
 
@@ -166,7 +163,7 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
     result.state = RecordState::Corrupt;
 
     if (!IS_STAR(star)) {
-        Serial.println("Body is not a star");
+        LOG_ERROR("ER0313", "Body is not a star");
         return result;
     }
 
@@ -189,7 +186,7 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
         if (lazy)
             end();
 
-        Serial.println("Star not in position file");
+        LOG_ERROR("ER0314", "Star not in position file");
         return result;
     }
 
@@ -197,7 +194,7 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
         if (lazy)
             end();
 
-        Serial.println("Year before start of position file");
+        LOG_ERROR("ER0315", "Year before start of position file");
         return result;
     }
 
@@ -205,7 +202,7 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
         if (lazy)
             end();
 
-        Serial.println("Year after end of position file");
+        LOG_ERROR("ER0316", "Year after end of position file");
         return result;
     }
 
@@ -220,7 +217,7 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
     if (record.getState() != RecordState::Synced) {
         // TODO This would be a great point to find a better file
         result.state = RecordState::Corrupt;
-        Serial.println("Record read failed");
+        LOG_ERROR("ER0317", "Star record read failed");
         return result;
     }
 
@@ -290,7 +287,7 @@ void ObservationList::begin() {
                          : open(ASTRO_OBSERVATIONS, O_RDWR | O_CREAT | O_EXCL);
 
     if (fileDescriptor < 0) {
-        Serial.println("Could not open observations file");
+        LOG_ERROR("ER0318", "Could not open observations file");
         return;
     }
 
@@ -308,7 +305,7 @@ void ObservationList::begin() {
     }
 
     // The list is temporary storage: a new, bad or foreign file is simply started over
-    Serial.println("Observations file new or invalid, starting a new list");
+    LOG_STATUS("Observations file new or invalid, starting a new list");
     initialise();
 }
 
@@ -320,7 +317,7 @@ void ObservationList::initialise() {
     header.saveHeader();
 
     if (header.getState() != RecordState::Synced) {
-        Serial.println("Observations header could not be written");
+        LOG_ERROR("ER0319", "Observations header could not be written");
         state = RecordState::Corrupt;
         return;
     }
@@ -389,7 +386,7 @@ bool ObservationList::clear() {
     }
 
     if (unlink(ASTRO_OBSERVATIONS) != 0) {
-        Serial.println("Could not delete observations file");
+        LOG_ERROR("ER0320", "Could not delete observations file");
         return false;
     }
 
@@ -398,7 +395,7 @@ bool ObservationList::clear() {
 
 uint32_t ObservationList::wrapGetObservationCount() {
     if (state != RecordState::Synced) {
-        Serial.println("Observation list not available");
+        LOG_ERROR("ER0321", "Observation list not available for count");
         return 0;
     }
 
@@ -407,12 +404,12 @@ uint32_t ObservationList::wrapGetObservationCount() {
 
 bool ObservationList::wrapGetObservation(const uint32_t number, observation_t *observation) {
     if (state != RecordState::Synced) {
-        Serial.println("Observation list not available");
+        LOG_ERROR("ER0322", "Observation list not available for get");
         return false;
     }
 
     if (number >= header.getObservationCount()) {
-        Serial.println("Observation number out of range");
+        LOG_ERROR("ER0323", "Observation number out of range for get");
         return false;
     }
 
@@ -420,7 +417,7 @@ bool ObservationList::wrapGetObservation(const uint32_t number, observation_t *o
     record.readAt(number);
 
     if (record.getState() != RecordState::Synced) {
-        Serial.println("Observation read failed");
+        LOG_ERROR("ER0324", "Observation read failed");
         return false;
     }
 
@@ -429,12 +426,12 @@ bool ObservationList::wrapGetObservation(const uint32_t number, observation_t *o
 
 bool ObservationList::wrapSetObservation(const uint32_t number, const observation_t *observation) {
     if (state != RecordState::Synced) {
-        Serial.println("Observation list not available");
+        LOG_ERROR("ER0325", "Observation list not available for set");
         return false;
     }
 
     if (number >= header.getObservationCount()) {
-        Serial.println("Observation number out of range");
+        LOG_ERROR("ER0326", "Observation number out of range for set");
         return false;
     }
 
@@ -444,7 +441,7 @@ bool ObservationList::wrapSetObservation(const uint32_t number, const observatio
     record.saveObservation();
 
     if (record.getState() != RecordState::Synced) {
-        Serial.println("Observation write failed");
+        LOG_ERROR("ER0327", "Observation write failed");
         return false;
     }
 
@@ -453,7 +450,7 @@ bool ObservationList::wrapSetObservation(const uint32_t number, const observatio
 
 bool ObservationList::wrapAddObservation(const observation_t *observation, uint32_t *number) {
     if (state != RecordState::Synced) {
-        Serial.println("Observation list not available");
+        LOG_ERROR("ER0328", "Observation list not available for add");
         return false;
     }
 
@@ -466,7 +463,7 @@ bool ObservationList::wrapAddObservation(const observation_t *observation, uint3
     record.saveObservation();
 
     if (record.getState() != RecordState::Synced) {
-        Serial.println("Observation line write failed");
+        LOG_ERROR("ER0329", "Observation line write failed");
         return false;
     }
 
@@ -475,7 +472,7 @@ bool ObservationList::wrapAddObservation(const observation_t *observation, uint3
 
     if (header.getState() != RecordState::Synced) {
         // The header buffer no longer matches the file
-        Serial.println("Observations header write failed");
+        LOG_ERROR("ER0330", "Observations header write failed");
         state = RecordState::Corrupt;
         return false;
     }

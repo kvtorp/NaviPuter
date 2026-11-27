@@ -421,9 +421,15 @@ void MenuBase::printPage() {
 }
 
 bool MenuBase::notifyCharacter(const char c) {
-    int sm = c - '1';
-    if (sm >= 0 && sm < menuEntries)
-        subMenus[sm]->display();
+    const int sm = c - '1';
+
+    if (sm < 0 || sm >= menuEntries) {
+        // Not a menu entry
+        return false;
+    }
+
+    LOG_STATUS("Menu %s > %s", name, subMenus[sm]->name);
+    subMenus[sm]->display();
 
     return false;
 }
@@ -680,7 +686,6 @@ void DateInput::display() {
 }
 
 bool DateInput::notifyCharacter(const char c) {
-    Serial.println(c);
     return (c >= '0' && c <= '9') || c == '-';
 }
 

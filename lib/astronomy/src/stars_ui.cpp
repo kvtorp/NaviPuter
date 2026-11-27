@@ -21,7 +21,6 @@ void AlmanacBase::display() {
     screen.clearScreen();
     screen.canvas->println("Almanac");
 
-    Serial.println("Compute body");
     computeBody();
 
     screen.update();
@@ -35,14 +34,14 @@ void AlmanacBase::computeBody() {
     for (int i = 0; i < calculate_sky_position.length; i++) {
         calculate_sky_position.bullets[i](&observation);
         if (observation.state == almanac_t::ERROR) {
-            Serial.println("Error calculating position");
+            LOG_ERROR("ER0501", "Error calculating position");
             screen.canvas->println("Error calculating position");
             return;
         }
     }
 
     if (observation.state != almanac_t::COMPLETE) {
-        Serial.println("State machine stuck");
+        LOG_ERROR("ER0502", "State machine stuck");
         screen.canvas->println("State machine stuck");
         return;
     }
@@ -407,7 +406,7 @@ void AltitudeInput::notifyEnter() {
     keys.buffer[keys.length] = '\0';
 
     if (!parse_altitude(keys.buffer, &degrees)) {
-        Serial.println("Altitude did not parse");
+        LOG_ERROR("ER0503", "Altitude did not parse");
         keys.clearPrompt();
         draw(true);
         return;
@@ -506,7 +505,7 @@ void ObservationWizard::wrapProcess() {
     }
 
     if (observation.state != observation_t::COMPLETE) {
-        Serial.println("Sight reduction failed");
+        LOG_ERROR("ER0504", "Sight reduction failed");
         snprintf(resultMessage, sizeof(resultMessage), "Sight reduction failed\nNot saved");
         return;
     }
@@ -514,7 +513,7 @@ void ObservationWizard::wrapProcess() {
     uint32_t number = 0;
 
     if (!observationList.addObservation(&observation, &number)) {
-        Serial.println("Observation could not be saved");
+        LOG_ERROR("ER0505", "Observation could not be saved");
         snprintf(resultMessage, sizeof(resultMessage), "Sight reduced, but\ncould not be saved");
         return;
     }
@@ -591,7 +590,7 @@ void ListObservations::wrapDraw() {
 
     for (uint32_t i = 0; i < LIST_WINDOW && first + i < count; i++) {
         if (!observationList.getObservation(first + i, &observation)) {
-            Serial.println("Observation could not be read for listing");
+            LOG_ERROR("ER0506", "Observation could not be read for listing");
             screen.canvas->println("Read failed");
             return;
         }

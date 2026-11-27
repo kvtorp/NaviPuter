@@ -78,7 +78,7 @@ public:
     }
     void setVertexIndex(uint32_t index) {
         if (index >= INDEX_MAX_VERTICES) {
-            Serial.println("Index full");
+            LOG_ERROR("ER0210", "Index full");
             state = RecordState::Corrupt;
             return;
         }
@@ -128,26 +128,26 @@ public:
 
     uint32_t getNext(uint8_t edge) {
         if (edge >= INDEX_MAX_EDGES) {
-            Serial.println("Reading edge out of bounds");
+            LOG_ERROR("ER0211", "Reading edge out of bounds");
             return 0;
         }
         return getInteger(13 + 4 * edge);
     }
     void setNext(uint8_t edge, uint32_t vertex) {
         if (edge >= INDEX_MAX_EDGES) {
-            Serial.println("Setting edge out of bounds");
+            LOG_ERROR("ER0212", "Setting edge out of bounds");
             return;
         }
 
         if (vertex == 0) {
-            Serial.println("Attempting to delete an edge");
+            LOG_ERROR("ER0213", "Attempting to delete an edge");
             return;
         }
 
         if (getNext(edge) > 0) {
             if (vertex == getNext(edge))
                 return;
-            Serial.println("Attempting to update an edge");
+            LOG_ERROR("ER0214", "Attempting to update an edge");
             return;
         }
 

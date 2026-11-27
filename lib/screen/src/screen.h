@@ -4,6 +4,7 @@
 #include "Arduino.h"
 #include <M5GFX.h>
 #include <basic_types.h>
+#include <logging.h>
 
 class KeyboardInput;
 class KeyboardListener;

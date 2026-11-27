@@ -9,14 +9,14 @@ PersistenceRecord Persistence = PersistenceRecord();
 void setup_persistence() {
     PersistenceHeader header = PersistenceHeader();
 
-    Serial.println("Persistence setup");
+    LOG_STATUS("Persistence setup");
 
     int fileDescriptor = access(PERSISTENCE_FILE, F_OK) == 0
         ? open(PERSISTENCE_FILE, O_RDWR)                          // known to exist
         : open(PERSISTENCE_FILE, O_RDWR | O_CREAT | O_EXCL);
 
     if (fileDescriptor < 0) {
-        Serial.println("Failed to open persistence file for RW");
+        LOG_ERROR("ER0123", "Failed to open persistence file for RW");
         return;
     }
 
@@ -37,9 +37,9 @@ void setup_persistence() {
     }
 
     if (header.getState() != RecordState::Synced) {
-        Serial.println("Persistence header not OK");
+        LOG_ERROR("ER0124", "Persistence header not OK");
     }
     if (Persistence.getState() != RecordState::Synced) {
-        Serial.println("Persistence record not OK");
+        LOG_ERROR("ER0125", "Persistence record not OK");
     }
 }
