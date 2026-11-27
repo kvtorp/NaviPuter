@@ -589,6 +589,32 @@ bool InterceptList::getIntercept(const uint32_t number, Vector3D *intercept) {
     return true;
 }
 
+bool InterceptList::getUsage(const uint32_t number, uint32_t *leftObservation, uint32_t *rightObservation,
+                             bool *inUse) {
+    if (state != RecordState::Synced) {
+        LOG_ERROR("ER0356", "Intercept list not available for usage");
+        return false;
+    }
+
+    if (number >= header.getInterceptCount()) {
+        LOG_ERROR("ER0357", "Intercept number out of range for usage");
+        return false;
+    }
+
+    record.reset();
+    record.readAt(number);
+
+    if (record.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0358", "Intercept read failed for usage");
+        return false;
+    }
+
+    *leftObservation = record.getLeftObservation();
+    *rightObservation = record.getRightObservation();
+    *inUse = record.getInUse();
+    return true;
+}
+
 bool InterceptList::setInUse(const uint32_t number, const bool inUse) {
     if (state != RecordState::Synced) {
         LOG_ERROR("ER0345", "Intercept list not available for in-use update");

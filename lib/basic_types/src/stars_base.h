@@ -158,7 +158,10 @@ typedef struct observation_t {
         BODY_RADIUS_APPLIED,
         CONVERTED_TO_GEOCENTRIC,
         COMPLETE,
-        ERROR
+        ERROR,
+        // Complete, but no inlier intercept was made from it: the sight is off, or the body misidentified.
+        // Excluded from later calculations. Last, so stored states keep their values
+        INACCURATE
     } state = NEW;
 
     struct {

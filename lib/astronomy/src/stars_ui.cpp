@@ -598,7 +598,8 @@ void ListObservations::wrapDraw() {
         }
 
         screen.canvas->print(i + 1);
-        screen.canvas->print(": ");
+        // The space after the colon carries the marker: ! for an observation found inaccurate
+        screen.canvas->print(observation.state == observation_t::INACCURATE ? ":!" : ": ");
         screen.canvas->println(starNames.getName(observation.step0.body).buffer);
     }
 }
@@ -652,8 +653,17 @@ void CalculateIntercepts::wrapCalculate() {
     Positions.setCalculatedOrigin(origin);
     originSet = true;
 
-    snprintf(resultMessage, sizeof(resultMessage), "%lu of %lu intercepts\nused, origin set",
-             (unsigned long) inlierCount, (unsigned long) interceptCount);
+    uint32_t inaccurateCount = 0;
+
+    if (!mark_inaccurate_observations(&inaccurateCount)) {
+        LOG_ERROR("ER0509", "Observations could not be checked against the inliers");
+        snprintf(resultMessage, sizeof(resultMessage), "%lu of %lu intercepts\nused, origin set\nSight check failed",
+                 (unsigned long) inlierCount, (unsigned long) interceptCount);
+        return;
+    }
+
+    snprintf(resultMessage, sizeof(resultMessage), "%lu of %lu intercepts\nused, origin set\n%lu sights off",
+             (unsigned long) inlierCount, (unsigned long) interceptCount, (unsigned long) inaccurateCount);
 }
 
 

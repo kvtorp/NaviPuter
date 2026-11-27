@@ -478,6 +478,95 @@ static bool wrap_compute_inlier_origin(position_coords *origin, uint32_t *inlier
     return true;
 }
 
+// Whether any intercept in use was made from the observation
+static bool wrap_is_observation_used(const uint32_t observation, const uint32_t interceptCount, bool *used) {
+    *used = false;
+
+    for (uint32_t number = 0; number < interceptCount; number++) {
+        uint32_t left = 0;
+        uint32_t right = 0;
+        bool inUse = false;
+
+        if (!interceptList.getUsage(number, &left, &right, &inUse)) {
+            LOG_ERROR("ER0433", "Usage of intercept %lu could not be read", (unsigned long) number);
+            return false;
+        }
+
+        *used = *used || (inUse && (left == observation || right == observation));
+    }
+
+    return true;
+}
+
+static bool wrap_mark_inaccurate_observations(uint32_t *inaccurateCount) {
+    const uint32_t observationCount = observationList.getObservationCount();
+    const uint32_t interceptCount = interceptList.getInterceptCount();
+
+    for (uint32_t number = 0; number < observationCount; number++) {
+        if (!observationList.getObservation(number, &leftObservation)) {
+            LOG_ERROR("ER0434", "Observation %lu could not be read for the inlier check", (unsigned long) number);
+            return false;
+        }
+
+        // Only complete observations took part in the calculation
+        if (leftObservation.state != observation_t::COMPLETE) {
+            continue;
+        }
+
+        bool used = false;
+
+        if (!wrap_is_observation_used(number, interceptCount, &used)) {
+            LOG_ERROR("ER0435", "Inlier use of observation %lu could not be checked", (unsigned long) number);
+            return false;
+        }
+
+        if (used) {
+            continue;
+        }
+
+        LOG_ERROR("ER0436", "Observation %lu is not in any inlier intercept: %s, sight %.4f degrees, limb %d",
+                  (unsigned long) (number + 1), starNames.getName(leftObservation.step0.body).buffer,
+                  rad2deg(leftObservation.step0.rawSight), (int) leftObservation.step0.limb);
+
+        leftObservation.state = observation_t::INACCURATE;
+
+        if (!observationList.setObservation(number, &leftObservation)) {
+            LOG_ERROR("ER0437", "Observation %lu could not be marked inaccurate", (unsigned long) number);
+            return false;
+        }
+
+        (*inaccurateCount)++;
+    }
+
+    return true;
+}
+
+bool mark_inaccurate_observations(uint32_t *inaccurateCount) {
+
+/*
+ * Marks every complete observation that no intercept in use was made from as INACCURATE, and logs it as an error:
+ * either its intercepts were all outliers, or every pair it was in was rejected, so it was of no use. Both point
+ * to a misread sight or a misidentified body. INACCURATE observations take no part in later calculations.
+ * To be run after compute_inlier_origin has marked the intercepts in use.
+ *
+ * Return value: false if a list could not be read or an observation could not be updated. inaccurateCount holds
+ * the number of observations marked, also on failure.
+ */
+    *inaccurateCount = 0;
+
+    if (!interceptList.begin()) {
+        LOG_ERROR("ER0438", "Intercept list could not be opened for the inlier check");
+        return false;
+    }
+
+    observationList.begin();
+    const bool result = wrap_mark_inaccurate_observations(inaccurateCount);
+    observationList.end();
+    interceptList.end();
+
+    return result;
+}
+
 bool compute_inlier_origin(position_coords *origin, uint32_t *inlierCount) {
 
 /*

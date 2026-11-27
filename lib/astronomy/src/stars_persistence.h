@@ -414,6 +414,8 @@ public:
     // These require the list to be open, by create() or begin()
     uint32_t getInterceptCount();
     bool getIntercept(uint32_t number, Vector3D *intercept);
+    // The observations an intercept was made from, and whether it is in use
+    bool getUsage(uint32_t number, uint32_t *leftObservation, uint32_t *rightObservation, bool *inUse);
     bool setInUse(uint32_t number, bool inUse);
 
     // Adds an intercept, in use, made from the two observations; returns its index in number
