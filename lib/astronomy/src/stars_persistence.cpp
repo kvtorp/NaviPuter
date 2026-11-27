@@ -487,3 +487,99 @@ bool ObservationList::wrapAddObservation(const observation_t *observation, uint3
 StarPositions starPositions = StarPositions();
 HeavenlyBodies starNames = HeavenlyBodies();
 ObservationList observationList = ObservationList();
+
+
+bool InterceptList::create() {
+    if (!clear()) {
+        LOG_ERROR("ER0331", "Old intercepts file could not be deleted");
+        return false;
+    }
+
+    state = RecordState::Corrupt;
+
+    fileDescriptor = open(ASTRO_INTERCEPTS, O_RDWR | O_CREAT | O_EXCL);
+
+    if (fileDescriptor < 0) {
+        LOG_ERROR("ER0332", "Could not create intercepts file");
+        return false;
+    }
+
+    header.setFileDescriptor(fileDescriptor);
+    record.setFileDescriptor(fileDescriptor);
+
+    header.reset();
+    record.reset();
+
+    header.setFileType();
+    header.setInterceptCount(0);
+    header.saveHeader();
+
+    if (header.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0333", "Intercepts header could not be written");
+        end();
+        return false;
+    }
+
+    state = RecordState::Synced;
+    return true;
+}
+
+void InterceptList::end() {
+    close(fileDescriptor);
+    fileDescriptor = -1;
+    state = RecordState::Empty;
+}
+
+bool InterceptList::addIntercept(const uint32_t leftObservation, const uint32_t rightObservation,
+                                 const Vector3D &intercept, uint32_t *number) {
+    if (state != RecordState::Synced) {
+        LOG_ERROR("ER0334", "Intercept list not available for add");
+        return false;
+    }
+
+    const uint32_t next = header.getInterceptCount();
+
+    // Line first, then header: an interrupted add leaves an uncounted line, never a counted missing one
+    record.reset();
+    record.setInterceptIndex(next);
+    record.setObservations(leftObservation, rightObservation);
+    record.setInUse(true);
+    record.setIntercept(intercept);
+    record.saveIntercept();
+
+    if (record.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0335", "Intercept line write failed");
+        return false;
+    }
+
+    header.setInterceptCount(next + 1);
+    header.saveHeader();
+
+    if (header.getState() != RecordState::Synced) {
+        // The header buffer no longer matches the file
+        LOG_ERROR("ER0336", "Intercepts header write failed");
+        state = RecordState::Corrupt;
+        return false;
+    }
+
+    *number = next;
+    return true;
+}
+
+bool InterceptList::clear() {
+    end();
+
+    if (access(ASTRO_INTERCEPTS, F_OK) != 0) {
+        // Nothing to delete
+        return true;
+    }
+
+    if (unlink(ASTRO_INTERCEPTS) != 0) {
+        LOG_ERROR("ER0337", "Could not delete intercepts file");
+        return false;
+    }
+
+    return true;
+}
+
+InterceptList interceptList = InterceptList();

@@ -79,6 +79,7 @@ typedef struct almanac_t {
         OBSERVER_POSITION_SET,
         OBSERVED_DIRECTION_KNOWN,
         ABERRATION_APPLIED,
+        PRECESSION_NUTATION_APPLIED,
         COMPLETE, ERROR
     } state = NEW;
     enum : uint8_t { NONE, BAD_BODY, FILE_ERROR  } reason = NONE;
@@ -93,7 +94,7 @@ typedef struct almanac_t {
         double angleGAST = 0;
         Vector3D observerPosition = {}; // km, ICRS, relative to earth's center
         double trueAzimuth = 0; // Radians, clockwise from true north, measured around the geodetic location
-        Vector3D geodeticLocationOfDate = {}; // Ellipsoid normal (local plumb vertical) at the observer, true-of-date
+        Vector3D geodeticLocation = {}; // Ellipsoid normal (local plumb vertical) at the observer, earth-fixed
         double verticalDeflection = 0; // Angle between geodetic and geocentric location, radians
     } step0;
     struct {
@@ -136,6 +137,10 @@ typedef struct almanac_t {
     struct {
         Vector3D directionOfDate = { 0, 0, 0};
     } step10;
+    struct {
+        // The body's geographic position: earth-fixed geocentric location of the point that has the body in zenith
+        Vector3D groundLocation = { 0, 0, 0};
+    } step11;
 } almanac_t;
 
 typedef void (*almanac_edge)(almanac_t *o);
@@ -202,7 +207,7 @@ typedef struct observation_t {
 
 typedef struct almanac_magazine_t {
     const int length;
-    const almanac_edge bullets[10];
+    const almanac_edge bullets[12];
 } almanac_magazine_t;
 
 typedef struct coefficient_result {

@@ -98,6 +98,7 @@ KeyboardListener* getRootMenu() {
   KeyboardListener *observations = ortho->addSubMenu(new MenuBase("Observations"));
   observations->addSubMenu(new ObservationWizard());
   observations->addSubMenu(new ListObservations());
+  observations->addSubMenu(new CalculateIntercepts());
   observations->addSubMenu(new ClearObservations());
 
   KeyboardListener *device = mainMenu->addSubMenu(new MenuBase("Device"));

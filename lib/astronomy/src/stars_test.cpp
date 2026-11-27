@@ -191,6 +191,11 @@ void serial_dump_observation(const almanac_t &observation) {
     Serial.print(minutes);
     Serial.print(" m ");
     Serial.println(seconds);
+
+    Serial.println("Step 11");
+    Serial.println("Geographic position, geocentric latitude and east longitude, degrees");
+    Serial.println(rad2deg(asin(observation.step11.groundLocation.z)), 6);
+    Serial.println(rad2deg(atan2(observation.step11.groundLocation.y, observation.step11.groundLocation.x)), 6);
 }
 
 

@@ -16,6 +16,7 @@ static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/sd/navi/stars.bin";
 static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/sd/navi/stars-catalog.bin";
 static const char *INDEX_HEAVENLY_BODY PROGMEM = "/sd/navi/body.idx";
 static const char *ASTRO_OBSERVATIONS PROGMEM = "/sd/navi/observations.bin";
+static const char *ASTRO_INTERCEPTS PROGMEM = "/sd/navi/intercepts.bin";
 
 static_assert(std::is_trivially_copyable<observation_t>::value, "observation_t is stored by memcpy");
 
@@ -313,6 +314,116 @@ protected:
 };
 
 
+/***
+ * Intercepts header:
+ * File type 1 byte
+ * Number of intercepts 4 bytes
+ * Checksum 2 bytes
+ */
+class InterceptsHeader : public HeaderRecord<7> {
+public:
+
+    uint8_t getFileType() const {
+        return getByte(0);
+    }
+    void setFileType() {
+        updateByte(0, FILE_TYPE_INTERCEPTS);
+    }
+
+    uint32_t getInterceptCount() const {
+        return getInteger(1);
+    }
+    void setInterceptCount(const uint32_t count) {
+        updateInteger(1, count);
+    }
+
+    void saveHeader() {
+        save();
+    }
+};
+
+/***
+ * Intercept line:
+ * Intercept index 4 bytes
+ * Left observation index 4 bytes
+ * Right observation index 4 bytes
+ * In use 1 byte, 0 or 1
+ * Intercept, earth-fixed geocentric location, 3 doubles, 24 bytes
+ * Checksum 2 bytes
+ */
+class InterceptRecord : public LineRecord<39, InterceptsHeader::bufferLength> {
+public:
+
+    uint32_t getInterceptIndex() const {
+        return getInteger(0);
+    }
+    void setInterceptIndex(const uint32_t index) {
+        updateInteger(0, index);
+    }
+
+    uint32_t getLeftObservation() const {
+        return getInteger(4);
+    }
+    uint32_t getRightObservation() const {
+        return getInteger(8);
+    }
+    void setObservations(const uint32_t left, const uint32_t right) {
+        updateInteger(4, left);
+        updateInteger(8, right);
+    }
+
+    bool getInUse() const {
+        return getByte(12) != 0;
+    }
+    void setInUse(const bool inUse) {
+        updateByte(12, inUse ? 1 : 0);
+    }
+
+    Vector3D getIntercept() const {
+        return { .x = getDouble(13), .y = getDouble(21), .z = getDouble(29) };
+    }
+    void setIntercept(const Vector3D &intercept) {
+        updateDouble(13, intercept.x);
+        updateDouble(21, intercept.y);
+        updateDouble(29, intercept.z);
+    }
+
+    void saveIntercept() {
+        save();
+    }
+
+protected:
+
+    uint32_t getIndex() override { return getInterceptIndex(); }
+};
+
+
+/*
+ * The intercepts computed from the observation list. Recreated from scratch by every computation.
+ */
+class InterceptList {
+public:
+
+    // Deletes any existing file and starts a new, empty one, left open; end() closes it
+    bool create();
+    void end();
+
+    // Adds an intercept, in use, made from the two observations; returns its index in number
+    bool addIntercept(uint32_t leftObservation, uint32_t rightObservation, const Vector3D &intercept,
+                      uint32_t *number);
+
+    // Deletes the intercepts file
+    bool clear();
+
+private:
+
+    InterceptsHeader header;
+    InterceptRecord record;
+    RecordState state = RecordState::Empty;
+    int fileDescriptor = -1;
+};
+
+
 class ObservationList {
 public:
 
@@ -408,6 +519,7 @@ extern SolarSystemEphemeris solarSystemEphemeris;
 extern StarPositions starPositions;
 extern HeavenlyBodies starNames;
 extern ObservationList observationList;
+extern InterceptList interceptList;
 extern Index BodyIndex;
 
 #endif

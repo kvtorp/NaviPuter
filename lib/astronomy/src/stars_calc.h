@@ -16,11 +16,12 @@ void step3_compute_ls_travel_time(almanac_t *almanac);
 void step4_get_ls_chebyshev(almanac_t *almanac);
 void step5_compute_ls_corrected_position(almanac_t *almanac);
 void step6_compute_star_direction(almanac_t *almanac);
-// Steps 1-6 are independent of the observer's position, steps 7-10 depend on it
+// Steps 1-6 are independent of the observer's position, steps 7-11 depend on it
 void step7_add_observer_position(almanac_t *almanac);
 void step8_compute_observed_direction(almanac_t *almanac);
 void step9_apply_aberration(almanac_t *almanac);
 void step10_apply_precession_nutation(almanac_t *almanac);
+void step11_apply_earth_rotation(almanac_t *almanac);
 
 
 void compute_ls_position(almanac_t *observation);
@@ -48,9 +49,12 @@ bool compute_intercepts(
     const observation_t *rightBody,
     Vector3D *intercept,
     Vector3D *inverseIntercept,
-    double *separationAngle);
+    double *separationAngle,
+    double *azimuthDifference);
 
-bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDate);
+bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocation);
+
+bool compute_intercept_list(uint32_t *interceptCount);
 
 void serial_dump_observation(const almanac_t &observation);
 
@@ -60,6 +64,36 @@ void set_now(timepoint_t n);
 timepoint_t get_now();
 
 constexpr almanac_magazine_t calculate_sky_position = {
+    .length = 11,
+    .bullets = {
+        step1_compute_earth,
+        step2_compute_solar,
+        step3_compute_ls_travel_time,
+        step4_get_ls_chebyshev,
+        step5_compute_ls_corrected_position,
+        step6_compute_star_direction,
+        step7_add_observer_position,
+        step8_compute_observed_direction,
+        step9_apply_aberration,
+        step10_apply_precession_nutation,
+        step11_apply_earth_rotation
+    }
+};
+
+constexpr almanac_magazine_t calculate_star_position = {
+    .length = 7,
+    .bullets = {
+        step1_compute_earth,
+        step6_compute_star_direction,
+        step7_add_observer_position,
+        step8_compute_observed_direction,
+        step9_apply_aberration,
+        step10_apply_precession_nutation,
+        step11_apply_earth_rotation
+    }
+};
+
+constexpr almanac_magazine_t calculate_solar_position = {
     .length = 10,
     .bullets = {
         step1_compute_earth,
@@ -67,49 +101,23 @@ constexpr almanac_magazine_t calculate_sky_position = {
         step3_compute_ls_travel_time,
         step4_get_ls_chebyshev,
         step5_compute_ls_corrected_position,
-        step6_compute_star_direction,
         step7_add_observer_position,
         step8_compute_observed_direction,
         step9_apply_aberration,
-        step10_apply_precession_nutation
-    }
-};
-
-constexpr almanac_magazine_t calculate_star_position = {
-    .length = 6,
-    .bullets = {
-        step1_compute_earth,
-        step6_compute_star_direction,
-        step7_add_observer_position,
-        step8_compute_observed_direction,
-        step9_apply_aberration,
-        step10_apply_precession_nutation
-    }
-};
-
-constexpr almanac_magazine_t calculate_solar_position = {
-    .length = 9,
-    .bullets = {
-        step1_compute_earth,
-        step2_compute_solar,
-        step3_compute_ls_travel_time,
-        step4_get_ls_chebyshev,
-        step5_compute_ls_corrected_position,
-        step7_add_observer_position,
-        step8_compute_observed_direction,
-        step9_apply_aberration,
-        step10_apply_precession_nutation
+        step10_apply_precession_nutation,
+        step11_apply_earth_rotation
     }
 };
 
 // Rerun after setting step0.observerPosition and rewinding the state to BODY_LOCATED; works for stars and solar bodies
 constexpr almanac_magazine_t iterate_sky_position = {
-    .length = 4,
+    .length = 5,
     .bullets = {
         step7_add_observer_position,
         step8_compute_observed_direction,
         step9_apply_aberration,
-        step10_apply_precession_nutation
+        step10_apply_precession_nutation,
+        step11_apply_earth_rotation
     }
 };
 

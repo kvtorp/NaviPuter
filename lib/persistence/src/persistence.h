@@ -18,6 +18,7 @@ constexpr uint8_t FILE_TYPE_STAR_POSITIONS = 3;
 constexpr uint8_t FILE_TYPE_SOLAR_CATALOGUE = 4;
 constexpr uint8_t FILE_TYPE_PERSISTENCE = 10;
 constexpr uint8_t FILE_TYPE_OBSERVATIONS = 11;
+constexpr uint8_t FILE_TYPE_INTERCEPTS = 12;
 constexpr uint8_t FILE_TYPE_INDEX = 100;
 
 class UbxChecksum {

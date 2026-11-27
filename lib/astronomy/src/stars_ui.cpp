@@ -602,10 +602,36 @@ void ListObservations::wrapDraw() {
 }
 
 
+// ************** CalculateIntercepts
+
+void CalculateIntercepts::display() {
+    uint32_t interceptCount = 0;
+
+    screen.clearScreen();
+    screen.canvas->println("Calculating...");
+    screen.update();
+
+    const bool success = compute_intercept_list(&interceptCount);
+
+    snprintf(resultMessage, sizeof(resultMessage), success ? "%lu intercepts\ncalculated" : "Calculation failed\n%lu intercepts saved",
+             (unsigned long) interceptCount);
+
+    screen.message.setMessage(resultMessage);
+    screen.message.setParent(this->parent);
+    screen.message.display();
+}
+
+
 // ************** ClearObservations
 
 void ClearObservations::display() {
-    const char *message = observationList.clear() ? "Observations cleared" : "Could not clear\nobservations";
+    // Intercepts are made from the observations, so they go too
+    const bool observationsCleared = observationList.clear();
+    const bool interceptsCleared = interceptList.clear();
+
+    const char *message = observationsCleared && interceptsCleared
+                              ? "Observations cleared"
+                              : "Could not clear\nobservations";
 
     screen.message.setMessage(message);
     screen.message.setParent(this->parent);

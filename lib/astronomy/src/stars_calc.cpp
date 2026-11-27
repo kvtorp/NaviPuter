@@ -165,7 +165,8 @@ bool compute_intercepts(
     const observation_t *rightBody,
     Vector3D *intercept,
     Vector3D *inverseIntercept,
-    double *separationAngle) {
+    double *separationAngle,
+    double *azimuthDifference) {
 
 /*
  * Calculation:
@@ -177,9 +178,15 @@ bool compute_intercepts(
  * 4. If an observer faces the smallest angle between the two observed bodies, and has the leftBody on his left hand side
  * and the rightBody on his right hand, intercept will be the estimate for his location, while inverseIntercept
  * will be the outlier position. If this ordering is not observed/unknown, both intercepts will be valid position estimates
- * 5. The pair of bodies must be in general position: Not too close (more than 10 degrees), and providing two intercepts
+ * 5. The pair of bodies must be in general position: Not too close (more than 20 degrees), and providing two intercepts
  * that are at a distance of at least 1000 nm, which translates to a z_squared check: z_squared < 0.021
  * Zero-intercept and single-intercept pairs are rejected
+ * 6. The lines of position must cross well: the azimuth difference at the intercept must be between 20 and 160
+ * degrees. Near-parallel lines amplify any altitude error (the first-pass Moon parallax in particular) along the
+ * line of position
+ *
+ * separationAngle and azimuthDifference are filled in as far as the calculation gets, for logging a rejection;
+ * azimuthDifference is left untouched if the pair is rejected before it is computed.
  *
  * Returns value: if both sight reductions are complete, and two distinct, well-conditioned solutions exist.
  */
@@ -187,14 +194,14 @@ bool compute_intercepts(
         return false;
     }
 
-    const Vector3D leftDirection = leftBody->step1.almanac.step10.directionOfDate;
-    const Vector3D rightDirection = rightBody->step1.almanac.step10.directionOfDate;
+    const Vector3D leftDirection = leftBody->step1.almanac.step11.groundLocation;
+    const Vector3D rightDirection = rightBody->step1.almanac.step11.groundLocation;
 
     const double axis_dot = clamp_unit(dot(leftDirection, rightDirection));
     *separationAngle = acos(axis_dot);
 
     /* Reject shallow central angles where sin(angle) is too small for accurate intercepts */
-    if (*separationAngle <= deg2rad(10.0)) {
+    if (*separationAngle <= deg2rad(20.0)) {
         return false;
     }
 
@@ -219,36 +226,148 @@ bool compute_intercepts(
     const Vector3D xy_component = leftDirection * coord_x + basis_y * coord_y;
     const Vector3D z_component = basis_z * sqrt(z_squared);
 
+    const Vector3D candidate = xy_component - z_component;
+
+    /*
+     * Azimuth difference at the intercept: the angle between the two body directions projected onto the tangent
+     * plane. The inverse intercept is the mirror image across the plane of the two bodies, so it has the same angle.
+     * Written as a negated range check, so that a NaN (a body in the zenith) is rejected too.
+     */
+    const Vector3D left_tangent = unit(leftDirection - dot(leftDirection, candidate) * candidate);
+    const Vector3D right_tangent = unit(rightDirection - dot(rightDirection, candidate) * candidate);
+    *azimuthDifference = acos(clamp_unit(dot(left_tangent, right_tangent)));
+
+    if (!(*azimuthDifference > deg2rad(20.0) && *azimuthDifference < deg2rad(160.0))) {
+        return false;
+    }
+
     *inverseIntercept = xy_component + z_component;
-    *intercept = xy_component - z_component;
+    *intercept = candidate;
 
     return true;
 }
 
 
-bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDate) {
+// Working storage for compute_intercept_list: each holds a full almanac, too much for the stack
+static observation_t leftObservation;
+static observation_t rightObservation;
+
+static void log_intercept(const uint32_t number, const Vector3D &intercept) {
+    const double horizontal = sqrt(intercept.x * intercept.x + intercept.y * intercept.y);
+    const double geocentric_latitude = atan2(intercept.z, horizontal);
+    // On the ellipsoid, tan(geodetic) = tan(geocentric) / (1 - f)^2
+    const double geodetic_latitude =
+        atan2(intercept.z, (1 - WGS84_FLATTENING) * (1 - WGS84_FLATTENING) * horizontal);
+    const double longitude = atan2(intercept.y, intercept.x);
+
+    LOG_STATUS("Intercept %lu: latitude %.6f geodetic, %.6f geocentric, longitude %.6f",
+               (unsigned long) number, rad2deg(geodetic_latitude), rad2deg(geocentric_latitude),
+               rad2deg(longitude));
+}
+
+static bool wrap_compute_intercept_list(uint32_t *interceptCount) {
+    const uint32_t observationCount = observationList.getObservationCount();
+
+    for (uint32_t left = 0; left < observationCount; left++) {
+        if (!observationList.getObservation(left, &leftObservation)) {
+            LOG_ERROR("ER0417", "Observation %lu could not be read for intercepts", (unsigned long) left);
+            return false;
+        }
+
+        for (uint32_t right = left + 1; right < observationCount; right++) {
+            if (!observationList.getObservation(right, &rightObservation)) {
+                LOG_ERROR("ER0418", "Observation %lu could not be read for intercepts", (unsigned long) right);
+                return false;
+            }
+
+            Vector3D intercept;
+            Vector3D inverseIntercept;
+            double separationAngle = 0;
+            double azimuthDifference = 0;
+
+            if (!compute_intercepts(&leftObservation, &rightObservation, &intercept, &inverseIntercept,
+                                    &separationAngle, &azimuthDifference)) {
+                // Not an error: the pair is too close, crosses badly, or is otherwise badly conditioned
+                LOG_STATUS("Observations %lu and %lu rejected, separation %.1f degrees, azimuth difference %.1f degrees",
+                           (unsigned long) left, (unsigned long) right, rad2deg(separationAngle),
+                           rad2deg(azimuthDifference));
+                continue;
+            }
+
+            uint32_t number = 0;
+
+            if (!interceptList.addIntercept(left, right, intercept, &number)) {
+                LOG_ERROR("ER0419", "Intercept could not be saved");
+                return false;
+            }
+
+            log_intercept(number, intercept);
+
+            if (!interceptList.addIntercept(left, right, inverseIntercept, &number)) {
+                LOG_ERROR("ER0420", "Inverse intercept could not be saved");
+                return false;
+            }
+
+            log_intercept(number, inverseIntercept);
+
+            *interceptCount += 2;
+        }
+    }
+
+    return true;
+}
+
+bool compute_intercept_list(uint32_t *interceptCount) {
+
+/*
+ * Takes all stored observations pairwise, computes both intercepts of every pair with compute_intercepts, and
+ * stores them in a newly created intercept list. As the left/right order of the bodies is not known, the
+ * intercept and the inverse intercept are both stored, and both are in use.
+ * Pairs rejected by compute_intercepts are skipped.
+ *
+ * Return value: false if the list could not be created, or an observation could not be read or an intercept
+ * could not be saved. interceptCount holds the number of intercepts stored, also on failure.
+ */
+    *interceptCount = 0;
+
+    if (!interceptList.create()) {
+        LOG_ERROR("ER0421", "Intercept list could not be created");
+        return false;
+    }
+
+    observationList.begin();
+    const bool result = wrap_compute_intercept_list(interceptCount);
+    observationList.end();
+    interceptList.end();
+
+    return result;
+}
+
+
+bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocation) {
 
 /*
  * Calculation:
- * Given a geocentric location (true-of-date unit vector pointing out a surface point on earth), as produced by
+ * Given a geocentric location (earth-fixed unit vector pointing out a surface point on earth), as produced by
  * compute_intercepts on the unit sphere, and a completed almanac entry:
  * 1. Find where the ray from earth's center along the location meets the WGS84 ellipsoid. For semi-axes
  * a (equatorial) and b (polar), and location l, the radius along l is
  *     r = a b / sqrt(b^2 (l_x^2 + l_y^2) + a^2 l_z^2)
- * and the surface point is s = r l (km, true-of-date).
- * 2. Rotate s from true-of-date into ICRS to get the observer position. The almanac's step0 axes are the rows of
- * the precession-nutation matrix, so the inverse (the transpose) is s_x * X + s_y * Y + s_z * Z.
+ * and the surface point is s = r l (km, earth-fixed).
+ * 2. Rotate s by +GAST about the pole into true-of-date (the inverse of almanac step 11), and from there into ICRS
+ * to get the observer position. The almanac's step0 axes are the rows of the precession-nutation matrix, so the
+ * inverse (the transpose) is s_x * X + s_y * Y + s_z * Z.
  * 3. The geodetic location is the ellipsoid normal at s, proportional to (s_x / a^2, s_y / a^2, s_z / b^2).
  * The vertical deflection is the angle between the geocentric and geodetic locations.
  * 4. The true azimuth is measured in the observer's physical horizon, i.e. around the geodetic location, which is
  * what the sextant's horizon and the compass refer to. north = celestial pole projected onto that horizon,
  * east = north x up, and the azimuth is atan2(d . east, d . north), in [0, 2*PI), clockwise from true north.
- * Being in true-of-date, earth rotation (GAST) is not needed.
+ * d is the almanac's earth-fixed direction (step 11), so everything is in the same frame.
  *
  * Sea level is assumed, and polar motion is ignored (~10 m).
  * The azimuth is based on the almanac's direction, so it carries whatever parallax the almanac was computed with.
  *
- * Results are stored in almanac->step0: observerPosition, geodeticLocationOfDate, verticalDeflection and
+ * Results are stored in almanac->step0: observerPosition, geodeticLocation, verticalDeflection and
  * trueAzimuth. The almanac state is not changed; rewinding it for the next iteration is up to the caller.
  *
  * Return value: false if the almanac is not complete or the location is a zero vector; the almanac is then left
@@ -259,20 +378,28 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDat
         return false;
     }
 
-    const double length = norm(locationOfDate);
+    const double length = norm(observerLocation);
 
     if (length == 0) {
         LOG_ERROR("ER0402", "Location is a zero vector, cannot compute observer position");
         return false;
     }
 
-    const Vector3D location = locationOfDate / length;
+    const Vector3D location = observerLocation / length;
     const double a = WGS84_EQUATORIAL_RADIUS;
     const double b = WGS84_POLAR_RADIUS;
     const double radius = a * b / sqrt(b * b * (location.x * location.x + location.y * location.y) +
                                        a * a * location.z * location.z);
 
-    const Vector3D surface_point_of_date = radius * location;
+    const Vector3D surface_point = radius * location;
+
+    const double cos_gast = cos(almanac->step0.angleGAST);
+    const double sin_gast = sin(almanac->step0.angleGAST);
+    const Vector3D surface_point_of_date = {
+        .x = cos_gast * surface_point.x - sin_gast * surface_point.y,
+        .y = sin_gast * surface_point.x + cos_gast * surface_point.y,
+        .z = surface_point.z
+    };
 
     almanac->step0.observerPosition =
         surface_point_of_date.x * almanac->step0.equinoxXAxis +
@@ -280,13 +407,13 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDat
         surface_point_of_date.z * almanac->step0.celestialPoleZAxis;
 
     const Vector3D geodetic_location = unit(Vector3D{
-        .x = surface_point_of_date.x / (a * a),
-        .y = surface_point_of_date.y / (a * a),
-        .z = surface_point_of_date.z / (b * b)
+        .x = surface_point.x / (a * a),
+        .y = surface_point.y / (a * a),
+        .z = surface_point.z / (b * b)
     });
 
     // atan2 keeps precision for these small angles
-    almanac->step0.geodeticLocationOfDate = geodetic_location;
+    almanac->step0.geodeticLocation = geodetic_location;
     almanac->step0.verticalDeflection =
         atan2(norm(cross(geodetic_location, location)), dot(geodetic_location, location));
 
@@ -302,7 +429,7 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDat
     const Vector3D north = north_raw / north_length;
     const Vector3D east = cross(north, geodetic_location);
 
-    const Vector3D &direction = almanac->step10.directionOfDate;
+    const Vector3D &direction = almanac->step11.groundLocation;
     double azimuth = atan2(dot(direction, east), dot(direction, north));
 
     if (azimuth < 0) {
@@ -574,7 +701,7 @@ void step6_compute_star_direction(almanac_t *almanac) {
 /*
  * Everything up to here is independent of the observer's position (light time is computed from earth's center).
  * To iterate on a new observer position: set step0.observerPosition, rewind the state to BODY_LOCATED, and run
- * steps 7 to 10 again.
+ * steps 7 to 11 again.
  */
 void step7_add_observer_position(almanac_t *almanac) {
     if (almanac->state != almanac_t::BODY_LOCATED) {
@@ -654,6 +781,35 @@ void step10_apply_precession_nutation(almanac_t *almanac) {
         .x = dot(almanac->step0.equinoxXAxis, direction_in),
         .y = dot(almanac->step0.equatorYAxis, direction_in),
         .z = dot(almanac->step0.celestialPoleZAxis, direction_in)
+    };
+
+    almanac->state = almanac_t::PRECESSION_NUTATION_APPLIED;
+}
+
+void step11_apply_earth_rotation(almanac_t *almanac) {
+    if (almanac->state != almanac_t::PRECESSION_NUTATION_APPLIED) {
+        return;
+    }
+
+/*
+ * Rotates the true-of-date direction into the earth-fixed frame, by GAST about the celestial pole:
+ *     x_e =  cos(GAST) x + sin(GAST) y
+ *     y_e = -sin(GAST) x + cos(GAST) y
+ *     z_e =  z
+ * The result is the body's geographic position as a geocentric location: latitude asin(z_e), east longitude
+ * atan2(y_e, x_e). As each almanac carries its own time, sights taken at different times map to the same,
+ * earth-fixed frame.
+ *
+ * Polar motion is ignored (~10 m). GAST depends on UT1, so UT1 - UTC goes straight into longitude.
+ */
+    const double cos_gast = cos(almanac->step0.angleGAST);
+    const double sin_gast = sin(almanac->step0.angleGAST);
+    const Vector3D &direction_in = almanac->step10.directionOfDate;
+
+    almanac->step11.groundLocation = {
+        .x = cos_gast * direction_in.x + sin_gast * direction_in.y,
+        .y = -sin_gast * direction_in.x + cos_gast * direction_in.y,
+        .z = direction_in.z
     };
 
     almanac->state = almanac_t::COMPLETE;
@@ -845,7 +1001,7 @@ void step6_convert_to_geocentric_altitude(observation_t *observation) {
 
     const double delta = almanac.step0.verticalDeflection;
     const double azimuth = almanac.step0.trueAzimuth;
-    const double latitude_sign = almanac.step0.geodeticLocationOfDate.z < 0 ? -1.0 : 1.0;
+    const double latitude_sign = almanac.step0.geodeticLocation.z < 0 ? -1.0 : 1.0;
 
     const double sine_altitude =
         sin(h) * cos(delta) - latitude_sign * sin(delta) * cos(h) * cos(azimuth);

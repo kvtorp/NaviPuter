@@ -231,6 +231,18 @@ private:
 };
 
 
+// Computes the intercepts of all observation pairs into a new intercept list
+class CalculateIntercepts : public CalculationBase {
+public:
+    CalculateIntercepts() : CalculationBase("Calculate") { }
+
+    void display() override;
+
+private:
+    char resultMessage[48] = {};
+};
+
+
 class ClearObservations : public CalculationBase {
 public:
     ClearObservations() : CalculationBase("Clear") { }
