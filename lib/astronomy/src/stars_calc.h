@@ -55,6 +55,7 @@ bool compute_intercepts(
 bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocation);
 
 bool compute_intercept_list(uint32_t *interceptCount);
+bool compute_inlier_origin(position_coords *origin, uint32_t *inlierCount);
 
 void serial_dump_observation(const almanac_t &observation);
 

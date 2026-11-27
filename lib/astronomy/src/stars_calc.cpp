@@ -252,17 +252,27 @@ bool compute_intercepts(
 static observation_t leftObservation;
 static observation_t rightObservation;
 
+// Geodetic latitude and longitude, in degrees, of the surface point at an Earth-fixed geocentric location
+static position_coords location_to_geodetic(const Vector3D &location) {
+    const double horizontal = sqrt(location.x * location.x + location.y * location.y);
+    // On the ellipsoid, tan(geodetic) = tan(geocentric) / (1 - f)^2
+    const double geodetic_latitude =
+        atan2(location.z, (1 - WGS84_FLATTENING) * (1 - WGS84_FLATTENING) * horizontal);
+
+    position_coords result;
+    result.latitude = rad2deg(geodetic_latitude);
+    result.longitude = rad2deg(atan2(location.y, location.x));
+
+    return result;
+}
+
 static void log_intercept(const uint32_t number, const Vector3D &intercept) {
     const double horizontal = sqrt(intercept.x * intercept.x + intercept.y * intercept.y);
     const double geocentric_latitude = atan2(intercept.z, horizontal);
-    // On the ellipsoid, tan(geodetic) = tan(geocentric) / (1 - f)^2
-    const double geodetic_latitude =
-        atan2(intercept.z, (1 - WGS84_FLATTENING) * (1 - WGS84_FLATTENING) * horizontal);
-    const double longitude = atan2(intercept.y, intercept.x);
+    const position_coords geodetic = location_to_geodetic(intercept);
 
     LOG_STATUS("Intercept %lu: latitude %.6f geodetic, %.6f geocentric, longitude %.6f",
-               (unsigned long) number, rad2deg(geodetic_latitude), rad2deg(geocentric_latitude),
-               rad2deg(longitude));
+               (unsigned long) number, geodetic.latitude, rad2deg(geocentric_latitude), geodetic.longitude);
 }
 
 static bool wrap_compute_intercept_list(uint32_t *interceptCount) {
@@ -339,6 +349,164 @@ bool compute_intercept_list(uint32_t *interceptCount) {
     const bool result = wrap_compute_intercept_list(interceptCount);
     observationList.end();
     interceptList.end();
+
+    return result;
+}
+
+
+// 1000 nm as a distance on the unit sphere. Compared against the chord, not the arc: a rough filter needs no more
+static constexpr double INLIER_RADIUS = 1000.0 * 1852.0 / AVERAGE_EARTH_RADIUS;
+
+// Counts the intercepts, other than the candidate itself, within INLIER_RADIUS of the candidate
+static bool wrap_count_neighbours(const uint32_t candidate, const uint32_t interceptCount, uint32_t *neighbours) {
+    Vector3D centre;
+    Vector3D other;
+
+    *neighbours = 0;
+
+    if (!interceptList.getIntercept(candidate, &centre)) {
+        LOG_ERROR("ER0422", "Intercept %lu could not be read as candidate", (unsigned long) candidate);
+        return false;
+    }
+
+    for (uint32_t number = 0; number < interceptCount; number++) {
+        if (!interceptList.getIntercept(number, &other)) {
+            LOG_ERROR("ER0423", "Intercept %lu could not be read as neighbour", (unsigned long) number);
+            return false;
+        }
+
+        *neighbours += (number != candidate && norm(other - centre) <= INLIER_RADIUS) ? 1 : 0;
+    }
+
+    return true;
+}
+
+// Finds the first intercept with the most neighbours
+static bool wrap_find_best_intercept(const uint32_t interceptCount, uint32_t *best, uint32_t *bestNeighbours) {
+    *best = 0;
+    *bestNeighbours = 0;
+
+    for (uint32_t candidate = 0; candidate < interceptCount; candidate++) {
+        uint32_t neighbours = 0;
+
+        if (!wrap_count_neighbours(candidate, interceptCount, &neighbours)) {
+            LOG_ERROR("ER0424", "Neighbours of intercept %lu could not be counted", (unsigned long) candidate);
+            return false;
+        }
+
+        // Strictly more, so the first of equals is kept
+        if (neighbours > *bestNeighbours) {
+            *best = candidate;
+            *bestNeighbours = neighbours;
+        }
+    }
+
+    return true;
+}
+
+// Marks the intercepts within INLIER_RADIUS of the best one, itself included, as in use, all others as not in use,
+// and sums the inliers
+static bool wrap_mark_inliers(const uint32_t best, const uint32_t interceptCount, Vector3D *sum, uint32_t *inlierCount) {
+    Vector3D centre;
+    Vector3D other;
+
+    *sum = { .x = 0, .y = 0, .z = 0 };
+    *inlierCount = 0;
+
+    if (!interceptList.getIntercept(best, &centre)) {
+        LOG_ERROR("ER0425", "Best intercept %lu could not be read", (unsigned long) best);
+        return false;
+    }
+
+    for (uint32_t number = 0; number < interceptCount; number++) {
+        if (!interceptList.getIntercept(number, &other)) {
+            LOG_ERROR("ER0426", "Intercept %lu could not be read for marking", (unsigned long) number);
+            return false;
+        }
+
+        const bool inlier = norm(other - centre) <= INLIER_RADIUS;
+
+        if (!interceptList.setInUse(number, inlier)) {
+            LOG_ERROR("ER0427", "Intercept %lu could not be marked", (unsigned long) number);
+            return false;
+        }
+
+        *sum += inlier ? other : Vector3D{ .x = 0, .y = 0, .z = 0 };
+        *inlierCount += inlier ? 1 : 0;
+    }
+
+    return true;
+}
+
+static bool wrap_compute_inlier_origin(position_coords *origin, uint32_t *inlierCount) {
+    const uint32_t interceptCount = interceptList.getInterceptCount();
+
+    if (interceptCount == 0) {
+        LOG_STATUS("No intercepts, no origin computed");
+        return true;
+    }
+
+    uint32_t best = 0;
+    uint32_t bestNeighbours = 0;
+
+    if (!wrap_find_best_intercept(interceptCount, &best, &bestNeighbours)) {
+        LOG_ERROR("ER0428", "Best intercept could not be found");
+        return false;
+    }
+
+    Vector3D sum;
+
+    if (!wrap_mark_inliers(best, interceptCount, &sum, inlierCount)) {
+        LOG_ERROR("ER0429", "Inliers could not be marked");
+        return false;
+    }
+
+    const Vector3D location = unit(sum);
+    uint32_t fixNumber = 0;
+
+    if (!fixList.addFix(*inlierCount, location, &fixNumber)) {
+        LOG_ERROR("ER0431", "Fix could not be saved");
+        return false;
+    }
+
+    *origin = location_to_geodetic(location);
+
+    LOG_STATUS("Intercept %lu has most inliers, %lu of %lu; mean latitude %.6f geodetic, longitude %.6f",
+               (unsigned long) best, (unsigned long) *inlierCount, (unsigned long) interceptCount,
+               origin->latitude, origin->longitude);
+
+    return true;
+}
+
+bool compute_inlier_origin(position_coords *origin, uint32_t *inlierCount) {
+
+/*
+ * Rough inlier filter over the stored intercepts, the starting point for iteration:
+ * 1. For every intercept, count the other intercepts within 1000 nm (chord length on the unit sphere)
+ * 2. Take the first intercept with the most of these neighbours
+ * 3. The inliers are the intercepts within 1000 nm of it, itself included. They are marked in use, all others not
+ * 4. The origin is the normalised mean of the inliers, as a geocentric location, converted to geodetic coordinates
+ * 5. The fix list is recreated, and the geocentric location is stored in it as fix 0; iterations append to it
+ *
+ * Return value: false if the intercept list could not be read or marked, or the fix could not be stored; origin is
+ * then untouched. With no intercepts, true is returned with inlierCount 0, origin untouched and the fix list empty.
+ */
+    *inlierCount = 0;
+
+    if (!fixList.create()) {
+        LOG_ERROR("ER0432", "Fix list could not be created");
+        return false;
+    }
+
+    if (!interceptList.begin()) {
+        LOG_ERROR("ER0430", "Intercept list could not be opened");
+        fixList.end();
+        return false;
+    }
+
+    const bool result = wrap_compute_inlier_origin(origin, inlierCount);
+    interceptList.end();
+    fixList.end();
 
     return result;
 }

@@ -6,6 +6,8 @@
 #include <stars_calc.h>
 #include <stars_ui.h>
 #include <angles.h>
+#include <positions.h>
+#include <logging.h>
 
 #include "stars_persistence.h"
 
@@ -611,25 +613,59 @@ void CalculateIntercepts::display() {
     screen.canvas->println("Calculating...");
     screen.update();
 
-    const bool success = compute_intercept_list(&interceptCount);
-
-    snprintf(resultMessage, sizeof(resultMessage), success ? "%lu intercepts\ncalculated" : "Calculation failed\n%lu intercepts saved",
-             (unsigned long) interceptCount);
+    wrapCalculate();
 
     screen.message.setMessage(resultMessage);
+    screen.message.setPosition(originSet ? &Positions.origin.position : nullptr);
     screen.message.setParent(this->parent);
     screen.message.display();
+}
+
+void CalculateIntercepts::wrapCalculate() {
+    uint32_t interceptCount = 0;
+    uint32_t inlierCount = 0;
+    position_coords origin;
+
+    originSet = false;
+
+    if (!compute_intercept_list(&interceptCount)) {
+        LOG_ERROR("ER0507", "Intercepts could not be calculated");
+        snprintf(resultMessage, sizeof(resultMessage), "Calculation failed\n%lu intercepts saved",
+                 (unsigned long) interceptCount);
+        return;
+    }
+
+    if (!compute_inlier_origin(&origin, &inlierCount)) {
+        LOG_ERROR("ER0508", "Inlier origin could not be calculated");
+        snprintf(resultMessage, sizeof(resultMessage), "%lu intercepts\nInlier filter failed",
+                 (unsigned long) interceptCount);
+        return;
+    }
+
+    if (inlierCount == 0) {
+        // No intercepts: nothing to set
+        snprintf(resultMessage, sizeof(resultMessage), "No intercepts\nOrigin not set");
+        return;
+    }
+
+    // Calculated for now; once iteration is complete, the final fix is to be set as provided
+    Positions.setCalculatedOrigin(origin);
+    originSet = true;
+
+    snprintf(resultMessage, sizeof(resultMessage), "%lu of %lu intercepts\nused, origin set",
+             (unsigned long) inlierCount, (unsigned long) interceptCount);
 }
 
 
 // ************** ClearObservations
 
 void ClearObservations::display() {
-    // Intercepts are made from the observations, so they go too
+    // Intercepts and fixes are made from the observations, so they go too
     const bool observationsCleared = observationList.clear();
     const bool interceptsCleared = interceptList.clear();
+    const bool fixesCleared = fixList.clear();
 
-    const char *message = observationsCleared && interceptsCleared
+    const char *message = observationsCleared && interceptsCleared && fixesCleared
                               ? "Observations cleared"
                               : "Could not clear\nobservations";
 

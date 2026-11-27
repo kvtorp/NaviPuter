@@ -524,6 +524,101 @@ bool InterceptList::create() {
     return true;
 }
 
+bool InterceptList::begin() {
+    state = RecordState::Corrupt;
+
+    if (access(ASTRO_INTERCEPTS, F_OK) != 0) {
+        LOG_ERROR("ER0338", "No intercepts file");
+        return false;
+    }
+
+    fileDescriptor = open(ASTRO_INTERCEPTS, O_RDWR);
+
+    if (fileDescriptor < 0) {
+        LOG_ERROR("ER0339", "Could not open intercepts file");
+        return false;
+    }
+
+    header.setFileDescriptor(fileDescriptor);
+    record.setFileDescriptor(fileDescriptor);
+
+    header.reset();
+    record.reset();
+
+    header.read();
+
+    if (header.getState() != RecordState::Synced || header.getFileType() != FILE_TYPE_INTERCEPTS) {
+        LOG_ERROR("ER0340", "Intercepts header invalid");
+        end();
+        return false;
+    }
+
+    state = RecordState::Synced;
+    return true;
+}
+
+uint32_t InterceptList::getInterceptCount() {
+    if (state != RecordState::Synced) {
+        LOG_ERROR("ER0341", "Intercept list not available for count");
+        return 0;
+    }
+
+    return header.getInterceptCount();
+}
+
+bool InterceptList::getIntercept(const uint32_t number, Vector3D *intercept) {
+    if (state != RecordState::Synced) {
+        LOG_ERROR("ER0342", "Intercept list not available for get");
+        return false;
+    }
+
+    if (number >= header.getInterceptCount()) {
+        LOG_ERROR("ER0343", "Intercept number out of range for get");
+        return false;
+    }
+
+    record.reset();
+    record.readAt(number);
+
+    if (record.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0344", "Intercept read failed");
+        return false;
+    }
+
+    *intercept = record.getIntercept();
+    return true;
+}
+
+bool InterceptList::setInUse(const uint32_t number, const bool inUse) {
+    if (state != RecordState::Synced) {
+        LOG_ERROR("ER0345", "Intercept list not available for in-use update");
+        return false;
+    }
+
+    if (number >= header.getInterceptCount()) {
+        LOG_ERROR("ER0346", "Intercept number out of range for in-use update");
+        return false;
+    }
+
+    record.reset();
+    record.readAt(number);
+
+    if (record.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0347", "Intercept read failed for in-use update");
+        return false;
+    }
+
+    record.setInUse(inUse);
+    record.saveIntercept();
+
+    if (record.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0348", "Intercept in-use write failed");
+        return false;
+    }
+
+    return true;
+}
+
 void InterceptList::end() {
     close(fileDescriptor);
     fileDescriptor = -1;
@@ -583,3 +678,97 @@ bool InterceptList::clear() {
 }
 
 InterceptList interceptList = InterceptList();
+
+
+bool FixList::create() {
+    if (!clear()) {
+        LOG_ERROR("ER0349", "Old fixes file could not be deleted");
+        return false;
+    }
+
+    state = RecordState::Corrupt;
+
+    fileDescriptor = open(ASTRO_FIXES, O_RDWR | O_CREAT | O_EXCL);
+
+    if (fileDescriptor < 0) {
+        LOG_ERROR("ER0350", "Could not create fixes file");
+        return false;
+    }
+
+    header.setFileDescriptor(fileDescriptor);
+    record.setFileDescriptor(fileDescriptor);
+
+    header.reset();
+    record.reset();
+
+    header.setFileType();
+    header.setFixCount(0);
+    header.saveHeader();
+
+    if (header.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0351", "Fixes header could not be written");
+        end();
+        return false;
+    }
+
+    state = RecordState::Synced;
+    return true;
+}
+
+void FixList::end() {
+    close(fileDescriptor);
+    fileDescriptor = -1;
+    state = RecordState::Empty;
+}
+
+bool FixList::addFix(const uint32_t inlierCount, const Vector3D &location, uint32_t *number) {
+    if (state != RecordState::Synced) {
+        LOG_ERROR("ER0352", "Fix list not available for add");
+        return false;
+    }
+
+    const uint32_t next = header.getFixCount();
+
+    // Line first, then header: an interrupted add leaves an uncounted line, never a counted missing one
+    record.reset();
+    record.setFixIndex(next);
+    record.setInlierCount(inlierCount);
+    record.setLocation(location);
+    record.saveFix();
+
+    if (record.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0353", "Fix line write failed");
+        return false;
+    }
+
+    header.setFixCount(next + 1);
+    header.saveHeader();
+
+    if (header.getState() != RecordState::Synced) {
+        // The header buffer no longer matches the file
+        LOG_ERROR("ER0354", "Fixes header write failed");
+        state = RecordState::Corrupt;
+        return false;
+    }
+
+    *number = next;
+    return true;
+}
+
+bool FixList::clear() {
+    end();
+
+    if (access(ASTRO_FIXES, F_OK) != 0) {
+        // Nothing to delete
+        return true;
+    }
+
+    if (unlink(ASTRO_FIXES) != 0) {
+        LOG_ERROR("ER0355", "Could not delete fixes file");
+        return false;
+    }
+
+    return true;
+}
+
+FixList fixList = FixList();

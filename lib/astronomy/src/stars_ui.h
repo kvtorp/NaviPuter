@@ -231,7 +231,8 @@ private:
 };
 
 
-// Computes the intercepts of all observation pairs into a new intercept list
+// Computes the intercepts of all observation pairs into a new intercept list, filters the inliers, and sets their
+// mean as the calculated origin
 class CalculateIntercepts : public CalculationBase {
 public:
     CalculateIntercepts() : CalculationBase("Calculate") { }
@@ -239,7 +240,11 @@ public:
     void display() override;
 
 private:
-    char resultMessage[48] = {};
+    char resultMessage[64] = {};
+    bool originSet = false;
+
+    // Runs the calculation; leaves the outcome in resultMessage and originSet
+    void wrapCalculate();
 };
 
 

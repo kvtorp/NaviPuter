@@ -17,6 +17,7 @@ static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/sd/navi/stars-catalog.bin";
 static const char *INDEX_HEAVENLY_BODY PROGMEM = "/sd/navi/body.idx";
 static const char *ASTRO_OBSERVATIONS PROGMEM = "/sd/navi/observations.bin";
 static const char *ASTRO_INTERCEPTS PROGMEM = "/sd/navi/intercepts.bin";
+static const char *ASTRO_FIXES PROGMEM = "/sd/navi/fixes.bin";
 
 static_assert(std::is_trivially_copyable<observation_t>::value, "observation_t is stored by memcpy");
 
@@ -406,7 +407,14 @@ public:
 
     // Deletes any existing file and starts a new, empty one, left open; end() closes it
     bool create();
+    // Opens the existing file; end() closes it
+    bool begin();
     void end();
+
+    // These require the list to be open, by create() or begin()
+    uint32_t getInterceptCount();
+    bool getIntercept(uint32_t number, Vector3D *intercept);
+    bool setInUse(uint32_t number, bool inUse);
 
     // Adds an intercept, in use, made from the two observations; returns its index in number
     bool addIntercept(uint32_t leftObservation, uint32_t rightObservation, const Vector3D &intercept,
@@ -419,6 +427,102 @@ private:
 
     InterceptsHeader header;
     InterceptRecord record;
+    RecordState state = RecordState::Empty;
+    int fileDescriptor = -1;
+};
+
+
+/***
+ * Fixes header:
+ * File type 1 byte
+ * Number of fixes 4 bytes
+ * Checksum 2 bytes
+ */
+class FixesHeader : public HeaderRecord<7> {
+public:
+
+    uint8_t getFileType() const {
+        return getByte(0);
+    }
+    void setFileType() {
+        updateByte(0, FILE_TYPE_FIXES);
+    }
+
+    uint32_t getFixCount() const {
+        return getInteger(1);
+    }
+    void setFixCount(const uint32_t count) {
+        updateInteger(1, count);
+    }
+
+    void saveHeader() {
+        save();
+    }
+};
+
+/***
+ * Fix line, one position estimate per calculation pass:
+ * Fix index 4 bytes
+ * Number of inliers used 4 bytes
+ * Location, earth-fixed geocentric, 3 doubles, 24 bytes
+ * Checksum 2 bytes
+ */
+class FixRecord : public LineRecord<34, FixesHeader::bufferLength> {
+public:
+
+    uint32_t getFixIndex() const {
+        return getInteger(0);
+    }
+    void setFixIndex(const uint32_t index) {
+        updateInteger(0, index);
+    }
+
+    uint32_t getInlierCount() const {
+        return getInteger(4);
+    }
+    void setInlierCount(const uint32_t count) {
+        updateInteger(4, count);
+    }
+
+    Vector3D getLocation() const {
+        return { .x = getDouble(8), .y = getDouble(16), .z = getDouble(24) };
+    }
+    void setLocation(const Vector3D &location) {
+        updateDouble(8, location.x);
+        updateDouble(16, location.y);
+        updateDouble(24, location.z);
+    }
+
+    void saveFix() {
+        save();
+    }
+
+protected:
+
+    uint32_t getIndex() override { return getFixIndex(); }
+};
+
+
+/*
+ * The position estimates of a calculation, in order, to show the convergence. Recreated by every calculation.
+ */
+class FixList {
+public:
+
+    // Deletes any existing file and starts a new, empty one, left open; end() closes it
+    bool create();
+    void end();
+
+    // Adds a fix; returns its index in number
+    bool addFix(uint32_t inlierCount, const Vector3D &location, uint32_t *number);
+
+    // Deletes the fixes file
+    bool clear();
+
+private:
+
+    FixesHeader header;
+    FixRecord record;
     RecordState state = RecordState::Empty;
     int fileDescriptor = -1;
 };
@@ -520,6 +624,7 @@ extern StarPositions starPositions;
 extern HeavenlyBodies starNames;
 extern ObservationList observationList;
 extern InterceptList interceptList;
+extern FixList fixList;
 extern Index BodyIndex;
 
 #endif
