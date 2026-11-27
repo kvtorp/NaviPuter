@@ -75,16 +75,17 @@ public:
     }
 
     void readRecord(uint8_t star, uint8_t yearIndex) {
-        Serial.print("Trying to read index ");
         Serial.println(( STAR_INDEX(star) * header->getNumYears() + yearIndex ));
         this->readAt( STAR_INDEX(star) * header->getNumYears() + yearIndex );
 
         if (this->getState() != RecordState::Synced) {
+        Serial.print("Trying to read index ");
         Serial.println("Read did not go well");
             return;
         }
 
         if (STAR_INDEX(star) != getStarIndex() || yearIndex != getYearIndex()) {
+        Serial.print("Trying to read index ");
             Serial.println("Unaligned read");
             this->state = RecordState::Corrupt;
             return;
@@ -326,6 +327,9 @@ public:
     bool setObservation(uint32_t number, const observation_t *observation);
     bool addObservation(const observation_t *observation, uint32_t *number = nullptr);
 
+    // Deletes the observations file; a new one is made on next use
+    bool clear();
+
 private:
 
     ObservationsHeader header;
@@ -334,7 +338,15 @@ private:
     int fileDescriptor = -1;
 
     void initialise();
-    bool beginLazily(bool *lazy);
+
+    // Open the file if it is not open; returns whether it was opened here, and must be closed again by endLazily
+    bool beginLazily();
+    void endLazily(bool lazy);
+
+    uint32_t wrapGetObservationCount();
+    bool wrapGetObservation(uint32_t number, observation_t *observation);
+    bool wrapSetObservation(uint32_t number, const observation_t *observation);
+    bool wrapAddObservation(const observation_t *observation, uint32_t *number);
 };
 
 

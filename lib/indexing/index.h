@@ -189,6 +189,7 @@ public:
 
     void openFile(bool rw = false);
     void closeFile();
+    bool isEmpty();
 
     RecordState getState() const;
 

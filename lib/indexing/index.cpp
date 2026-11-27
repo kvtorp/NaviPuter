@@ -44,10 +44,13 @@ void Index::initialise() {
     }
 
     header.setFileDescriptor(fileDescriptor);
-    nextVertex.setFileDescriptor(fileDescriptor);
+    vertex0.setFileDescriptor(fileDescriptor);
+
+    header.reset();
+    vertex0.reset();
 
     header.read();
-    nextVertex.readAt(0);
+    vertex0.readAt(0);
 
     if (header.getState() != RecordState::Synced || Persistence.getState() != RecordState::Synced) {
         Serial.println("Index file did not load cleanly, building it");
@@ -56,10 +59,10 @@ void Index::initialise() {
         header.setFileType();
         header.incrementVertexCount();
 
-        nextVertex.reset();
-        nextVertex.setVertexIndex(0);
-        nextVertex.setParent(0);
-        nextVertex.saveVertex();
+        vertex0.reset();
+        vertex0.setVertexIndex(0);
+        vertex0.setParent(0);
+        vertex0.saveVertex();
 
         fsync(fileDescriptor);
     }
@@ -71,7 +74,7 @@ void Index::initialise() {
         Serial.println("Index header not OK");
     } else {
     }
-    if (nextVertex.getState() != RecordState::Synced) {
+    if (vertex0.getState() != RecordState::Synced) {
         state = RecordState::Corrupt;
         Serial.println("Index record not OK");
     } else {
@@ -229,7 +232,8 @@ void Index::add(lookup_seq in, uint32_t value) {
 
 void Index::wrapAdd(const lookup_seq &in, uint32_t value) {
 
-    vertex = vertex0;
+    vertex.reset();
+    vertex.readAt(0);
 
     for (int i = 0; i < in.length; i++) {
         if (vertex.getState() != RecordState::Synced) {
@@ -302,6 +306,8 @@ void Index::openFile(const bool rw) {
     vertex.setFileDescriptor(fileDescriptor);
     nextVertex.setFileDescriptor(fileDescriptor);
 
+    header.reset();
+    vertex0.reset();
     header.read();
     vertex0.readAt(0);
 
@@ -314,6 +320,10 @@ void Index::closeFile() {
     fsync(fileDescriptor);
     close(fileDescriptor);
     fileDescriptor = -1;
+}
+
+bool Index::isEmpty() {
+    return header.getVertexCount() == 1;
 }
 
 void Index::autocomplete(file_string *input) {
@@ -336,7 +346,8 @@ void Index::autocomplete(file_string *input) {
 lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
     lookup_seq result;
 
-    vertex = vertex0;
+    vertex.reset();
+    vertex.readAt(0);
 
     int lastResult = 0;
 

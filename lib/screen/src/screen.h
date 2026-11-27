@@ -139,6 +139,9 @@ public:
 private:
 };
 
+// Returned by KeyboardInput::getInputAsAngle when the input does not parse
+constexpr double ANGLE_INVALID = -100000;
+
 class KeyboardInput {
 public:
     char buffer[50] = {};

@@ -285,7 +285,9 @@ void HeavenlyBodies::closeFile() {
 void ObservationList::begin() {
     state = RecordState::Corrupt;
 
-    fileDescriptor = open(ASTRO_OBSERVATIONS, O_RDWR | O_CREAT);
+    fileDescriptor = access(ASTRO_OBSERVATIONS, F_OK) == 0
+                         ? open(ASTRO_OBSERVATIONS, O_RDWR) // known to exist
+                         : open(ASTRO_OBSERVATIONS, O_RDWR | O_CREAT | O_EXCL);
 
     if (fileDescriptor < 0) {
         Serial.println("Could not open observations file");
@@ -298,45 +300,27 @@ void ObservationList::begin() {
     header.reset();
     record.reset();
 
-    if (lseek(fileDescriptor, 0, SEEK_END) > 0) {
-        header.read();
+    header.read();
 
-        if (header.getState() == RecordState::Synced && header.getFileType() == FILE_TYPE_OBSERVATIONS) {
-            state = RecordState::Synced;
-            return;
-        }
-
-        // The list is temporary storage: a bad or foreign file is simply discarded
-        Serial.println("Observations file invalid, starting a new list");
+    if (header.getState() == RecordState::Synced && header.getFileType() == FILE_TYPE_OBSERVATIONS) {
+        state = RecordState::Synced;
+        return;
     }
 
+    // The list is temporary storage: a new, bad or foreign file is simply started over
+    Serial.println("Observations file new or invalid, starting a new list");
     initialise();
 }
 
 void ObservationList::initialise() {
-    state = RecordState::Corrupt;
-
-    close(fileDescriptor);
-    fileDescriptor = open(ASTRO_OBSERVATIONS, O_RDWR | O_CREAT | O_TRUNC);
-
-    if (fileDescriptor < 0) {
-        Serial.println("Could not recreate observations file");
-        return;
-    }
-
-    header.setFileDescriptor(fileDescriptor);
-    record.setFileDescriptor(fileDescriptor);
-
+    // Resetting the count invalidates every line in the file; they are overwritten as observations are added
     header.reset();
-    record.reset();
-
     header.setFileType();
     header.setObservationCount(0);
     header.saveHeader();
 
     if (header.getState() != RecordState::Synced) {
         Serial.println("Observations header could not be written");
-        end();
         state = RecordState::Corrupt;
         return;
     }
@@ -345,109 +329,131 @@ void ObservationList::initialise() {
 }
 
 void ObservationList::end() {
-    if (fileDescriptor >= 0) {
-        close(fileDescriptor);
-    }
-
+    close(fileDescriptor);
     fileDescriptor = -1;
     state = RecordState::Empty;
 }
 
-bool ObservationList::beginLazily(bool *lazy) {
-    *lazy = false;
+bool ObservationList::beginLazily() {
+    const bool lazy = state == RecordState::Empty;
 
-    if (state == RecordState::Empty) {
+    if (lazy)
         begin();
-        *lazy = true;
+
+    return lazy;
+}
+
+void ObservationList::endLazily(const bool lazy) {
+    if (lazy)
+        end();
+}
+
+uint32_t ObservationList::getObservationCount() {
+    const bool lazy = beginLazily();
+    const uint32_t result = wrapGetObservationCount();
+    endLazily(lazy);
+
+    return result;
+}
+
+bool ObservationList::getObservation(const uint32_t number, observation_t *observation) {
+    const bool lazy = beginLazily();
+    const bool result = wrapGetObservation(number, observation);
+    endLazily(lazy);
+
+    return result;
+}
+
+bool ObservationList::setObservation(const uint32_t number, const observation_t *observation) {
+    const bool lazy = beginLazily();
+    const bool result = wrapSetObservation(number, observation);
+    endLazily(lazy);
+
+    return result;
+}
+
+bool ObservationList::addObservation(const observation_t *observation, uint32_t *number) {
+    const bool lazy = beginLazily();
+    const bool result = wrapAddObservation(observation, number);
+    endLazily(lazy);
+
+    return result;
+}
+
+bool ObservationList::clear() {
+    end();
+
+    if (access(ASTRO_OBSERVATIONS, F_OK) != 0) {
+        // Nothing to delete
+        return true;
     }
 
-    if (state != RecordState::Synced) {
-        if (*lazy)
-            end();
-
+    if (unlink(ASTRO_OBSERVATIONS) != 0) {
+        Serial.println("Could not delete observations file");
         return false;
     }
 
     return true;
 }
 
-uint32_t ObservationList::getObservationCount() {
-    bool lazy;
-
-    if (!beginLazily(&lazy)) {
+uint32_t ObservationList::wrapGetObservationCount() {
+    if (state != RecordState::Synced) {
+        Serial.println("Observation list not available");
         return 0;
     }
 
-    const uint32_t count = header.getObservationCount();
-
-    if (lazy)
-        end();
-
-    return count;
+    return header.getObservationCount();
 }
 
-bool ObservationList::getObservation(const uint32_t number, observation_t *observation) {
-    bool lazy;
-
-    if (!beginLazily(&lazy)) {
+bool ObservationList::wrapGetObservation(const uint32_t number, observation_t *observation) {
+    if (state != RecordState::Synced) {
+        Serial.println("Observation list not available");
         return false;
     }
 
-    bool success = false;
-
-    if (number < header.getObservationCount()) {
-        record.reset();
-        record.readAt(number);
-
-        if (record.getState() == RecordState::Synced) {
-            success = record.getObservation(observation);
-        } else {
-            Serial.println("Observation read failed");
-        }
-    } else {
+    if (number >= header.getObservationCount()) {
         Serial.println("Observation number out of range");
-    }
-
-    if (lazy)
-        end();
-
-    return success;
-}
-
-bool ObservationList::setObservation(const uint32_t number, const observation_t *observation) {
-    bool lazy;
-
-    if (!beginLazily(&lazy)) {
         return false;
     }
 
-    bool success = false;
+    record.reset();
+    record.readAt(number);
 
-    if (number < header.getObservationCount()) {
-        record.reset();
-        record.setObservationNumber(number);
-        record.setObservation(observation);
-        record.saveObservation();
-
-        success = record.getState() == RecordState::Synced;
-
-        if (!success) {
-            Serial.println("Observation write failed");
-        }
-    } else {
-        Serial.println("Observation number out of range");
+    if (record.getState() != RecordState::Synced) {
+        Serial.println("Observation read failed");
+        return false;
     }
 
-    if (lazy)
-        end();
-
-    return success;
+    return record.getObservation(observation);
 }
 
-bool ObservationList::addObservation(const observation_t *observation, uint32_t *number) {
-    bool lazy;
+bool ObservationList::wrapSetObservation(const uint32_t number, const observation_t *observation) {
+    if (state != RecordState::Synced) {
+        Serial.println("Observation list not available");
+        return false;
+    }
 
-    if (!beginLazily(&lazy)) {
+    if (number >= header.getObservationCount()) {
+        Serial.println("Observation number out of range");
+        return false;
+    }
+
+    record.reset();
+    record.setObservationNumber(number);
+    record.setObservation(observation);
+    record.saveObservation();
+
+    if (record.getState() != RecordState::Synced) {
+        Serial.println("Observation write failed");
+        return false;
+    }
+
+    return true;
+}
+
+bool ObservationList::wrapAddObservation(const observation_t *observation, uint32_t *number) {
+    if (state != RecordState::Synced) {
+        Serial.println("Observation list not available");
         return false;
     }
 
@@ -459,25 +465,25 @@ bool ObservationList::addObservation(const observation_t *observation, uint32_t 
     record.setObservation(observation);
     record.saveObservation();
 
-    bool success = record.getState() == RecordState::Synced;
-
-    if (success) {
-        header.setObservationCount(next + 1);
-        header.saveHeader();
-
-        success = header.getState() == RecordState::Synced;
+    if (record.getState() != RecordState::Synced) {
+        Serial.println("Observation line write failed");
+        return false;
     }
 
-    if (!success) {
-        Serial.println("Observation add failed");
-    } else if (number != nullptr) {
+    header.setObservationCount(next + 1);
+    header.saveHeader();
+
+    if (header.getState() != RecordState::Synced) {
+        // The header buffer no longer matches the file
+        Serial.println("Observations header write failed");
+        state = RecordState::Corrupt;
+        return false;
+    }
+
+    if (number != nullptr)
         *number = next;
-    }
 
-    if (lazy)
-        end();
-
-    return success;
+    return true;
 }
 
 

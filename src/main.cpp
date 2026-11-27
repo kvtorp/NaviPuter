@@ -245,6 +245,7 @@ void buildBodyCatalog() {
 
     unsigned long start = micros();
     BodyIndex.openFile(true);
+    Serial.println(BodyIndex.getState() == RecordState::Synced ? "BodyIndex opened" : "BodyIndex failed to open");
 
     StarCatalogueHeader catalogueHeader = StarCatalogueHeader();
     StarCatalogueRecord catalogueRecord = StarCatalogueRecord();
@@ -290,7 +291,7 @@ void buildBodyCatalog() {
     int solarCatalogue = open(ASTRO_SOLAR_SYSTEM_CATALOGUE, O_RDONLY);
 
     if (solarCatalogue < 0) {
-        Serial.println("No star catalogue");
+        Serial.println("No solar system catalogue");
         return;
     }
 
@@ -467,6 +468,7 @@ void setup() {
     Serial.begin(115200);
 
     SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
+    delay(3000);
     if (!SD.begin(SD_SPI_CS_PIN, SPI, 25000000, "/sd", 20, true)) {
         Serial.println("Card failed, or not present");
     }
@@ -484,8 +486,8 @@ void setup() {
     load_now();
     Positions.load();
     BodyIndex.initialise();
-    if (BodyIndex.getState() != RecordState::Synced) {
-        Serial.println("Body index did not load, trying to regenerate");
+    if (BodyIndex.isEmpty()) {
+        Serial.println("Body index is empty, trying to regenerate");
         buildBodyCatalog();
         BodyIndex.initialise();
     }

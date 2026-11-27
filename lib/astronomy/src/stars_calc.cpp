@@ -254,12 +254,14 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &locationOfDat
  * untouched. At the poles all values are valid except trueAzimuth, which is undefined and set to NAN.
  */
     if (almanac->state != almanac_t::COMPLETE) {
+        Serial.println("Almanac not complete, cannot compute observer position");
         return false;
     }
 
     const double length = norm(locationOfDate);
 
     if (length == 0) {
+        Serial.println("Location is a zero vector, cannot compute observer position");
         return false;
     }
 

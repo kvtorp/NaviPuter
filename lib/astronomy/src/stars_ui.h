@@ -7,6 +7,7 @@
 
 #include <screen.h>
 #include <index.h>
+#include <stars_base.h>
 
 class AlmanacTest : public CalculationBase {
 public:
@@ -85,6 +86,11 @@ public:
 
     void notifyEnter() override;
 
+protected:
+
+    // Called on Enter with the first matching body; the default opens the almanac for it
+    virtual void bodyChosen(uint8_t body);
+
 private:
 
     lookup_seq input;
@@ -92,6 +98,144 @@ private:
 
     void draw();
 
+};
+
+
+// A BodyChooser for use in wizards: stores the choice and returns to the parent
+class BodyInput : public BodyChooser {
+public:
+    void display() override;
+
+    void notifyEsc() override;
+
+    uint8_t body = SOLAR_INVALID;
+    boolean set = false;
+
+protected:
+    void bodyChosen(uint8_t b) override;
+};
+
+
+// Menu style limb chooser: 1 lower, 2 center, 3 upper
+class LimbInput : public KeyboardListener {
+public:
+    LimbInput() : KeyboardListener("") { }
+
+    void display() override;
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEsc() override;
+
+    void notifyTab() override;
+
+    void notifyDel() override;
+
+    void notifyEnter() override;
+
+    limb_t limb = LIMB_CENTER;
+    boolean set = false;
+};
+
+
+// Sextant altitude, as dd.ddddddd or dd'mm.m' (the trailing ' is optional)
+class AltitudeInput : public KeyboardListener {
+public:
+    AltitudeInput() : KeyboardListener("") { }
+
+    void display() override;
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEsc() override;
+
+    void notifyTab() override;
+
+    void notifyDel() override;
+
+    void notifyEnter() override;
+
+    double altitude = 0; // Radians
+    boolean set = false;
+
+private:
+    void draw(bool invalid);
+};
+
+
+class ObservationWizard : public KeyboardListener {
+public:
+    ObservationWizard() : KeyboardListener("New") { }
+
+    void setParent(KeyboardListener *p) override;
+
+    void display() override;
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEsc() override;
+
+    void notifyTab() override;
+
+    void notifyDel() override;
+
+    void notifyEnter() override;
+
+private:
+
+    enum {
+        BODY,
+        BODY_ENTERED,
+        LIMB_ENTERED,
+        ALTITUDE_ENTERED
+    } state = BODY;
+
+    BodyInput bodyInput;
+    LimbInput limbInput;
+    AltitudeInput altitudeInput;
+
+    // Kept here rather than on the stack, it holds a full almanac
+    observation_t observation;
+    char resultMessage[48] = {};
+
+    void abort();
+    void askAltitude();
+    void process();
+
+    // Runs the sight reduction and saves it; leaves the outcome in resultMessage
+    void wrapProcess();
+};
+
+
+// Lists stored observations by body name, a window of LIST_WINDOW at a time, numbered 1 to LIST_WINDOW on screen.
+// ; moves the window up, . moves it down. Observations are read from SD as they are shown, never all at once.
+class ListObservations : public CalculationBase {
+public:
+    ListObservations() : CalculationBase("List") { }
+
+    void display() override;
+
+    bool notifyCharacter(char c) override;
+
+    static constexpr uint32_t LIST_WINDOW = 6;
+
+private:
+
+    uint32_t first = 0; // Index of the observation at the top of the window
+
+    // Kept here rather than on the stack, it holds a full almanac
+    observation_t observation;
+
+    void draw();
+    void wrapDraw();
+};
+
+
+class ClearObservations : public CalculationBase {
+public:
+    ClearObservations() : CalculationBase("Clear") { }
+
+    void display() override;
 };
 
 

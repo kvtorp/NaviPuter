@@ -95,6 +95,10 @@ KeyboardListener* getRootMenu() {
   almanacMenu->addSubMenu(new DisplayDate());
   almanacMenu->addSubMenu(new DisplayTime());
   almanacMenu->addSubMenu(new BodyChooser());
+  KeyboardListener *observations = ortho->addSubMenu(new MenuBase("Observations"));
+  observations->addSubMenu(new ObservationWizard());
+  observations->addSubMenu(new ListObservations());
+  observations->addSubMenu(new ClearObservations());
 
   KeyboardListener *device = mainMenu->addSubMenu(new MenuBase("Device"));
   device->addSubMenu(new CheckStarFiles());

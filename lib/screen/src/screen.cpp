@@ -279,7 +279,7 @@ double KeyboardInput::getInputAsDouble() {
 
 
 double KeyboardInput::getInputAsAngle() {
-    double result = -100000;
+    double result = ANGLE_INVALID;
     MatchState ms;
     char matchResult = 0;
 
@@ -315,7 +315,7 @@ double KeyboardInput::getInputAsAngle() {
         result += getIntegerPart(ms.capture[1].init, ms.capture[1].len);
         result = result / 60.0;
         result += getIntegerPart(ms.capture[0].init, ms.capture[0].len);
-        result *= getSign(ms.capture[2].init, ms.capture[2].len);
+        result *= getSign(ms.capture[3].init, ms.capture[3].len);
 
         return result;
     }
@@ -558,7 +558,7 @@ void LongitudeInput::notifyDel() {
 void LongitudeInput::notifyEnter() {
     longitude = keys.getInputAsAngle();
     keys.clearPrompt();
-    set = (longitude != -1000000);
+    set = (longitude != ANGLE_INVALID);
 
     parent->display();
 }
@@ -598,7 +598,7 @@ void LatitudeInput::notifyDel() {
 void LatitudeInput::notifyEnter() {
     latitude = keys.getInputAsAngle();
     keys.clearPrompt();
-    set = (latitude != -1000000);
+    set = (latitude != ANGLE_INVALID);
 
     parent->display();
 }
