@@ -7,6 +7,7 @@
 #include "stars_ui.h"
 #include <Arduino.h>
 #include "angles.h"
+#include <logging.h>
 
 void serial_dump_observation(const almanac_t &observation) {
 
@@ -281,190 +282,171 @@ void AlmanacTest::compute_body(const uint8_t body) {
 
 }
 
+// ************** File diagnostics
+
+typedef enum {
+    FILE_CHECK_OK,
+    FILE_CHECK_ABSENT,  // Not present, and allowed to be
+    FILE_CHECK_BAD
+} file_check_t;
+
+// Header, file type and every line of an open file; the file must be closed by the caller
+template<typename H, typename R, typename C>
+static file_check_t wrap_check_file(const char *label, const uint8_t fileType, H &header, R &record,
+                                    C lineCount) {
+    if (header.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0510", "%s: header could not be read", label);
+        return FILE_CHECK_BAD;
+    }
+
+    if (header.getFileType() != fileType) {
+        LOG_ERROR("ER0511", "%s: file type %u, expected %u", label, (unsigned) header.getFileType(), (unsigned) fileType);
+        return FILE_CHECK_BAD;
+    }
+
+    const uint32_t lines = lineCount(header);
+    const unsigned long start = micros();
+
+    for (uint32_t line = 0; line < lines; line++) {
+        record.reset();
+        record.readAt(line);
+
+        if (record.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0512", "%s: line %lu of %lu could not be read", label, (unsigned long) line, (unsigned long) lines);
+            return FILE_CHECK_BAD;
+        }
+    }
+
+    LOG_STATUS("%s: OK, %lu lines checked in %lu us", label, (unsigned long) lines, micros() - start);
+    return FILE_CHECK_OK;
+}
+
+// lineCount gives the number of lines from the header
+template<typename H, typename R, typename C>
+static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
+                               H &header, R &record, C lineCount) {
+    const bool present = access(path, F_OK) == 0;
+
+    if (!present && optional) {
+        LOG_STATUS("%s: absent", label);
+        return FILE_CHECK_ABSENT;
+    }
+
+    if (!present) {
+        LOG_ERROR("ER0513", "%s: missing, %s", label, path);
+        return FILE_CHECK_BAD;
+    }
+
+    const int fileDescriptor = open(path, O_RDONLY);
+
+    if (fileDescriptor < 0) {
+        LOG_ERROR("ER0514", "%s: could not be opened", label);
+        return FILE_CHECK_BAD;
+    }
+
+    header.setFileDescriptor(fileDescriptor);
+    record.setFileDescriptor(fileDescriptor);
+    header.reset();
+    header.read();
+
+    const file_check_t result = wrap_check_file(label, fileType, header, record, lineCount);
+
+    close(fileDescriptor);
+    return result;
+}
+
+// The vertex count check that decides a body index rebuild at startup, reported here as well
+static file_check_t check_body_index_vertices(const file_check_t contents, IndexHeader &header) {
+    if (contents != FILE_CHECK_OK) {
+        return contents;
+    }
+
+    LOG_STATUS("Body index: %lu vertices, a complete index has at least %lu", (unsigned long) header.getVertexCount(),
+               (unsigned long) BODY_INDEX_MINIMUM_VERTICES);
+
+    if (header.getVertexCount() < BODY_INDEX_MINIMUM_VERTICES) {
+        LOG_ERROR("ER0516", "Body index: fewer vertices than a complete index");
+        return FILE_CHECK_BAD;
+    }
+
+    return FILE_CHECK_OK;
+}
+
+// Kept off the stack: an observation line holds a full observation
+static StarCatalogueHeader starCatalogueHeader;
+static StarCatalogueRecord starCatalogueRecord;
+static StarPositionsHeader starPositionsHeader;
+static StarPositionsRecord starPositionsRecord(starPositionsHeader);
+static PlanetsHeader planetsHeader;
+static PlanetsRecord planetsRecord(planetsHeader);
+static SolarCatalogHeader solarCatalogHeader;
+static SolarCatalogBody solarCatalogBody;
+static IndexHeader indexHeader;
+static IndexVertex indexVertex;
+static PersistenceHeader persistenceHeader;
+static PersistenceRecord persistenceRecord;
+static ObservationsHeader observationsHeader;
+static ObservationRecord observationRecord;
+static InterceptsHeader interceptsHeader;
+static InterceptRecord interceptRecord;
+static FixesHeader fixesHeader;
+static FixRecord fixRecord;
+
+// The planet ephemeris holds this many bodies, each for every day of its span
+constexpr uint32_t EPHEMERIS_BODIES = 8;
+
 void CheckStarFiles::display() {
-    int starCatalogue = open(ASTRO_STAR_CATALOGUE, O_RDONLY);
-
-    StarCatalogueHeader catalogueHeader = StarCatalogueHeader();
-    StarCatalogueRecord catalogueRecord = StarCatalogueRecord();
-
-    catalogueHeader.setFileDescriptor(starCatalogue);
-    catalogueRecord.setFileDescriptor(starCatalogue);
-
     keys.setListener(this);
     screen.clearScreen();
-    screen.canvas->println("Star file health");
+    screen.canvas->println("Checking files...");
     screen.update();
 
-    if (starCatalogue < 0) {
-        screen.canvas->println("No star catalogue");
-        screen.update();
-        return;
+    LOG_STATUS("File check started");
+
+    file_check_t results[9];
+
+    results[0] = check_file("Star catalogue", ASTRO_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE, false,
+        starCatalogueHeader, starCatalogueRecord,
+        [](StarCatalogueHeader &h) -> uint32_t { return h.getNumStars(); });
+    results[1] = check_file("Star positions", ASTRO_STAR_EPHEMERIS, FILE_TYPE_STAR_POSITIONS, false,
+        starPositionsHeader, starPositionsRecord,
+        [](StarPositionsHeader &h) -> uint32_t { return (uint32_t) h.getNumStars() * h.getNumYears(); });
+    results[2] = check_file("Planet ephemeris", ASTRO_SOLAR_SYSTEM_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS, false,
+        planetsHeader, planetsRecord,
+        [](PlanetsHeader &h) -> uint32_t { return EPHEMERIS_BODIES * h.getNumDays(); });
+    results[3] = check_file("Solar catalogue", ASTRO_SOLAR_SYSTEM_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE, false,
+        solarCatalogHeader, solarCatalogBody,
+        [](SolarCatalogHeader &h) -> uint32_t { return h.getNumObjects(); });
+    results[4] = check_body_index_vertices(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
+        indexHeader, indexVertex,
+        [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); }), indexHeader);
+    results[5] = check_file("Persistence", PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, false,
+        persistenceHeader, persistenceRecord,
+        [](PersistenceHeader &h) -> uint32_t { return 1; });
+    results[6] = check_file("Observations", ASTRO_OBSERVATIONS, FILE_TYPE_OBSERVATIONS, true,
+        observationsHeader, observationRecord,
+        [](ObservationsHeader &h) -> uint32_t { return h.getObservationCount(); });
+    results[7] = check_file("Intercepts", ASTRO_INTERCEPTS, FILE_TYPE_INTERCEPTS, true,
+        interceptsHeader, interceptRecord,
+        [](InterceptsHeader &h) -> uint32_t { return h.getInterceptCount(); });
+    results[8] = check_file("Fixes", ASTRO_FIXES, FILE_TYPE_FIXES, true,
+        fixesHeader, fixRecord,
+        [](FixesHeader &h) -> uint32_t { return h.getFixCount(); });
+
+    int counts[3] = {};
+
+    for (const file_check_t result : results) {
+        counts[result]++;
     }
 
-    screen.canvas->println("Star catalogue found");
+    LOG_STATUS("File check done: %d OK, %d absent, %d bad", counts[FILE_CHECK_OK], counts[FILE_CHECK_ABSENT],
+               counts[FILE_CHECK_BAD]);
+
+    screen.clearScreen();
+    screen.canvas->println("File check");
+    screen.canvas->printf("%d OK\n", counts[FILE_CHECK_OK]);
+    screen.canvas->printf("%d absent\n", counts[FILE_CHECK_ABSENT]);
+    screen.canvas->printf("%d bad\n", counts[FILE_CHECK_BAD]);
+    screen.canvas->println("Details on Serial");
     screen.update();
-
-    unsigned long runtime = micros();
-
-    catalogueHeader.read();
-
-    if (catalogueHeader.getState() != RecordState::Synced) {
-        close(starCatalogue);
-        screen.canvas->println("Star catalogue header could not be read");
-        screen.update();
-        return;
-    }
-
-    if (catalogueHeader.getFileType() != FILE_TYPE_STAR_CATALOGUE) {
-        close(starCatalogue);
-        screen.canvas->println("Star catalogue file is not a star catalogue");
-        screen.update();
-        return;
-    }
-
-    int numberOfStars = catalogueHeader.getNumStars();
-
-    for (int i = 0; i < numberOfStars; i++) {
-        catalogueRecord.reset();
-        catalogueRecord.readNext();
-        if (catalogueRecord.getState() != RecordState::Synced) {
-            close(starCatalogue);
-            screen.canvas->println("Star catalogue record could not be read");
-            screen.canvas->println(i);
-            screen.update();
-            return;
-        }
-    }
-
-    screen.canvas->println("Star catalogue file checked out");
-    runtime = micros() - runtime;
-    screen.canvas->println(runtime);
-
-
-    close(starCatalogue);
-
-    screen.update();
-
-    /*****************************/
-    int starPositions = open(ASTRO_STAR_EPHEMERIS, O_RDONLY);
-
-    if (starPositions < 0) {
-        screen.canvas->println("No star positions");
-        screen.update();
-        return;
-    }
-
-    StarPositionsHeader positionHeader = StarPositionsHeader();
-    StarPositionsRecord positionsRecord = StarPositionsRecord(positionHeader);
-
-    positionHeader.setFileDescriptor(starPositions);
-    positionsRecord.setFileDescriptor(starPositions);
-
-    screen.canvas->println("Star positions found");
-    screen.update();
-
-    runtime = micros();
-
-    positionHeader.read();
-
-    if (positionHeader.getState() != RecordState::Synced) {
-        close(starPositions);
-        screen.canvas->println("Star positions header could not be read");
-        screen.update();
-        return;
-    }
-
-
-    if (positionHeader.getFileType() != FILE_TYPE_STAR_POSITIONS) {
-        close(starPositions);
-        screen.canvas->println("Star positions file is not a star positions file");
-        screen.update();
-        return;
-    }
-
-    numberOfStars = positionHeader.getNumStars();
-    uint8_t numberOfYears = positionHeader.getNumYears();
-
-    for (int i = 0; i < numberOfStars; i++) {
-        for (int j = 0; j < numberOfYears; j++) {
-            positionsRecord.reset();
-            positionsRecord.readRecord(STAR(i), j);
-            if (positionsRecord.getState() != RecordState::Synced) {
-                close(starPositions);
-                screen.canvas->println("Star position record could not be read");
-                screen.canvas->println(i);
-                screen.canvas->println(j);
-                screen.update();
-                return;
-            }
-        }
-    }
-
-    screen.canvas->println("Star positions file checked out");
-    runtime = micros() - runtime;
-    screen.canvas->println(runtime);
-
-    close(starPositions);
-
-    /*****************************/
-
-    int planets = open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, O_RDONLY);
-
-    if (planets < 0) {
-        screen.canvas->println("No planet positions");
-        screen.update();
-        return;
-    }
-
-    PlanetsHeader planetsHeader = PlanetsHeader();
-    PlanetsRecord planetsRecord = PlanetsRecord(planetsHeader);
-
-    planetsHeader.setFileDescriptor(planets);
-    planetsRecord.setFileDescriptor(planets);
-
-    screen.canvas->println("Planet positions found");
-    screen.update();
-
-    runtime = micros();
-
-    planetsHeader.read();
-
-    if (planetsHeader.getState() != RecordState::Synced) {
-        close(planets);
-        screen.canvas->println("Planets positions header could not be read");
-        screen.update();
-        return;
-    }
-
-    if (planetsHeader.getFileType() != FILE_TYPE_SOLAR_EPHEMERIS) {
-        close(planets);
-        screen.canvas->println("Planet positions file is not a planet positions file");
-        screen.update();
-        return;
-    }
-
-    uint32_t startDay = planetsHeader.getJulianStart();
-    uint16_t numberOfDays = planetsHeader.getNumDays();
-
-    for (int i = 0; i < 8; i++) {
-        for (int j = 0; j < numberOfDays; j++) {
-            planetsRecord.reset();
-            planetsRecord.readRecord(i, j);
-            if (planetsRecord.getState() != RecordState::Synced) {
-                close(planets);
-                screen.canvas->println("Planet position record could not be read");
-                screen.canvas->println(i);
-                screen.canvas->println(j);
-                screen.update();
-                return;
-            }
-        }
-    }
-
-    screen.canvas->println("Planet positions file checked out");
-    runtime = micros() - runtime;
-    screen.canvas->println(runtime);
-    screen.update();
-
-    close(planets);
 }

@@ -32,6 +32,40 @@ void Index::makeNextVertex(uint8_t edge) {
     }
 }
 
+void Index::startEmpty() {
+    // A failure leaves the header unsaved, which initialise() reports
+    header.reset();
+    vertex0.reset();
+
+    // Start over in a new file: nothing of the old one is kept
+    close(fileDescriptor);
+    fileDescriptor = -1;
+
+    if (access(fileName, F_OK) == 0 && unlink(fileName) != 0) {
+        LOG_ERROR("ER0215", "Failed to delete index file");
+        return;
+    }
+
+    fileDescriptor = open(fileName, O_RDWR | O_CREAT | O_EXCL);
+
+    if (fileDescriptor < 0) {
+        LOG_ERROR("ER0216", "Failed to create index file");
+        return;
+    }
+
+    header.setFileDescriptor(fileDescriptor);
+    vertex0.setFileDescriptor(fileDescriptor);
+
+    header.setFileType();
+    header.incrementVertexCount();
+
+    vertex0.setVertexIndex(0);
+    vertex0.setParent(0);
+    vertex0.saveVertex();
+
+    fsync(fileDescriptor);
+}
+
 void Index::initialise() {
     fileDescriptor = access(fileName, F_OK) == 0
                          ? open(fileName, O_RDWR) // known to exist
@@ -52,19 +86,9 @@ void Index::initialise() {
     header.read();
     vertex0.readAt(0);
 
-    if (header.getState() != RecordState::Synced || Persistence.getState() != RecordState::Synced) {
+    if (header.getState() != RecordState::Synced || vertex0.getState() != RecordState::Synced) {
         LOG_ERROR("ER0205", "Index file did not load cleanly, building it");
-
-        header.reset();
-        header.setFileType();
-        header.incrementVertexCount();
-
-        vertex0.reset();
-        vertex0.setVertexIndex(0);
-        vertex0.setParent(0);
-        vertex0.saveVertex();
-
-        fsync(fileDescriptor);
+        startEmpty();
     }
 
     close(fileDescriptor);
@@ -72,11 +96,13 @@ void Index::initialise() {
     if (header.getState() != RecordState::Synced) {
         state = RecordState::Corrupt;
         LOG_ERROR("ER0206", "Index header not OK");
+        return;
     } else {
     }
     if (vertex0.getState() != RecordState::Synced) {
         state = RecordState::Corrupt;
         LOG_ERROR("ER0207", "Index record not OK");
+        return;
     } else {
     }
 
@@ -323,6 +349,10 @@ void Index::closeFile() {
 
 bool Index::isEmpty() {
     return header.getVertexCount() == 1;
+}
+
+uint32_t Index::getVertexCount() {
+    return header.getVertexCount();
 }
 
 void Index::autocomplete(file_string *input) {

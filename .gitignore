@@ -1,1 +1,5 @@
 .pio
+
+# Generated sample data files
+info/*.bin
+info/*.idx

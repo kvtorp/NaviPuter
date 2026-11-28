@@ -168,7 +168,9 @@ public:
 
     Index(const char * fn);
 
-    void initialise();
+    virtual ~Index() = default;
+
+    virtual void initialise();
 
     lookup_seq sanitise(file_string input);
 
@@ -190,6 +192,7 @@ public:
     void openFile(bool rw = false);
     void closeFile();
     bool isEmpty();
+    uint32_t getVertexCount();
 
     RecordState getState() const;
 
@@ -203,6 +206,8 @@ private:
     IndexVertex vertex = IndexVertex();
     IndexVertex nextVertex = IndexVertex();
 
+    // Replaces the file with a new, empty index: header and root vertex; leaves the file open
+    void startEmpty();
     void makeNextVertex(uint8_t edge);
     bool findFirstMatch(uint32_t root, index_result_t *result);
 
