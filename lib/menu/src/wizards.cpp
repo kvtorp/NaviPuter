@@ -24,7 +24,7 @@ void WizardBase::notifyEnter() {
 }
 
 
-PointWizard::PointWizard() : WizardBase("") {
+PointWizard::PointWizard(const char *n) : WizardBase(n) {
   latIn = new LatitudeInput();
   lonIn = new LongitudeInput();
 

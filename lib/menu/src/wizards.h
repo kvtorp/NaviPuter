@@ -23,7 +23,7 @@ class PointWizard : public WizardBase {
 
 public:
 
-  PointWizard();
+  explicit PointWizard(const char *n);
 
   void display() override;
   void setParent(KeyboardListener *p) override;
@@ -43,11 +43,17 @@ protected:
 
 
 class OriginPointWizard : public PointWizard {
+public:
+  OriginPointWizard() : PointWizard("Set Origin") {}
+
 protected:
   void done() override;
 };
 
 class DestinationPointWizard : public PointWizard {
+public:
+  DestinationPointWizard() : PointWizard("Set Destination") {}
+
 protected:
   void done() override;
 };
