@@ -593,11 +593,20 @@ void ObservationDetail::display() {
     const char *verdict =
         observation->state == observation_t::INACCURATE ? "Inaccurate: not used" :
         observation->state == observation_t::SUSPECT ? "Suspect: sight is off" :
-        observation->state == observation_t::ERROR ? "Could not be reduced" : "";
+        observation->state == observation_t::ERROR ? "Could not be reduced" :
+        observation->state == observation_t::EXCLUDED ? "Excluded: not used" : "";
     // Room for six lines: the verdict line, empty for a sight in good standing, keeps the prompt apart
     screen.canvas->println(verdict);
-    screen.canvas->println("1: Back  0: Delete");
+    screen.canvas->println(prompt());
     screen.update();
+}
+
+const char *ObservationDetail::prompt() const {
+    return "1: Back  0: Delete";
+}
+
+void ObservationDetail::act() {
+    remove();
 }
 
 bool ObservationDetail::notifyCharacter(const char c) {
@@ -606,7 +615,7 @@ bool ObservationDetail::notifyCharacter(const char c) {
             parent->display();
             break;
         case '0':
-            remove();
+            act();
             break;
         default:
             // Anything else is ignored, so that a stray key does not leave or delete
@@ -641,6 +650,40 @@ const char *ObservationDetail::wrapRemove() {
     LOG_STATUS("Observation %lu deleted", (unsigned long) (number + 1));
 
     return "Observation deleted";
+}
+
+
+// ************** ExcludeObservationDetail
+
+void ExcludeObservationDetail::setObservation(const uint32_t n, observation_t *shown) {
+    ObservationDetail::setObservation(n, shown);
+    excluded = shown;
+}
+
+const char *ExcludeObservationDetail::prompt() const {
+    return "1: Back  0: Exclude";
+}
+
+void ExcludeObservationDetail::act() {
+    screen.message.setMessage(wrapExclude());
+    screen.message.setPosition(nullptr);
+    screen.message.setParent(this->parent);
+    screen.message.display();
+}
+
+// Only the state changes: the entered values and the reduction stay, for inspection
+const char *ExcludeObservationDetail::wrapExclude() {
+    excluded->state = observation_t::EXCLUDED;
+    const bool stored = observationList.setObservation(number, excluded);
+
+    if (!stored) {
+        LOG_ERROR("ER0529", "Observation %lu could not be saved as excluded", (unsigned long) (number + 1));
+        return "Could not exclude\nobservation";
+    }
+
+    LOG_STATUS("Observation %lu excluded", (unsigned long) (number + 1));
+
+    return "Observation excluded\nReset brings it back";
 }
 
 
@@ -726,10 +769,11 @@ void ListObservations::wrapDraw() {
         }
 
         screen.canvas->print(i + 1);
-        // The space after the colon carries the marker: ! for an observation found inaccurate
+        // The space after the colon carries the marker: ! for an observation found inaccurate, x for one excluded
         const char *marker =
             observation.state == observation_t::INACCURATE ? ":!" :
-            observation.state == observation_t::SUSPECT ? ":?" : ": ";
+            observation.state == observation_t::SUSPECT ? ":?" :
+            observation.state == observation_t::EXCLUDED ? ":x" : ": ";
         screen.canvas->print(marker);
         screen.canvas->println(starNames.getName(observation.step0.body).buffer);
     }
@@ -841,7 +885,9 @@ static int32_t to_pixels(const double nm, const double scale) {
 }
 
 void PlotResult::display() {
-    selected = NO_OBSERVATION;
+    detail.setParent(this);
+    selected = keepSelection ? selected : NO_OBSERVATION;
+    keepSelection = false;
     draw();
 }
 
@@ -914,7 +960,63 @@ void PlotResult::notifyDel() {
 }
 
 void PlotResult::notifyEnter() {
-    showText();
+    if (selected == NO_OBSERVATION) {
+        showText();
+        return;
+    }
+
+    openSelected();
+}
+
+// The selected observation as it is in the list now; back and delete come back to the plot, with the selection kept
+void PlotResult::openSelected() {
+    keepSelection = true;
+    const char *problem = wrapOpenSelected();
+    screen.restoreLayout();
+
+    if (problem != nullptr) {
+        screen.message.setMessage(problem);
+        screen.message.setPosition(nullptr);
+        screen.message.setParent(this);
+        screen.message.display();
+        return;
+    }
+
+    detail.setObservation((uint32_t) selected, &observation);
+    detail.display();
+}
+
+/*
+ * The result keeps the observations as they were. The list may have changed since, by a delete or a Clear, so the
+ * observation at the same number must be the same sight: body, time and sight as entered.
+ */
+const char *PlotResult::wrapOpenSelected() {
+    const uint32_t number = (uint32_t) selected;
+
+    if (number >= observationList.getObservationCount()) {
+        return "Observation no longer\nin the list";
+    }
+
+    const bool fetched = observationList.getObservation(number, &observation);
+
+    if (!fetched) {
+        LOG_ERROR("ER0528", "Observation %lu could not be read for showing from the plot", (unsigned long) (number + 1));
+        return "Observation could\nnot be read";
+    }
+
+    const timepoint_t &listed = observation.step0.timepoint;
+    const timepoint_t &logged = selectedObservation.time;
+    const bool same =
+        observation.step0.body == selectedObservation.body &&
+        observation.step0.rawSight == selectedObservation.rawSight &&
+        listed.year == logged.year && listed.month == logged.month && listed.day == logged.day &&
+        listed.hour == logged.hour && listed.minute == logged.minute && listed.second == logged.second;
+
+    if (!same) {
+        return "List has changed:\nnot the same sight";
+    }
+
+    return nullptr;
 }
 
 void PlotResult::leave() {

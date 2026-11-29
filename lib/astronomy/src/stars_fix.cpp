@@ -915,7 +915,8 @@ static result_observation_t describe_observation(const uint32_t number, observat
     const char *verdict =
         entry.state == observation_t::COMPLETE ? "used" :
         entry.state == observation_t::SUSPECT ? "suspect" :
-        entry.state == observation_t::INACCURATE ? "inaccurate" : "not complete";
+        entry.state == observation_t::INACCURATE ? "inaccurate" :
+        entry.state == observation_t::EXCLUDED ? "excluded" : "not complete";
 
     if (result.outcome == fix_result_t::NO_FIX || !is_in_scope(*observation)) {
         LOG_STATUS("Observation %lu, %s, %s: not reduced at the fix", (unsigned long) (number + 1), name, verdict);

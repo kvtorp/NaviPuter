@@ -221,13 +221,38 @@ public:
 
     bool notifyCharacter(char c) override;
 
-private:
+protected:
     uint32_t number = 0;
+
+    // The bottom line, and what 0 does: delete here
+    virtual const char *prompt() const;
+    virtual void act();
+
+private:
     const observation_t *observation = nullptr;
 
     void remove();
     // Returns the message to show
     const char *wrapRemove();
+};
+
+
+// The observation detail opened from the plot: 0 excludes the observation instead of deleting it. It stays in the
+// list for inspection, and out of every calculation until a reset.
+class ExcludeObservationDetail : public ObservationDetail {
+public:
+    // Not copied, as for the detail; the state is changed in place when excluded
+    void setObservation(uint32_t number, observation_t *shown);
+
+protected:
+    const char *prompt() const override;
+    void act() override;
+
+private:
+    observation_t *excluded = nullptr;
+
+    // Returns the message to show
+    const char *wrapExclude();
 };
 
 
@@ -282,7 +307,8 @@ private:
 // otherwise; CEP75 green unless the fix has a heavy tail.
 // The plot fills the whole display, with N at the top. The arrow keys step through the observations of the result:
 // the selected one's number shows in the lower left corner, and its intercepts in blue. Points off the screen are
-// arrowheads at the edge. Enter shows the result as text, any other key goes back to the menu.
+// arrowheads at the edge. Enter opens the selected observation, from which back and exclude return to the plot, or
+// with none selected shows the result as text. Any other key goes back to the menu.
 class PlotResult : public CalculationBase {
 public:
     PlotResult() : CalculationBase("Plot") { }
@@ -302,6 +328,12 @@ private:
     char text[128] = {};
     int32_t selected = NO_OBSERVATION;  // Number in the observation list at the time of the result
     result_observation_t selectedObservation;
+    // Set when the detail is opened, so that coming back to the plot keeps the selection
+    bool keepSelection = false;
+
+    // Kept here rather than on the stack, it holds a full almanac. The one shown by detail
+    observation_t observation;
+    ExcludeObservationDetail detail;
 
     void draw();
     // Returns a message if there is nothing to plot, or it could not be read
@@ -314,6 +346,9 @@ private:
     void step(int32_t direction);
     void leave();
     void showText();
+    void openSelected();
+    // Returns a message if the observation cannot be shown
+    const char *wrapOpenSelected();
 };
 
 

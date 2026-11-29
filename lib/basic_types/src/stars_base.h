@@ -166,7 +166,10 @@ typedef struct observation_t {
         INACCURATE,
         // Complete, and in the pool, but in no intercept averaged into the fix: the sight is off by tens to hundreds
         // of nm. Still used, so that it shows in the spread of the fix. Last, so stored states keep their values
-        SUSPECT
+        SUSPECT,
+        // Left out by the navigator. Kept for inspection, and out of every calculation until a reset reduces it
+        // again. Last, so stored states keep their values
+        EXCLUDED
     } state = NEW;
 
     struct {
