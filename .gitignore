@@ -3,3 +3,4 @@
 # Generated sample data files
 info/*.bin
 info/*.idx
+.claude/settings.local.json
