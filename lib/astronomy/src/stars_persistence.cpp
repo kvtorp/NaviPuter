@@ -863,6 +863,56 @@ bool FixList::clear() {
 FixList fixList = FixList();
 
 
+bool ResultLog::begin() {
+    const bool resultsOpened = results.open();
+
+    if (!resultsOpened) {
+        return false;
+    }
+
+    const bool observationsOpened = observations.open();
+
+    if (!observationsOpened) {
+        results.close();
+        return false;
+    }
+
+    const bool interceptsOpened = intercepts.open();
+
+    if (!interceptsOpened) {
+        results.close();
+        observations.close();
+        return false;
+    }
+
+    return true;
+}
+
+void ResultLog::end() {
+    results.close();
+    observations.close();
+    intercepts.close();
+}
+
+bool ResultLog::commit() {
+    const bool observationsCommitted = observations.commit();
+
+    if (!observationsCommitted) {
+        return false;
+    }
+
+    const bool interceptsCommitted = intercepts.commit();
+
+    if (!interceptsCommitted) {
+        return false;
+    }
+
+    return results.commit();
+}
+
+ResultLog resultLog = ResultLog();
+
+
 // ************** BodyIndexFile
 
 void BodyIndexFile::initialise() {

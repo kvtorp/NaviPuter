@@ -81,8 +81,7 @@ Screen::Screen() {
 void Screen::init(M5Canvas *c) {
     M5Cardputer.Display.setRotation(1);
     M5Cardputer.Display.setTextSize(1);
-    M5Cardputer.Display.drawRect(0, M5Cardputer.Display.height() - 23, M5Cardputer.Display.width(),
-                                 M5Cardputer.Display.height() - 24, GREEN);
+    drawFrame();
     M5Cardputer.Display.setFont(&fonts::FreeMono9pt7b);
 
     //  Serial.println(M5Cardputer.Display.width());
@@ -179,6 +178,27 @@ void Screen::clearScreen() {
 
 void Screen::update() {
     canvas->pushSprite(2, 2);
+}
+
+void Screen::drawFrame() {
+    M5Cardputer.Display.drawRect(0, M5Cardputer.Display.height() - 23, M5Cardputer.Display.width(),
+                                 M5Cardputer.Display.height() - 24, GREEN);
+}
+
+void Screen::clearFullScreen() {
+    canvas->deleteSprite();
+    canvas->createSprite(M5Cardputer.Display.width(), M5Cardputer.Display.height());
+    canvas->setCursor(0, 0);
+}
+
+void Screen::updateFullScreen() {
+    canvas->pushSprite(0, 0);
+}
+
+void Screen::restoreLayout() {
+    M5Cardputer.Display.fillScreen(BLACK);
+    drawFrame();
+    clearScreen();
 }
 
 

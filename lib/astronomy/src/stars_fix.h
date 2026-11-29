@@ -14,6 +14,9 @@
  */
 constexpr uint32_t FIX_MAX_SIGHTS = 50;
 
+// nm. The smallest radius around the most central intercept that is averaged, and the bold circle of the plot
+constexpr double FINE_FLOOR_RADIUS = 10.0;
+
 typedef struct fix_result_t {
     enum { NO_FIX, CONVERGED, DIVERGED } outcome = NO_FIX;
     // Of a converged fix only. CONSISTENT and HEAVY_TAIL compare CEP75 / CEP50 with the shape ratio threshold
@@ -32,7 +35,10 @@ typedef struct fix_result_t {
     double cep50 = 0;
     double cep75 = 0;
     double shapeRatio = 0;          // CEP75 / CEP50; 0 if CEP50 is 0
+    double shapeRatioThreshold = 0; // The setting the shape was judged with
     position_coords position;       // Geodetic, degrees
+    Vector3D location = {};         // Earth-fixed geocentric unit vector; zero without a fix
+    bool logged = false;            // Written to the result log
 } fix_result_t;
 
 /*

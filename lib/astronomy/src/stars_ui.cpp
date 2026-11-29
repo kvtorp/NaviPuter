@@ -747,6 +747,27 @@ void CalculateIntercepts::display() {
     screen.message.display();
 }
 
+/*
+ * The text of a result with a fix: outcome, sights used, CEP50 and CEP75, and for a converged fix a label for the
+ * verdict, so that it does not rest on colour alone. Shown by Calculate and by Plot on Enter.
+ */
+static void describe_fix(const fix_result_t &fix, char *text, const size_t size) {
+    if (fix.outcome != fix_result_t::CONVERGED) {
+        snprintf(text, size, "Not converging\n%lu of %lu sights used\nCEP50 %.1f CEP75 %.1f nm",
+                 (unsigned long) fix.usedCount, (unsigned long) fix.sightCount, fix.cep50, fix.cep75);
+        return;
+    }
+
+    const char *label =
+        fix.legendary ? "LEGENDARY" :
+        fix.shape == fix_result_t::CONSISTENT ? "OK" :
+        fix.shape == fix_result_t::HEAVY_TAIL ? "CHECK: heavy tail" : "TOO FEW to judge";
+
+    snprintf(text, size, "Fix, %lu iterations\n%lu of %lu sights used\nCEP50 %.1f CEP75 %.1f nm\n%s",
+             (unsigned long) fix.iterations, (unsigned long) fix.usedCount, (unsigned long) fix.sightCount,
+             fix.cep50, fix.cep75, label);
+}
+
 void CalculateIntercepts::wrapCalculate() {
     fix_result_t result;
 
@@ -772,28 +793,194 @@ void CalculateIntercepts::wrapCalculate() {
         return;
     }
 
+    describe_fix(result, resultMessage, sizeof(resultMessage));
+    const size_t length = strlen(resultMessage);
+    originSet = true;
+
     if (result.outcome == fix_result_t::DIVERGED) {
         // Not to be taken over a provided position
         Positions.setCalculatedOrigin(result.position);
-        originSet = true;
-        snprintf(resultMessage, sizeof(resultMessage),
-                 "Not converging\n%lu of %lu sights used\nCEP50 %.1f CEP75 %.1f nm\nOrigin calculated",
-                 (unsigned long) result.usedCount, (unsigned long) result.sightCount, result.cep50, result.cep75);
+        snprintf(resultMessage + length, sizeof(resultMessage) - length, "\nOrigin calculated%s",
+                 result.logged ? "" : "\nResult not logged");
         return;
     }
 
-    // A text label for every verdict, so that it does not rest on colour alone
-    const char *label =
-        result.legendary ? "LEGENDARY" :
-        result.shape == fix_result_t::CONSISTENT ? "OK" :
-        result.shape == fix_result_t::HEAVY_TAIL ? "CHECK: heavy tail" : "TOO FEW to judge";
-
     // A converged fix takes precedence over any calculated value
     Positions.setOrigin(result.position);
-    originSet = true;
-    snprintf(resultMessage, sizeof(resultMessage), "Fix, %lu iterations\n%lu of %lu sights used\n"
-             "CEP50 %.1f CEP75 %.1f nm\n%s", (unsigned long) result.iterations, (unsigned long) result.usedCount,
-             (unsigned long) result.sightCount, result.cep50, result.cep75, label);
+    snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s", result.logged ? "" : "\nResult not logged");
+}
+
+
+// ************** PlotResult
+
+// nm. The bold circle of the plot, and the smallest radius that sets its scale. Smaller than the legendary radius, so
+// that a tight fix is not cramped inside it
+static constexpr double PLOT_FLOOR_RADIUS = 1.0;
+
+// The colours are RGB565: a uint32_t colour would be taken as RGB888
+static constexpr uint16_t PLOT_INTERCEPT_COLOUR = TFT_WHITE;
+static constexpr uint16_t PLOT_GOOD_COLOUR = TFT_GREEN;
+static constexpr uint16_t PLOT_BAD_COLOUR = TFT_RED;
+static constexpr uint16_t PLOT_LEGENDARY_COLOUR = TFT_GOLD;
+static constexpr uint16_t PLOT_FLOOR_COLOUR = TFT_DARKGREY;
+
+// A radius in nm as pixels, kept to what can be drawn
+static int32_t to_pixels(const double nm, const double scale) {
+    return (int32_t) lround(std::min(nm * scale, 10000.0));
+}
+
+void PlotResult::display() {
+    const char *problem = wrapPlot();
+
+    if (problem != nullptr) {
+        screen.restoreLayout();
+        screen.message.setMessage(problem);
+        screen.message.setPosition(nullptr);
+        screen.message.setParent(this->parent);
+        screen.message.display();
+        return;
+    }
+
+    keys.setListener(this);
+    screen.updateFullScreen();
+}
+
+bool PlotResult::notifyCharacter(const char c) {
+    leave();
+    return false;
+}
+
+// The result as text, with its position; from there any key goes back to the menu
+void PlotResult::showText() {
+    describe_fix(result.fix, text, sizeof(text));
+
+    screen.restoreLayout();
+    screen.message.setMessage(text);
+    screen.message.setPosition(&result.fix.position);
+    screen.message.setParent(this->parent);
+    screen.message.display();
+}
+
+void PlotResult::notifyEsc() {
+    leave();
+}
+
+void PlotResult::notifyTab() {
+    leave();
+}
+
+void PlotResult::notifyDel() {
+    leave();
+}
+
+void PlotResult::notifyEnter() {
+    showText();
+}
+
+void PlotResult::leave() {
+    screen.restoreLayout();
+    parent->display();
+}
+
+const char *PlotResult::wrapPlot() {
+    const bool opened = resultLog.begin();
+
+    if (!opened) {
+        LOG_ERROR("ER0524", "Result log could not be opened for plotting");
+        return "Result log\nnot available";
+    }
+
+    const uint32_t count = resultLog.results.getCount();
+
+    if (count == 0) {
+        resultLog.end();
+        return "No results yet\nCalculate first";
+    }
+
+    const bool fetched = resultLog.results.get(count - 1, &result);
+
+    if (!fetched) {
+        LOG_ERROR("ER0525", "Last result could not be read for plotting");
+        resultLog.end();
+        return "Last result\ncould not be read";
+    }
+
+    if (result.fix.outcome == fix_result_t::NO_FIX) {
+        resultLog.end();
+        return "Last result:\nno fix";
+    }
+
+    screen.clearFullScreen();
+
+    // The reference circle is a quarter of the height: CEP50, or the 1 nm circle if CEP50 is smaller
+    const int32_t width = screen.canvas->width();
+    const int32_t height = screen.canvas->height();
+    const double scale = 0.25 * height / std::max(result.fix.cep50, PLOT_FLOOR_RADIUS);
+
+    drawRings(width / 2, height / 2, scale);
+    const char *problem = drawIntercepts(width / 2, height / 2, scale);
+    resultLog.end();
+
+    LOG_STATUS("Plotted result %lu: CEP50 %.3f nm, CEP75 %.3f nm, %lu intercepts, %.3f px/nm",
+               (unsigned long) (count - 1), result.fix.cep50, result.fix.cep75,
+               (unsigned long) result.interceptCount, scale);
+
+    return problem;
+}
+
+void PlotResult::drawRings(const int32_t centreX, const int32_t centreY, const double scale) {
+    const fix_result_t &fix = result.fix;
+    const uint16_t floor_colour = fix.legendary ? PLOT_LEGENDARY_COLOUR : PLOT_FLOOR_COLOUR;
+    const uint16_t cep50_colour = fix.outcome == fix_result_t::CONVERGED ? PLOT_GOOD_COLOUR : PLOT_BAD_COLOUR;
+    const uint16_t cep75_colour = fix.shape == fix_result_t::HEAVY_TAIL ? PLOT_BAD_COLOUR : PLOT_GOOD_COLOUR;
+
+    // Bold: three pixels wide
+    const int32_t floor = to_pixels(PLOT_FLOOR_RADIUS, scale);
+
+    for (int32_t r = floor - 1; r <= floor + 1; r++) {
+        screen.canvas->drawCircle(centreX, centreY, r, floor_colour);
+    }
+
+    screen.canvas->drawCircle(centreX, centreY, to_pixels(fix.cep75, scale), cep75_colour);
+    screen.canvas->drawCircle(centreX, centreY, to_pixels(fix.cep50, scale), cep50_colour);
+}
+
+/*
+ * Every pool intercept of the result, north up. Offsets from the fix are taken in its tangent plane, east and north:
+ * at the distances that are drawn, the same as on the sphere.
+ */
+const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t centreY, const double scale) {
+    constexpr double NM_PER_RADIAN = 180.0 * 60.0 / M_PI;
+    const Vector3D &fix = result.fix.location;
+    const Vector3D pole = { .x = 0, .y = 0, .z = 1 };
+    const Vector3D east_raw = cross(pole, fix);
+
+    // At a pole any direction is south; east is then taken along the y axis
+    const Vector3D east = norm(east_raw) < 1e-12 ? Vector3D{ .x = 0, .y = 1, .z = 0 } : unit(east_raw);
+    const Vector3D north = cross(fix, east);
+
+    for (uint32_t i = 0; i < result.interceptCount; i++) {
+        result_intercept_t intercept;
+        const bool fetched = resultLog.intercepts.get(result.firstIntercept + i, &intercept);
+
+        if (!fetched) {
+            LOG_ERROR("ER0526", "Intercept %lu of the result could not be read for plotting", (unsigned long) i);
+            return "Intercepts could\nnot be read";
+        }
+
+        const double x = dot(intercept.location, east) * NM_PER_RADIAN * scale;
+        const double y = dot(intercept.location, north) * NM_PER_RADIAN * scale;
+
+        // Far off the screen: not drawn
+        if (fabs(x) > 10000 || fabs(y) > 10000) {
+            continue;
+        }
+
+        screen.canvas->fillCircle(centreX + (int32_t) lround(x), centreY - (int32_t) lround(y), 1,
+                                  PLOT_INTERCEPT_COLOUR);
+    }
+
+    return nullptr;
 }
 
 

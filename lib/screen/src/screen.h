@@ -137,6 +137,17 @@ public:
 
     void update();
 
+    // The whole display as canvas, the prompt area included, for graphics; restoreLayout goes back to the usual
+    // canvas, frame and prompt area
+    void clearFullScreen();
+    void updateFullScreen();
+    void restoreLayout();
+
+private:
+    void drawFrame();
+
+public:
+
 private:
 };
 

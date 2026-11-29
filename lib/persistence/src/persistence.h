@@ -20,6 +20,9 @@ constexpr uint8_t FILE_TYPE_PERSISTENCE = 10;
 constexpr uint8_t FILE_TYPE_OBSERVATIONS = 11;
 constexpr uint8_t FILE_TYPE_INTERCEPTS = 12;
 constexpr uint8_t FILE_TYPE_FIXES = 13;
+constexpr uint8_t FILE_TYPE_RESULTS = 14;
+constexpr uint8_t FILE_TYPE_RESULT_OBSERVATIONS = 15;
+constexpr uint8_t FILE_TYPE_RESULT_INTERCEPTS = 16;
 constexpr uint8_t FILE_TYPE_INDEX = 100;
 
 class UbxChecksum {
@@ -274,7 +277,8 @@ protected:
 
     virtual uint32_t getIndex() = 0;
 
-    void save() {
+    // flush false leaves the flush to the caller: for many lines appended in a row, synced once before the header
+    void save(const bool flush = true) {
         size_t totalBytesWritten = 0;
 
         if (state != RecordState::New && state != RecordState::Updated) {
@@ -309,10 +313,12 @@ protected:
             totalBytesWritten = totalBytesWritten + writtenBytes;
         }
 
-        const int syncedFile = fsync(fileDescriptor);
+        if (flush) {
+            const int syncedFile = fsync(fileDescriptor);
 
-        if (syncedFile != 0) {
-            LOG_ERROR("ER0121", "Sync ambiguous");
+            if (syncedFile != 0) {
+                LOG_ERROR("ER0121", "Sync ambiguous");
+            }
         }
 
         state = RecordState::Synced;

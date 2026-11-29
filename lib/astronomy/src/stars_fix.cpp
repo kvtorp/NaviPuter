@@ -36,7 +36,6 @@
 static constexpr double NM_TO_RADIANS = M_PI / (180.0 * 60.0);
 
 static constexpr double COARSE_RADIUS = 1000.0; // nm
-static constexpr double FINE_FLOOR_RADIUS = 10.0; // nm
 static constexpr double CONVERGENCE_TOLERANCE = 0.01; // nm
 // A movement larger than the one before, but below this, is the precision of the sights reached: a fix. Above it,
 // the observations are badly conditioned
@@ -827,15 +826,194 @@ static bool wrap_calculate_fix(const double shapeRatioThreshold, fix_result_t *r
     }
 
     result->position = location_to_geodetic(estimate);
+    result->location = estimate;
 
     return true;
 }
 
+
+/*
+ * The result log: every observation in the list, the pool intercepts, and the result, see ResultLog
+ */
+
+static double wrap_angle(const double radians) {
+    return radians < 0 ? radians + 2 * M_PI : radians;
+}
+
+/*
+ * An observation as entered, and, if there is a fix and the observation was in the calculation, its reduction at
+ * the fix. The observation is reduced in place, so it must be a copy.
+ */
+static result_observation_t describe_observation(const uint32_t number, observation_t *observation,
+                                                 const fix_result_t &result) {
+    result_observation_t entry;
+
+    entry.number = number;
+    entry.state = observation->state;
+    entry.body = observation->step0.body;
+    entry.time = observation->step0.timepoint;
+    entry.rawSight = observation->step0.rawSight;
+    entry.limb = observation->step0.limb;
+    entry.indexCompensation = observation->step0.indexCompensation;
+    entry.heightOfEye = observation->step0.heightOfEye;
+
+    if (result.outcome == fix_result_t::NO_FIX || !is_in_scope(*observation)) {
+        return entry;
+    }
+
+    // Inaccurate sights were left at the earlier location; all are reduced at the fix itself
+    observation->state = observation_t::COMPLETE;
+    const bool reduced = reduce_at_location(observation, result.location);
+
+    if (!reduced) {
+        LOG_ERROR("ER0458", "Observation %lu could not be reduced at the fix for the result log",
+                  (unsigned long) (number + 1));
+        return entry;
+    }
+
+    const almanac_t &almanac = observation->step1.almanac;
+    const Vector3D &ofDate = almanac.step10.directionOfDate;
+    const Vector3D &ground = almanac.step11.groundLocation;
+    const double computed_zenith_angle = atan2(norm(cross(result.location, ground)), dot(result.location, ground));
+
+    entry.observedAltitude = observation->step6.geocentricAltitude;
+    entry.azimuth = almanac.step0.trueAzimuth;
+    entry.rightAscension = wrap_angle(atan2(ofDate.y, ofDate.x));
+    entry.declination = atan2(ofDate.z, sqrt(ofDate.x * ofDate.x + ofDate.y * ofDate.y));
+    entry.greenwichHourAngle = wrap_angle(-atan2(ground.y, ground.x));
+    entry.residual = (computed_zenith_angle - observation->step7.zenithAngle) / NM_TO_RADIANS;
+
+    return entry;
+}
+
+// Compared to the second, as far as the result log keeps time
+static bool is_earlier(const timepoint_t &a, const timepoint_t &b) {
+    const uint32_t a_date = (a.year * 100 + a.month) * 100 + a.day;
+    const uint32_t b_date = (b.year * 100 + b.month) * 100 + b.day;
+    const uint32_t a_time = (a.hour * 60 + a.minute) * 60 + a.second;
+    const uint32_t b_time = (b.hour * 60 + b.minute) * 60 + b.second;
+
+    return a_date < b_date || (a_date == b_date && a_time < b_time);
+}
+
+// Also finds the earliest observation: the observations need not have been entered in order
+static bool log_observations(const fix_result_t &result, timepoint_t *earliest) {
+    const uint32_t observationCount = observationList.getObservationCount();
+
+    for (uint32_t number = 0; number < observationCount; number++) {
+        const bool fetched = observationList.getObservation(number, &countingObservation);
+
+        if (!fetched) {
+            LOG_ERROR("ER0459", "Observation %lu could not be read for the result log", (unsigned long) (number + 1));
+            return false;
+        }
+
+        const result_observation_t entry = describe_observation(number, &countingObservation, result);
+        *earliest = number == 0 || is_earlier(entry.time, *earliest) ? entry.time : *earliest;
+
+        const bool appended = resultLog.observations.append(entry);
+
+        if (!appended) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// The pool, compacted, at the final locations; none if the calculation stopped before the pool was made
+static bool log_intercepts(const fix_result_t &result) {
+    for (uint32_t i = 0; i < result.poolCount; i++) {
+        result_intercept_t entry;
+
+        entry.leftObservation = sights[intercepts[i].left].number;
+        entry.rightObservation = sights[intercepts[i].right].number;
+        entry.averaged = intercepts[i].selected;
+        entry.location = intercepts[i].location;
+
+        const bool appended = resultLog.intercepts.append(entry);
+
+        if (!appended) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool wrap_log_result(const fix_result_t &result) {
+    result_entry_t entry;
+
+    entry.fix = result;
+    entry.firstObservation = resultLog.observations.getCount();
+    entry.firstIntercept = resultLog.intercepts.getCount();
+
+    const bool observationsLogged = log_observations(result, &entry.earliestObservation);
+
+    if (!observationsLogged) {
+        return false;
+    }
+
+    const bool interceptsLogged = log_intercepts(result);
+
+    if (!interceptsLogged) {
+        return false;
+    }
+
+    entry.observationCount = resultLog.observations.getCount() - entry.firstObservation;
+    entry.interceptCount = resultLog.intercepts.getCount() - entry.firstIntercept;
+
+    const bool resultAppended = resultLog.results.append(entry);
+
+    if (!resultAppended) {
+        return false;
+    }
+
+    const bool committed = resultLog.commit();
+
+    if (!committed) {
+        return false;
+    }
+
+    LOG_STATUS("Result %lu logged: %lu observations from %lu, %lu intercepts from %lu",
+               (unsigned long) (resultLog.results.getCount() - 1), (unsigned long) entry.observationCount,
+               (unsigned long) entry.firstObservation, (unsigned long) entry.interceptCount,
+               (unsigned long) entry.firstIntercept);
+
+    return true;
+}
+
+static bool log_result(const fix_result_t &result) {
+    const bool opened = resultLog.begin();
+
+    if (!opened) {
+        LOG_ERROR("ER0460", "Result log could not be opened");
+        return false;
+    }
+
+    const bool logged = wrap_log_result(result);
+    resultLog.end();
+
+    if (!logged) {
+        LOG_ERROR("ER0461", "Result could not be logged");
+    }
+
+    return logged;
+}
+
+
 bool calculate_fix(const double shapeRatioThreshold, fix_result_t *result) {
     *result = fix_result_t();
+    result->shapeRatioThreshold = shapeRatioThreshold;
 
     const uint32_t started = micros();
     const bool calculated = wrap_calculate_fix(shapeRatioThreshold, result);
+
+    // Needs the working memory, so before it is freed
+    if (calculated) {
+        result->logged = log_result(*result);
+    }
+
     free_working_memory();
 
     LOG_STATUS("Fix calculation took %lu us", (unsigned long) (micros() - started));

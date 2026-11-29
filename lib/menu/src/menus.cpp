@@ -101,6 +101,7 @@ KeyboardListener* getRootMenu() {
   observations->addSubMenu(new CalculateIntercepts());
   observations->addSubMenu(new ClearObservations());
   observations->addSubMenu(new ResetObservations());
+  observations->addSubMenu(new PlotResult());
   KeyboardListener *settings = ortho->addSubMenu(new MenuBase("Settings"));
   settings->addSubMenu(new HeightOfEyeWizard());
   settings->addSubMenu(new ShapeRatioWizard());

@@ -8,6 +8,7 @@
 #include <screen.h>
 #include <index.h>
 #include <stars_base.h>
+#include "stars_persistence.h"
 
 class AlmanacTest : public CalculationBase {
 public:
@@ -272,6 +273,36 @@ private:
 
     // Runs the calculation; leaves the outcome in resultMessage and originSet
     void wrapCalculate();
+};
+
+
+// Plots the last result of the result log: the final position in the centre, north up, the CEP50 and CEP75 circles
+// and a bold 1 nm circle, and every pool intercept in white. CEP50 sets the scale, or the 1 nm circle if CEP50 is
+// smaller. The 1 nm circle is golden for a legendary fix, grey otherwise; CEP50 green if the fix converged, red
+// otherwise; CEP75 green unless the fix has a heavy tail.
+// The plot fills the whole display. Enter shows the result as text, any other key goes back to the menu.
+class PlotResult : public CalculationBase {
+public:
+    PlotResult() : CalculationBase("Plot") { }
+
+    void display() override;
+
+    bool notifyCharacter(char c) override;
+    void notifyEsc() override;
+    void notifyTab() override;
+    void notifyDel() override;
+    void notifyEnter() override;
+
+private:
+    result_entry_t result;
+    char text[128] = {};
+
+    // Returns a message if there is nothing to plot, or it could not be read
+    const char *wrapPlot();
+    void drawRings(int32_t centreX, int32_t centreY, double scale);
+    const char *drawIntercepts(int32_t centreX, int32_t centreY, double scale);
+    void leave();
+    void showText();
 };
 
 
