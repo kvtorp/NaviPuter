@@ -100,6 +100,7 @@ KeyboardListener* getRootMenu() {
   observations->addSubMenu(new ListObservations());
   observations->addSubMenu(new CalculateIntercepts());
   observations->addSubMenu(new ClearObservations());
+  observations->addSubMenu(new ResetObservations());
 
   KeyboardListener *device = mainMenu->addSubMenu(new MenuBase("Device"));
   device->addSubMenu(new CheckStarFiles());

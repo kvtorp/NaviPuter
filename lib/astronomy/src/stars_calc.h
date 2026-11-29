@@ -44,13 +44,20 @@ void step5_apply_limb(observation_t *observation);
 void step6_convert_to_geocentric_altitude(observation_t *observation);
 void step7_compute_zenith_angle(observation_t *observation);
 
+// How a pair of observations fared in compute_intercepts, and the values the checks were made on
+typedef struct pair_check_t {
+    enum : uint8_t { ACCEPTED, NOT_COMPLETE, TOO_CLOSE, BARELY_CROSSING, CROSSING_BADLY } outcome = ACCEPTED;
+    double separationAngle = 0;     // Radians, between the two bodies
+    double zSquared = 0;            // How far the circles cross; at most zero if they do not cross at all
+    double azimuthDifference = 0;   // Radians, at the intercept; only computed if the circles cross well
+} pair_check_t;
+
 bool compute_intercepts(
     const observation_t *leftBody,
     const observation_t *rightBody,
     Vector3D *intercept,
     Vector3D *inverseIntercept,
-    double *separationAngle,
-    double *azimuthDifference);
+    pair_check_t *check);
 
 bool compute_left_intercept(const observation_t *leftBody, const observation_t *rightBody, Vector3D *intercept);
 

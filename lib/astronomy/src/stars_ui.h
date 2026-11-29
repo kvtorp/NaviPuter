@@ -281,6 +281,23 @@ public:
 };
 
 
+// For testing: reduces every observation again from what was entered, geocentrically, as if just entered. The
+// locations and verdicts of earlier calculations are gone, so the next Calculate starts from zero
+class ResetObservations : public CalculationBase {
+public:
+    ResetObservations() : CalculationBase("Reset") { }
+
+    void display() override;
+
+private:
+    // Kept here rather than on the stack, it holds a full almanac
+    observation_t observation;
+
+    // Returns whether the observation could be reduced and saved again
+    bool reset(uint32_t number);
+};
+
+
 extern AlmanacBase almanac;
 
 #endif //NAVIPUTER_STARS_UI_H

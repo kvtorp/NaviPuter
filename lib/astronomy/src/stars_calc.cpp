@@ -199,8 +199,7 @@ bool compute_intercepts(
     const observation_t *rightBody,
     Vector3D *intercept,
     Vector3D *inverseIntercept,
-    double *separationAngle,
-    double *azimuthDifference) {
+    pair_check_t *check) {
 
 /*
  * Calculation:
@@ -221,12 +220,15 @@ bool compute_intercepts(
  * degrees. Near-parallel lines amplify any altitude error (the first-pass Moon parallax in particular) along the
  * line of position
  *
- * separationAngle and azimuthDifference are filled in as far as the calculation gets, for logging a rejection;
- * azimuthDifference is left untouched if the pair is rejected before it is computed.
+ * check gets the outcome, which check rejected the pair, and the values as far as the calculation gets, for
+ * logging a rejection.
  *
  * Returns value: if both sight reductions are complete, and two distinct, well-conditioned solutions exist.
  */
+    *check = pair_check_t{};
+
     if (leftBody->state != observation_t::COMPLETE || rightBody->state != observation_t::COMPLETE) {
+        check->outcome = pair_check_t::NOT_COMPLETE;
         return false;
     }
 
@@ -234,14 +236,17 @@ bool compute_intercepts(
     Vector3D plane_normal;
     double z_squared = 0;
 
-    intersect_circles(leftBody, rightBody, separationAngle, &plane_point, &plane_normal, &z_squared);
+    intersect_circles(leftBody, rightBody, &check->separationAngle, &plane_point, &plane_normal, &z_squared);
+    check->zSquared = z_squared;
 
     /* Reject shallow central angles where sin(angle) is too small for accurate intercepts */
-    if (*separationAngle <= deg2rad(20.0)) {
+    if (check->separationAngle <= deg2rad(20.0)) {
+        check->outcome = pair_check_t::TOO_CLOSE;
         return false;
     }
 
     if (z_squared <= 0.021) {
+        check->outcome = pair_check_t::BARELY_CROSSING;
         return false;
     }
 
@@ -257,9 +262,10 @@ bool compute_intercepts(
     const Vector3D &rightDirection = rightBody->step1.almanac.step11.groundLocation;
     const Vector3D left_tangent = unit(leftDirection - dot(leftDirection, candidate) * candidate);
     const Vector3D right_tangent = unit(rightDirection - dot(rightDirection, candidate) * candidate);
-    *azimuthDifference = acos(clamp_unit(dot(left_tangent, right_tangent)));
+    check->azimuthDifference = acos(clamp_unit(dot(left_tangent, right_tangent)));
 
-    if (!(*azimuthDifference > deg2rad(20.0) && *azimuthDifference < deg2rad(160.0))) {
+    if (!(check->azimuthDifference > deg2rad(20.0) && check->azimuthDifference < deg2rad(160.0))) {
+        check->outcome = pair_check_t::CROSSING_BADLY;
         return false;
     }
 

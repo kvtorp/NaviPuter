@@ -33,7 +33,6 @@ void setup() {
     Serial.begin(115200);
 
     SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
-    delay(3000);
     if (!SD.begin(SD_SPI_CS_PIN, SPI, 25000000, "/sd", 20, true)) {
         LOG_ERROR("ER0710", "Card failed, or not present");
     }

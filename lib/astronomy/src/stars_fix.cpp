@@ -258,20 +258,41 @@ static void add_intercept(const uint32_t left, const uint32_t right, const Vecto
     interceptCount++;
 }
 
+// Not an error: the pair is too close, crosses badly, or is otherwise badly conditioned. Gives the check that
+// rejected it, with the value it was made on
+static void log_rejection(const uint32_t left, const uint32_t right, const pair_check_t &check) {
+    const unsigned long leftNumber = sights[left].number;
+    const unsigned long rightNumber = sights[right].number;
+
+    switch (check.outcome) {
+        case pair_check_t::TOO_CLOSE:
+            LOG_STATUS("Observations %lu and %lu rejected, bodies %.1f degrees apart", leftNumber, rightNumber,
+                       rad2deg(check.separationAngle));
+            break;
+        case pair_check_t::BARELY_CROSSING:
+            LOG_STATUS("Observations %lu and %lu rejected, circles %s, z squared %.4f", leftNumber, rightNumber,
+                       check.zSquared > 0 ? "barely cross" : "do not cross", check.zSquared);
+            break;
+        case pair_check_t::CROSSING_BADLY:
+            LOG_STATUS("Observations %lu and %lu rejected, lines of position cross at %.1f degrees", leftNumber,
+                       rightNumber, rad2deg(check.azimuthDifference));
+            break;
+        default:
+            LOG_STATUS("Observations %lu and %lu rejected, not reduced", leftNumber, rightNumber);
+            break;
+    }
+}
+
 static void compute_all_intercepts() {
     for (uint32_t left = 0; left < sightCount; left++) {
         for (uint32_t right = left + 1; right < sightCount; right++) {
             Vector3D intercept;
             Vector3D inverseIntercept;
-            double separationAngle = 0;
-            double azimuthDifference = 0;
+            pair_check_t check;
 
             if (!compute_intercepts(&sights[left].observation, &sights[right].observation, &intercept,
-                                    &inverseIntercept, &separationAngle, &azimuthDifference)) {
-                // Not an error: the pair is too close, crosses badly, or is otherwise badly conditioned
-                LOG_STATUS("Observations %lu and %lu rejected, separation %.1f degrees, azimuth difference %.1f degrees",
-                           (unsigned long) sights[left].number, (unsigned long) sights[right].number,
-                           rad2deg(separationAngle), rad2deg(azimuthDifference));
+                                    &inverseIntercept, &check)) {
+                log_rejection(left, right, check);
                 continue;
             }
 

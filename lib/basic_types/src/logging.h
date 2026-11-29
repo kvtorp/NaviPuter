@@ -26,13 +26,28 @@
  * ERROR states of the almanac and observation state machines.
  */
 
-#define LOG_STATUS(format, ...) Serial.printf("STATUS " format "\n", ##__VA_ARGS__)
+/*
+ * LOG_ENABLED 0 silences both macros: the call is compiled out, formatting included, but the arguments are still
+ * checked. For measuring what logging costs; logging to serial or SD, as chosen by the user, is a later task.
+ */
+#ifndef LOG_ENABLED
+#define LOG_ENABLED 1
+#endif
+
+#define LOG_STATUS(format, ...)                                                            \
+    do {                                                                                   \
+        if (LOG_ENABLED) {                                                                 \
+            Serial.printf("STATUS " format "\n", ##__VA_ARGS__);                           \
+        }                                                                                  \
+    } while (0)
 
 #define LOG_ERROR(code, format, ...)                                                       \
     do {                                                                                   \
         static_assert(sizeof(code) == 7 && (code)[0] == 'E' && (code)[1] == 'R',           \
                       "Error codes are ER followed by four digits");                       \
-        Serial.printf(code " " format "\n", ##__VA_ARGS__);                                \
+        if (LOG_ENABLED) {                                                                 \
+            Serial.printf(code " " format "\n", ##__VA_ARGS__);                            \
+        }                                                                                  \
     } while (0)
 
 #endif //NAVIPUTER_LOGGING_H
