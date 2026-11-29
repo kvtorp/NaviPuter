@@ -52,11 +52,10 @@ bool compute_intercepts(
     double *separationAngle,
     double *azimuthDifference);
 
-bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocation);
+bool compute_left_intercept(const observation_t *leftBody, const observation_t *rightBody, Vector3D *intercept);
 
-bool compute_intercept_list(uint32_t *interceptCount);
-bool compute_inlier_origin(position_coords *origin, uint32_t *inlierCount);
-bool mark_inaccurate_observations(uint32_t *inaccurateCount);
+bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocation);
+bool reduce_at_location(observation_t *observation, const Vector3D &observerLocation);
 
 void serial_dump_observation(const almanac_t &observation);
 

@@ -161,7 +161,10 @@ typedef struct observation_t {
         ERROR,
         // Complete, but no inlier intercept was made from it: the sight is off, or the body misidentified.
         // Excluded from later calculations. Last, so stored states keep their values
-        INACCURATE
+        INACCURATE,
+        // Complete, and in the pool, but in no intercept averaged into the fix: the sight is off by tens to hundreds
+        // of nm. Still used, so that it shows in the spread of the fix. Last, so stored states keep their values
+        SUSPECT
     } state = NEW;
 
     struct {

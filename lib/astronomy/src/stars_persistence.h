@@ -418,8 +418,8 @@ public:
     bool getUsage(uint32_t number, uint32_t *leftObservation, uint32_t *rightObservation, bool *inUse);
     bool setInUse(uint32_t number, bool inUse);
 
-    // Adds an intercept, in use, made from the two observations; returns its index in number
-    bool addIntercept(uint32_t leftObservation, uint32_t rightObservation, const Vector3D &intercept,
+    // Adds an intercept made from the two observations; returns its index in number
+    bool addIntercept(uint32_t leftObservation, uint32_t rightObservation, const Vector3D &intercept, bool inUse,
                       uint32_t *number);
 
     // Deletes the intercepts file
@@ -569,6 +569,8 @@ public:
     bool getObservation(uint32_t number, observation_t *observation);
     bool setObservation(uint32_t number, const observation_t *observation);
     bool addObservation(const observation_t *observation, uint32_t *number = nullptr);
+    // Removes an observation; the ones after it move up one number
+    bool deleteObservation(uint32_t number);
 
     // Deletes the observations file; a new one is made on next use
     bool clear();
@@ -590,6 +592,7 @@ private:
     bool wrapGetObservation(uint32_t number, observation_t *observation);
     bool wrapSetObservation(uint32_t number, const observation_t *observation);
     bool wrapAddObservation(const observation_t *observation, uint32_t *number);
+    bool wrapDeleteObservation(uint32_t number);
 };
 
 

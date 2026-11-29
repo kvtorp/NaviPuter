@@ -377,6 +377,14 @@ bool ObservationList::addObservation(const observation_t *observation, uint32_t 
     return result;
 }
 
+bool ObservationList::deleteObservation(const uint32_t number) {
+    const bool lazy = beginLazily();
+    const bool result = wrapDeleteObservation(number);
+    endLazily(lazy);
+
+    return result;
+}
+
 bool ObservationList::clear() {
     end();
 
@@ -479,6 +487,51 @@ bool ObservationList::wrapAddObservation(const observation_t *observation, uint3
 
     if (number != nullptr)
         *number = next;
+
+    return true;
+}
+
+bool ObservationList::wrapDeleteObservation(const uint32_t number) {
+    if (state != RecordState::Synced) {
+        LOG_ERROR("ER0371", "Observation list not available for delete");
+        return false;
+    }
+
+    const uint32_t count = header.getObservationCount();
+
+    if (number >= count) {
+        LOG_ERROR("ER0372", "Observation number out of range for delete");
+        return false;
+    }
+
+    // Lines first, then header: an interrupted delete leaves one observation twice, never one missing
+    for (uint32_t next = number + 1; next < count; next++) {
+        record.reset();
+        record.readAt(next);
+
+        if (record.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0373", "Observation %lu could not be read for moving up", (unsigned long) next);
+            return false;
+        }
+
+        record.setObservationNumber(next - 1);
+        record.saveObservation();
+
+        if (record.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0374", "Observation %lu could not be moved up", (unsigned long) next);
+            return false;
+        }
+    }
+
+    header.setObservationCount(count - 1);
+    header.saveHeader();
+
+    if (header.getState() != RecordState::Synced) {
+        // The header buffer no longer matches the file
+        LOG_ERROR("ER0375", "Observations header write failed");
+        state = RecordState::Corrupt;
+        return false;
+    }
 
     return true;
 }
@@ -652,7 +705,7 @@ void InterceptList::end() {
 }
 
 bool InterceptList::addIntercept(const uint32_t leftObservation, const uint32_t rightObservation,
-                                 const Vector3D &intercept, uint32_t *number) {
+                                 const Vector3D &intercept, const bool inUse, uint32_t *number) {
     if (state != RecordState::Synced) {
         LOG_ERROR("ER0334", "Intercept list not available for add");
         return false;
@@ -664,7 +717,7 @@ bool InterceptList::addIntercept(const uint32_t leftObservation, const uint32_t 
     record.reset();
     record.setInterceptIndex(next);
     record.setObservations(leftObservation, rightObservation);
-    record.setInUse(true);
+    record.setInUse(inUse);
     record.setIntercept(intercept);
     record.saveIntercept();
 

@@ -160,6 +160,40 @@ static inline double clamp_unit(double value) {
     return value;
 }
 
+/*
+ * The geometry shared by compute_intercepts and compute_left_intercept, see compute_intercepts for the method.
+ * planePoint lies in the plane of the two body directions, planeNormal is the unit normal of that plane, along
+ * left x right, and the intercepts are planePoint -/+ sqrt(zSquared) * planeNormal.
+ * Only separationAngle is meaningful when the bodies coincide or are opposite; the others are then NaN or infinite.
+ */
+static void intersect_circles(
+    const observation_t *leftBody,
+    const observation_t *rightBody,
+    double *separationAngle,
+    Vector3D *planePoint,
+    Vector3D *planeNormal,
+    double *zSquared) {
+
+    const Vector3D leftDirection = leftBody->step1.almanac.step11.groundLocation;
+    const Vector3D rightDirection = rightBody->step1.almanac.step11.groundLocation;
+
+    const double axis_dot = dot(leftDirection, rightDirection);
+    const double separation_angle_sine = norm(cross(leftDirection, rightDirection));
+
+    // atan2 keeps its precision at small angles, where acos does not
+    *separationAngle = atan2(separation_angle_sine, axis_dot);
+
+    /* Orthonormal basis: leftDirection, basis_y in the plane of the two directions, and their cross product */
+    const Vector3D basis_y = (rightDirection - axis_dot * leftDirection) / separation_angle_sine;
+    *planeNormal = cross(leftDirection, basis_y);
+
+    const double coord_x = cos(leftBody->step7.zenithAngle);
+    const double coord_y = (cos(rightBody->step7.zenithAngle) - axis_dot * coord_x) / separation_angle_sine;
+
+    *zSquared = 1.0 - coord_x * coord_x - coord_y * coord_y;
+    *planePoint = leftDirection * coord_x + basis_y * coord_y;
+}
+
 bool compute_intercepts(
     const observation_t *leftBody,
     const observation_t *rightBody,
@@ -177,7 +211,9 @@ bool compute_intercepts(
  * 3. Calculate the intersection points of that line with the unit sphere, these are the intercepts, position estimates
  * 4. If an observer faces the smallest angle between the two observed bodies, and has the leftBody on his left hand side
  * and the rightBody on his right hand, intercept will be the estimate for his location, while inverseIntercept
- * will be the outlier position. If this ordering is not observed/unknown, both intercepts will be valid position estimates
+ * will be the outlier position. If this ordering is not observed/unknown, both intercepts will be valid position estimates.
+ * The inverse intercept is exactly the intercept of the pair taken in the opposite order: the point in the plane
+ * does not depend on the order, and the plane normal changes sign
  * 5. The pair of bodies must be in general position: Not too close (more than 20 degrees), and providing two intercepts
  * that are at a distance of at least 1000 nm, which translates to a z_squared check: z_squared < 0.021
  * Zero-intercept and single-intercept pairs are rejected
@@ -194,45 +230,31 @@ bool compute_intercepts(
         return false;
     }
 
-    const Vector3D leftDirection = leftBody->step1.almanac.step11.groundLocation;
-    const Vector3D rightDirection = rightBody->step1.almanac.step11.groundLocation;
+    Vector3D plane_point;
+    Vector3D plane_normal;
+    double z_squared = 0;
 
-    const double axis_dot = clamp_unit(dot(leftDirection, rightDirection));
-    *separationAngle = acos(axis_dot);
+    intersect_circles(leftBody, rightBody, separationAngle, &plane_point, &plane_normal, &z_squared);
 
     /* Reject shallow central angles where sin(angle) is too small for accurate intercepts */
     if (*separationAngle <= deg2rad(20.0)) {
         return false;
     }
 
-    const double separation_angle_sine = sin(*separationAngle);
-
-    /* Orthonormal basis: basis_z is unit cross product of first_unit and second_unit */
-    const Vector3D ortho_raw = rightDirection - axis_dot * leftDirection;
-    const Vector3D basis_y = ortho_raw / separation_angle_sine;
-    const Vector3D basis_z = cross(leftDirection, basis_y);
-
-    const double cos_right = cos(rightBody->step7.zenithAngle);
-
-    const double coord_x = cos(leftBody->step7.zenithAngle);
-    const double coord_y = (cos_right - axis_dot * coord_x) / separation_angle_sine;
-
-    const double z_squared = 1.0 - coord_x * coord_x - coord_y * coord_y;
-
     if (z_squared <= 0.021) {
         return false;
     }
 
-    const Vector3D xy_component = leftDirection * coord_x + basis_y * coord_y;
-    const Vector3D z_component = basis_z * sqrt(z_squared);
-
-    const Vector3D candidate = xy_component - z_component;
+    const Vector3D z_component = plane_normal * sqrt(z_squared);
+    const Vector3D candidate = plane_point - z_component;
 
     /*
      * Azimuth difference at the intercept: the angle between the two body directions projected onto the tangent
      * plane. The inverse intercept is the mirror image across the plane of the two bodies, so it has the same angle.
      * Written as a negated range check, so that a NaN (a body in the zenith) is rejected too.
      */
+    const Vector3D &leftDirection = leftBody->step1.almanac.step11.groundLocation;
+    const Vector3D &rightDirection = rightBody->step1.almanac.step11.groundLocation;
     const Vector3D left_tangent = unit(leftDirection - dot(leftDirection, candidate) * candidate);
     const Vector3D right_tangent = unit(rightDirection - dot(rightDirection, candidate) * candidate);
     *azimuthDifference = acos(clamp_unit(dot(left_tangent, right_tangent)));
@@ -241,363 +263,41 @@ bool compute_intercepts(
         return false;
     }
 
-    *inverseIntercept = xy_component + z_component;
+    *inverseIntercept = plane_point + z_component;
     *intercept = candidate;
 
     return true;
 }
 
-
-// Working storage for compute_intercept_list: each holds a full almanac, too much for the stack
-static observation_t leftObservation;
-static observation_t rightObservation;
-
-// Geodetic latitude and longitude, in degrees, of the surface point at an Earth-fixed geocentric location
-static position_coords location_to_geodetic(const Vector3D &location) {
-    const double horizontal = sqrt(location.x * location.x + location.y * location.y);
-    // On the ellipsoid, tan(geodetic) = tan(geocentric) / (1 - f)^2
-    const double geodetic_latitude =
-        atan2(location.z, (1 - WGS84_FLATTENING) * (1 - WGS84_FLATTENING) * horizontal);
-
-    position_coords result;
-    result.latitude = rad2deg(geodetic_latitude);
-    result.longitude = rad2deg(atan2(location.y, location.x));
-
-    return result;
-}
-
-static void log_intercept(const uint32_t number, const Vector3D &intercept) {
-    const double horizontal = sqrt(intercept.x * intercept.x + intercept.y * intercept.y);
-    const double geocentric_latitude = atan2(intercept.z, horizontal);
-    const position_coords geodetic = location_to_geodetic(intercept);
-
-    LOG_STATUS("Intercept %lu: latitude %.6f geodetic, %.6f geocentric, longitude %.6f",
-               (unsigned long) number, geodetic.latitude, rad2deg(geocentric_latitude), geodetic.longitude);
-}
-
-static bool wrap_compute_intercept_list(uint32_t *interceptCount) {
-    const uint32_t observationCount = observationList.getObservationCount();
-
-    for (uint32_t left = 0; left < observationCount; left++) {
-        if (!observationList.getObservation(left, &leftObservation)) {
-            LOG_ERROR("ER0417", "Observation %lu could not be read for intercepts", (unsigned long) left);
-            return false;
-        }
-
-        for (uint32_t right = left + 1; right < observationCount; right++) {
-            if (!observationList.getObservation(right, &rightObservation)) {
-                LOG_ERROR("ER0418", "Observation %lu could not be read for intercepts", (unsigned long) right);
-                return false;
-            }
-
-            Vector3D intercept;
-            Vector3D inverseIntercept;
-            double separationAngle = 0;
-            double azimuthDifference = 0;
-
-            if (!compute_intercepts(&leftObservation, &rightObservation, &intercept, &inverseIntercept,
-                                    &separationAngle, &azimuthDifference)) {
-                // Not an error: the pair is too close, crosses badly, or is otherwise badly conditioned
-                LOG_STATUS("Observations %lu and %lu rejected, separation %.1f degrees, azimuth difference %.1f degrees",
-                           (unsigned long) left, (unsigned long) right, rad2deg(separationAngle),
-                           rad2deg(azimuthDifference));
-                continue;
-            }
-
-            uint32_t number = 0;
-
-            if (!interceptList.addIntercept(left, right, intercept, &number)) {
-                LOG_ERROR("ER0419", "Intercept could not be saved");
-                return false;
-            }
-
-            log_intercept(number, intercept);
-
-            if (!interceptList.addIntercept(left, right, inverseIntercept, &number)) {
-                LOG_ERROR("ER0420", "Inverse intercept could not be saved");
-                return false;
-            }
-
-            log_intercept(number, inverseIntercept);
-
-            *interceptCount += 2;
-        }
-    }
-
-    return true;
-}
-
-bool compute_intercept_list(uint32_t *interceptCount) {
+bool compute_left_intercept(const observation_t *leftBody, const observation_t *rightBody, Vector3D *intercept) {
 
 /*
- * Takes all stored observations pairwise, computes both intercepts of every pair with compute_intercepts, and
- * stores them in a newly created intercept list. As the left/right order of the bodies is not known, the
- * intercept and the inverse intercept are both stored, and both are in use.
- * Pairs rejected by compute_intercepts are skipped.
+ * The intercept of compute_intercepts, the left-handed one for the pair as given, without the general position
+ * checks. For recomputing an intercept already accepted by compute_intercepts, after the observations have been
+ * reduced again at a new observer location: the pair was well conditioned, and stays so.
  *
- * Return value: false if the list could not be created, or an observation could not be read or an intercept
- * could not be saved. interceptCount holds the number of intercepts stored, also on failure.
+ * Return value: false if an observation is not complete, the bodies coincide or are opposite, or the circles no
+ * longer meet; intercept is then untouched.
  */
-    *interceptCount = 0;
-
-    if (!interceptList.create()) {
-        LOG_ERROR("ER0421", "Intercept list could not be created");
+    if (leftBody->state != observation_t::COMPLETE || rightBody->state != observation_t::COMPLETE) {
         return false;
     }
 
-    observationList.begin();
-    const bool result = wrap_compute_intercept_list(interceptCount);
-    observationList.end();
-    interceptList.end();
+    double separation_angle = 0;
+    Vector3D plane_point;
+    Vector3D plane_normal;
+    double z_squared = 0;
 
-    return result;
-}
+    intersect_circles(leftBody, rightBody, &separation_angle, &plane_point, &plane_normal, &z_squared);
 
-
-// 1000 nm as a distance on the unit sphere. Compared against the chord, not the arc: a rough filter needs no more
-static constexpr double INLIER_RADIUS = 1000.0 * 1852.0 / AVERAGE_EARTH_RADIUS;
-
-// Counts the intercepts, other than the candidate itself, within INLIER_RADIUS of the candidate
-static bool wrap_count_neighbours(const uint32_t candidate, const uint32_t interceptCount, uint32_t *neighbours) {
-    Vector3D centre;
-    Vector3D other;
-
-    *neighbours = 0;
-
-    if (!interceptList.getIntercept(candidate, &centre)) {
-        LOG_ERROR("ER0422", "Intercept %lu could not be read as candidate", (unsigned long) candidate);
+    // Negated, so that NaN fails as well
+    if (!(separation_angle > 1e-9 && separation_angle < M_PI - 1e-9 && z_squared > 0)) {
         return false;
     }
 
-    for (uint32_t number = 0; number < interceptCount; number++) {
-        if (!interceptList.getIntercept(number, &other)) {
-            LOG_ERROR("ER0423", "Intercept %lu could not be read as neighbour", (unsigned long) number);
-            return false;
-        }
-
-        *neighbours += (number != candidate && norm(other - centre) <= INLIER_RADIUS) ? 1 : 0;
-    }
+    *intercept = plane_point - plane_normal * sqrt(z_squared);
 
     return true;
-}
-
-// Finds the first intercept with the most neighbours
-static bool wrap_find_best_intercept(const uint32_t interceptCount, uint32_t *best, uint32_t *bestNeighbours) {
-    *best = 0;
-    *bestNeighbours = 0;
-
-    for (uint32_t candidate = 0; candidate < interceptCount; candidate++) {
-        uint32_t neighbours = 0;
-
-        if (!wrap_count_neighbours(candidate, interceptCount, &neighbours)) {
-            LOG_ERROR("ER0424", "Neighbours of intercept %lu could not be counted", (unsigned long) candidate);
-            return false;
-        }
-
-        // Strictly more, so the first of equals is kept
-        if (neighbours > *bestNeighbours) {
-            *best = candidate;
-            *bestNeighbours = neighbours;
-        }
-    }
-
-    return true;
-}
-
-// Marks the intercepts within INLIER_RADIUS of the best one, itself included, as in use, all others as not in use,
-// and sums the inliers
-static bool wrap_mark_inliers(const uint32_t best, const uint32_t interceptCount, Vector3D *sum, uint32_t *inlierCount) {
-    Vector3D centre;
-    Vector3D other;
-
-    *sum = { .x = 0, .y = 0, .z = 0 };
-    *inlierCount = 0;
-
-    if (!interceptList.getIntercept(best, &centre)) {
-        LOG_ERROR("ER0425", "Best intercept %lu could not be read", (unsigned long) best);
-        return false;
-    }
-
-    for (uint32_t number = 0; number < interceptCount; number++) {
-        if (!interceptList.getIntercept(number, &other)) {
-            LOG_ERROR("ER0426", "Intercept %lu could not be read for marking", (unsigned long) number);
-            return false;
-        }
-
-        const bool inlier = norm(other - centre) <= INLIER_RADIUS;
-
-        if (!interceptList.setInUse(number, inlier)) {
-            LOG_ERROR("ER0427", "Intercept %lu could not be marked", (unsigned long) number);
-            return false;
-        }
-
-        *sum += inlier ? other : Vector3D{ .x = 0, .y = 0, .z = 0 };
-        *inlierCount += inlier ? 1 : 0;
-    }
-
-    return true;
-}
-
-static bool wrap_compute_inlier_origin(position_coords *origin, uint32_t *inlierCount) {
-    const uint32_t interceptCount = interceptList.getInterceptCount();
-
-    if (interceptCount == 0) {
-        LOG_STATUS("No intercepts, no origin computed");
-        return true;
-    }
-
-    uint32_t best = 0;
-    uint32_t bestNeighbours = 0;
-
-    if (!wrap_find_best_intercept(interceptCount, &best, &bestNeighbours)) {
-        LOG_ERROR("ER0428", "Best intercept could not be found");
-        return false;
-    }
-
-    Vector3D sum;
-
-    if (!wrap_mark_inliers(best, interceptCount, &sum, inlierCount)) {
-        LOG_ERROR("ER0429", "Inliers could not be marked");
-        return false;
-    }
-
-    const Vector3D location = unit(sum);
-    uint32_t fixNumber = 0;
-
-    if (!fixList.addFix(*inlierCount, location, &fixNumber)) {
-        LOG_ERROR("ER0431", "Fix could not be saved");
-        return false;
-    }
-
-    *origin = location_to_geodetic(location);
-
-    LOG_STATUS("Intercept %lu has most inliers, %lu of %lu; mean latitude %.6f geodetic, longitude %.6f",
-               (unsigned long) best, (unsigned long) *inlierCount, (unsigned long) interceptCount,
-               origin->latitude, origin->longitude);
-
-    return true;
-}
-
-// Whether any intercept in use was made from the observation
-static bool wrap_is_observation_used(const uint32_t observation, const uint32_t interceptCount, bool *used) {
-    *used = false;
-
-    for (uint32_t number = 0; number < interceptCount; number++) {
-        uint32_t left = 0;
-        uint32_t right = 0;
-        bool inUse = false;
-
-        if (!interceptList.getUsage(number, &left, &right, &inUse)) {
-            LOG_ERROR("ER0433", "Usage of intercept %lu could not be read", (unsigned long) number);
-            return false;
-        }
-
-        *used = *used || (inUse && (left == observation || right == observation));
-    }
-
-    return true;
-}
-
-static bool wrap_mark_inaccurate_observations(uint32_t *inaccurateCount) {
-    const uint32_t observationCount = observationList.getObservationCount();
-    const uint32_t interceptCount = interceptList.getInterceptCount();
-
-    for (uint32_t number = 0; number < observationCount; number++) {
-        if (!observationList.getObservation(number, &leftObservation)) {
-            LOG_ERROR("ER0434", "Observation %lu could not be read for the inlier check", (unsigned long) number);
-            return false;
-        }
-
-        // Only complete observations took part in the calculation
-        if (leftObservation.state != observation_t::COMPLETE) {
-            continue;
-        }
-
-        bool used = false;
-
-        if (!wrap_is_observation_used(number, interceptCount, &used)) {
-            LOG_ERROR("ER0435", "Inlier use of observation %lu could not be checked", (unsigned long) number);
-            return false;
-        }
-
-        if (used) {
-            continue;
-        }
-
-        LOG_ERROR("ER0436", "Observation %lu is not in any inlier intercept: %s, sight %.4f degrees, limb %d",
-                  (unsigned long) (number + 1), starNames.getName(leftObservation.step0.body).buffer,
-                  rad2deg(leftObservation.step0.rawSight), (int) leftObservation.step0.limb);
-
-        leftObservation.state = observation_t::INACCURATE;
-
-        if (!observationList.setObservation(number, &leftObservation)) {
-            LOG_ERROR("ER0437", "Observation %lu could not be marked inaccurate", (unsigned long) number);
-            return false;
-        }
-
-        (*inaccurateCount)++;
-    }
-
-    return true;
-}
-
-bool mark_inaccurate_observations(uint32_t *inaccurateCount) {
-
-/*
- * Marks every complete observation that no intercept in use was made from as INACCURATE, and logs it as an error:
- * either its intercepts were all outliers, or every pair it was in was rejected, so it was of no use. Both point
- * to a misread sight or a misidentified body. INACCURATE observations take no part in later calculations.
- * To be run after compute_inlier_origin has marked the intercepts in use.
- *
- * Return value: false if a list could not be read or an observation could not be updated. inaccurateCount holds
- * the number of observations marked, also on failure.
- */
-    *inaccurateCount = 0;
-
-    if (!interceptList.begin()) {
-        LOG_ERROR("ER0438", "Intercept list could not be opened for the inlier check");
-        return false;
-    }
-
-    observationList.begin();
-    const bool result = wrap_mark_inaccurate_observations(inaccurateCount);
-    observationList.end();
-    interceptList.end();
-
-    return result;
-}
-
-bool compute_inlier_origin(position_coords *origin, uint32_t *inlierCount) {
-
-/*
- * Rough inlier filter over the stored intercepts, the starting point for iteration:
- * 1. For every intercept, count the other intercepts within 1000 nm (chord length on the unit sphere)
- * 2. Take the first intercept with the most of these neighbours
- * 3. The inliers are the intercepts within 1000 nm of it, itself included. They are marked in use, all others not
- * 4. The origin is the normalised mean of the inliers, as a geocentric location, converted to geodetic coordinates
- * 5. The fix list is recreated, and the geocentric location is stored in it as fix 0; iterations append to it
- *
- * Return value: false if the intercept list could not be read or marked, or the fix could not be stored; origin is
- * then untouched. With no intercepts, true is returned with inlierCount 0, origin untouched and the fix list empty.
- */
-    *inlierCount = 0;
-
-    if (!fixList.create()) {
-        LOG_ERROR("ER0432", "Fix list could not be created");
-        return false;
-    }
-
-    if (!interceptList.begin()) {
-        LOG_ERROR("ER0430", "Intercept list could not be opened");
-        fixList.end();
-        return false;
-    }
-
-    const bool result = wrap_compute_inlier_origin(origin, inlierCount);
-    interceptList.end();
-    fixList.end();
-
-    return result;
 }
 
 
@@ -694,6 +394,64 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocat
     }
 
     almanac->step0.trueAzimuth = azimuth;
+
+    return true;
+}
+
+
+bool reduce_at_location(observation_t *observation, const Vector3D &observerLocation) {
+
+/*
+ * Reduces a complete observation again, for an observer at observerLocation (an earth-fixed geocentric location,
+ * as made by averaging intercepts):
+ * 1. compute_observer_position sets the observer position, geodetic location, vertical deflection and true azimuth
+ * in the almanac. The azimuth comes from the previous reduction's direction; iterating takes care of that
+ * 2. The almanac is rewound to BODY_LOCATED, and the observer-dependent steps 7 to 11 are run again: no files read
+ * 3. The observation is rewound to ALMANAC_COMPUTED, and steps 2 to 7 are run again. Steps 2 to 4 give the same
+ * result as before; step 5 depends on the observer through the body's angular radius, step 6 through the location
+ * 4. The location is recorded in step0.observerLocation
+ *
+ * Return value: false if the observation was not complete, or the reduction failed; the observation is then in
+ * state ERROR, apart from a not complete one, which is untouched.
+ */
+    if (observation->state != observation_t::COMPLETE) {
+        LOG_ERROR("ER0439", "Observation not complete, cannot reduce it at a location");
+        return false;
+    }
+
+    almanac_t *almanac = &observation->step1.almanac;
+
+    if (!compute_observer_position(almanac, observerLocation)) {
+        LOG_ERROR("ER0440", "Observer position could not be computed");
+        observation->state = observation_t::ERROR;
+        return false;
+    }
+
+    almanac->state = almanac_t::BODY_LOCATED;
+
+    for (int i = 0; i < iterate_sky_position.length; i++) {
+        iterate_sky_position.bullets[i](almanac);
+    }
+
+    if (almanac->state != almanac_t::COMPLETE) {
+        LOG_ERROR("ER0441", "Almanac could not be computed at the location");
+        observation->state = observation_t::ERROR;
+        return false;
+    }
+
+    observation->step0.observerLocation = observerLocation;
+    observation->state = observation_t::ALMANAC_COMPUTED;
+
+    // Step 1 skips itself, as the almanac is already computed
+    for (int i = 0; i < reduce_sight.length; i++) {
+        reduce_sight.bullets[i](observation);
+    }
+
+    if (observation->state != observation_t::COMPLETE) {
+        LOG_ERROR("ER0442", "Sight could not be reduced at the location");
+        observation->state = observation_t::ERROR;
+        return false;
+    }
 
     return true;
 }

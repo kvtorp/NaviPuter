@@ -1,0 +1,722 @@
+//
+// Created by kvtor on 28/11/2026.
+//
+
+#include "stars_fix.h"
+#include <Arduino.h>
+#include "stars_calc.h"
+#include "stars_persistence.h"
+#include <vector.h>
+#include "angles.h"
+#include <logging.h>
+#include <esp_heap_caps.h>
+#include <algorithm>
+#include <cstdlib>
+#include <new>
+
+/*
+ * Fix calculation, from the observation list to a position, see info/fix-scoring.md:
+ * 0. Every pair of complete observations that is in general position gives two intercepts. Each is stored as the
+ * left-handed intercept of its pair as listed: the right-handed one is stored with the observations swapped
+ * 1. The intercept with the most others within the coarse radius, and those others, are the pool. Observations in
+ * no pool intercept are marked INACCURATE. The normalised mean of the pool is the first estimate
+ * 2. Iterate: reduce the contributing observations again at the estimate, recompute the pool intercepts, find the
+ * pool intercept with the smallest median distance to the others, and average the pool intercepts within that
+ * distance, or within the fine floor radius if larger. Stop when the estimate no longer moves, or moves more than
+ * in the previous iteration. Observations in no intercept averaged in the last iteration are marked SUSPECT; their
+ * intercepts stay in the pool, so the spread of the fix shows them
+ *
+ * Everything runs in memory. The working memory is allocated for the calculation and freed after it, in three
+ * blocks: the observations, the intercepts and the distances.
+ * The observation list is written back at the end, with the reductions at the final estimate and the verdicts.
+ * The intercept list holds the step 0 intercepts, the pool in use. The fix list holds every estimate.
+ */
+
+// 1 nm is 1 minute of arc on the unit sphere
+static constexpr double NM_TO_RADIANS = M_PI / (180.0 * 60.0);
+
+static constexpr double COARSE_RADIUS = 1000.0; // nm
+static constexpr double FINE_FLOOR_RADIUS = 10.0; // nm
+static constexpr double CONVERGENCE_TOLERANCE = 0.01; // nm
+// A movement larger than the one before, but below this, is the precision of the sights reached: a fix. Above it,
+// the observations are badly conditioned
+static constexpr double SETTLED_MOVEMENT = 2.0; // nm
+static constexpr uint32_t MAX_ITERATIONS = 10;
+
+// Experiment: run all MAX_ITERATIONS, logging where the stop rules apply; false makes the first one stop
+static constexpr bool RUN_ALL_ITERATIONS = false;
+
+// A complete observation in memory, with its number in the observation list
+typedef struct sight_t {
+    uint32_t number = 0;
+    observation_t observation;
+} sight_t;
+
+// The left-handed intercept of sights left and right, indices into the sights, in this order
+typedef struct intercept_t {
+    uint16_t left;
+    uint16_t right;
+    uint16_t number;    // In the intercept list
+    bool active;        // In the pool
+    bool selected;      // Averaged into the estimate, last iteration
+    Vector3D location;  // Earth-fixed geocentric
+} intercept_t;
+
+// Working memory, for the calculation only
+static sight_t *sights = nullptr;
+static uint32_t sightCount = 0;
+static intercept_t *intercepts = nullptr;
+static uint32_t interceptCount = 0;
+static double *distances = nullptr;
+
+// For counting the observations before there is memory to load them into
+static observation_t countingObservation;
+
+
+static double square(const double value) {
+    return value * value;
+}
+
+/*
+ * Distances between intercepts are compared as squared chords on the unit sphere: they rank as the distance, and
+ * need no square root. At the distances that matter, chord and arc are the same, so radii are converted as arcs.
+ */
+static double radius_squared(const double nm) {
+    return square(nm * NM_TO_RADIANS);
+}
+
+static double distance_squared(const Vector3D &a, const Vector3D &b) {
+    const Vector3D difference = a - b;
+    return dot(difference, difference);
+}
+
+static double squared_to_nm(const double distanceSquared) {
+    return sqrt(distanceSquared) / NM_TO_RADIANS;
+}
+
+// Great circle distance in nm; atan2 keeps its precision at small angles
+static double distance_nm(const Vector3D &a, const Vector3D &b) {
+    return atan2(norm(cross(a, b)), dot(a, b)) / NM_TO_RADIANS;
+}
+
+// Geodetic latitude and longitude, in degrees, of the surface point at an Earth-fixed geocentric location
+static position_coords location_to_geodetic(const Vector3D &location) {
+    const double horizontal = sqrt(location.x * location.x + location.y * location.y);
+    // On the ellipsoid, tan(geodetic) = tan(geocentric) / (1 - f)^2
+    const double geodetic_latitude =
+        atan2(location.z, (1 - WGS84_FLATTENING) * (1 - WGS84_FLATTENING) * horizontal);
+
+    position_coords result;
+    result.latitude = rad2deg(geodetic_latitude);
+    result.longitude = rad2deg(atan2(location.y, location.x));
+
+    return result;
+}
+
+static void *allocate(const size_t bytes, const char *what) {
+    void *memory = malloc(bytes);
+
+    if (memory == nullptr) {
+        LOG_ERROR("ER0443", "Could not allocate %lu bytes for %s, largest free block %lu bytes",
+                  (unsigned long) bytes, what, (unsigned long) heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+        return nullptr;
+    }
+
+    LOG_STATUS("Allocated %lu bytes for %s", (unsigned long) bytes, what);
+    return memory;
+}
+
+static void free_working_memory() {
+    free(distances);
+    free(intercepts);
+    free(sights);
+
+    distances = nullptr;
+    intercepts = nullptr;
+    sights = nullptr;
+    sightCount = 0;
+    interceptCount = 0;
+}
+
+
+/*
+ * Loading and saving the observations
+ */
+
+static bool is_in_scope(const observation_t &observation) {
+    return observation.state == observation_t::COMPLETE || observation.state == observation_t::INACCURATE ||
+           observation.state == observation_t::SUSPECT;
+}
+
+static bool wrap_load_sights(fix_result_t *result) {
+    const uint32_t observationCount = observationList.getObservationCount();
+
+    for (uint32_t number = 0; number < observationCount; number++) {
+        if (!observationList.getObservation(number, &countingObservation)) {
+            LOG_ERROR("ER0445", "Observation %lu could not be read for counting", (unsigned long) number);
+            return false;
+        }
+
+        result->sightCount += is_in_scope(countingObservation) ? 1 : 0;
+    }
+
+    if (result->sightCount > FIX_MAX_SIGHTS) {
+        LOG_ERROR("ER0444", "%lu sights, at most %lu can be used for a fix", (unsigned long) result->sightCount,
+                  (unsigned long) FIX_MAX_SIGHTS);
+        return false;
+    }
+
+    if (result->sightCount == 0) {
+        return true;
+    }
+
+    sights = static_cast<sight_t *>(allocate(result->sightCount * sizeof(sight_t), "observations"));
+
+    if (sights == nullptr) {
+        return false;
+    }
+
+    // Read through the counting buffer, as only the observations in scope have room
+    for (uint32_t number = 0; number < observationCount && sightCount < result->sightCount; number++) {
+        if (!observationList.getObservation(number, &countingObservation)) {
+            LOG_ERROR("ER0446", "Observation %lu could not be read", (unsigned long) number);
+            return false;
+        }
+
+        if (!is_in_scope(countingObservation)) {
+            continue;
+        }
+
+        sight_t *sight = new (&sights[sightCount]) sight_t();
+        sight->number = number;
+        sight->observation = countingObservation;
+
+        // The verdict is made again on every calculation
+        sight->observation.state = observation_t::COMPLETE;
+        sightCount++;
+    }
+
+    return true;
+}
+
+// Loads the complete, inaccurate and suspect observations, all as complete
+static bool load_sights(fix_result_t *result) {
+    observationList.begin();
+    const bool loaded = wrap_load_sights(result);
+    observationList.end();
+
+    return loaded;
+}
+
+static bool wrap_save_sights() {
+    for (uint32_t i = 0; i < sightCount; i++) {
+        if (!observationList.setObservation(sights[i].number, &sights[i].observation)) {
+            LOG_ERROR("ER0447", "Observation %lu could not be saved", (unsigned long) sights[i].number);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool save_sights() {
+    observationList.begin();
+    const bool saved = wrap_save_sights();
+    observationList.end();
+
+    return saved;
+}
+
+
+/*
+ * Step 0: intercepts of every pair in general position
+ */
+
+static void log_intercept(const intercept_t &intercept) {
+    const Vector3D &location = intercept.location;
+    const double horizontal = sqrt(location.x * location.x + location.y * location.y);
+    const double geocentric_latitude = atan2(location.z, horizontal);
+    const position_coords geodetic = location_to_geodetic(location);
+
+    LOG_STATUS("Intercept %u, observations %lu and %lu: latitude %.6f geodetic, %.6f geocentric, longitude %.6f",
+               (unsigned) intercept.number, (unsigned long) sights[intercept.left].number,
+               (unsigned long) sights[intercept.right].number, geodetic.latitude, rad2deg(geocentric_latitude),
+               geodetic.longitude);
+}
+
+static void add_intercept(const uint32_t left, const uint32_t right, const Vector3D &location) {
+    intercept_t *intercept = &intercepts[interceptCount];
+
+    intercept->left = left;
+    intercept->right = right;
+    intercept->number = interceptCount;
+    intercept->active = true;
+    intercept->selected = false;
+    intercept->location = location;
+
+    log_intercept(*intercept);
+    interceptCount++;
+}
+
+static void compute_all_intercepts() {
+    for (uint32_t left = 0; left < sightCount; left++) {
+        for (uint32_t right = left + 1; right < sightCount; right++) {
+            Vector3D intercept;
+            Vector3D inverseIntercept;
+            double separationAngle = 0;
+            double azimuthDifference = 0;
+
+            if (!compute_intercepts(&sights[left].observation, &sights[right].observation, &intercept,
+                                    &inverseIntercept, &separationAngle, &azimuthDifference)) {
+                // Not an error: the pair is too close, crosses badly, or is otherwise badly conditioned
+                LOG_STATUS("Observations %lu and %lu rejected, separation %.1f degrees, azimuth difference %.1f degrees",
+                           (unsigned long) sights[left].number, (unsigned long) sights[right].number,
+                           rad2deg(separationAngle), rad2deg(azimuthDifference));
+                continue;
+            }
+
+            // The inverse intercept is the left-handed intercept of the pair the other way round
+            add_intercept(left, right, intercept);
+            add_intercept(right, left, inverseIntercept);
+        }
+    }
+}
+
+
+/*
+ * Step 1: the pool, the first estimate, and the verdicts
+ */
+
+// The first intercept with the most others within the coarse radius
+static uint32_t find_densest_intercept(const double radiusSquared, uint32_t *bestNeighbours) {
+    uint32_t best = 0;
+    *bestNeighbours = 0;
+
+    for (uint32_t candidate = 0; candidate < interceptCount; candidate++) {
+        uint32_t neighbours = 0;
+
+        for (uint32_t other = 0; other < interceptCount; other++) {
+            const bool near =
+                other != candidate &&
+                distance_squared(intercepts[other].location, intercepts[candidate].location) <= radiusSquared;
+            neighbours += near ? 1 : 0;
+        }
+
+        // Strictly more, so the first of equals is kept
+        if (neighbours > *bestNeighbours) {
+            best = candidate;
+            *bestNeighbours = neighbours;
+        }
+    }
+
+    return best;
+}
+
+// Marks the pool as active, and returns the normalised mean of the pool
+static Vector3D select_pool(fix_result_t *result) {
+    const double coarse_squared = radius_squared(COARSE_RADIUS);
+    uint32_t neighbours = 0;
+    const uint32_t best = find_densest_intercept(coarse_squared, &neighbours);
+    Vector3D sum = { .x = 0, .y = 0, .z = 0 };
+
+    for (uint32_t i = 0; i < interceptCount; i++) {
+        intercept_t *intercept = &intercepts[i];
+
+        intercept->active = distance_squared(intercept->location, intercepts[best].location) <= coarse_squared;
+        sum += intercept->active ? intercept->location : Vector3D{ .x = 0, .y = 0, .z = 0 };
+        result->poolCount += intercept->active ? 1 : 0;
+    }
+
+    const Vector3D estimate = unit(sum);
+    const position_coords geodetic = location_to_geodetic(estimate);
+
+    LOG_STATUS("Intercept %lu has most intercepts within %.0f nm, pool %lu of %lu; mean latitude %.6f geodetic, "
+               "longitude %.6f", (unsigned long) best, COARSE_RADIUS, (unsigned long) result->poolCount,
+               (unsigned long) interceptCount, geodetic.latitude, geodetic.longitude);
+
+    return estimate;
+}
+
+// Observations in no pool intercept are marked INACCURATE
+static void judge_sights(fix_result_t *result) {
+    for (uint32_t s = 0; s < sightCount; s++) {
+        bool used = false;
+
+        for (uint32_t i = 0; i < interceptCount; i++) {
+            used = used || (intercepts[i].active && (intercepts[i].left == s || intercepts[i].right == s));
+        }
+
+        if (used) {
+            continue;
+        }
+
+        observation_t *observation = &sights[s].observation;
+
+        LOG_ERROR("ER0448", "Observation %lu is not in any pool intercept: %s, sight %.4f degrees, limb %d",
+                  (unsigned long) (sights[s].number + 1), starNames.getName(observation->step0.body).buffer,
+                  rad2deg(observation->step0.rawSight), (int) observation->step0.limb);
+
+        observation->state = observation_t::INACCURATE;
+        result->inaccurateCount++;
+    }
+}
+
+static bool wrap_save_intercepts() {
+    for (uint32_t i = 0; i < interceptCount; i++) {
+        const intercept_t &intercept = intercepts[i];
+        uint32_t number = 0;
+
+        if (!interceptList.addIntercept(sights[intercept.left].number, sights[intercept.right].number,
+                                        intercept.location, intercept.active, &number)) {
+            LOG_ERROR("ER0450", "Intercept %lu could not be saved", (unsigned long) i);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// The step 0 intercepts, the pool in use
+static bool save_intercepts() {
+    if (!interceptList.create()) {
+        LOG_ERROR("ER0449", "Intercept list could not be created");
+        return false;
+    }
+
+    const bool saved = wrap_save_intercepts();
+    interceptList.end();
+
+    return saved;
+}
+
+// Moves the pool to the front, in order, and drops the rest
+static void compact_pool(const fix_result_t *result) {
+    uint32_t pool = 0;
+
+    for (uint32_t i = 0; i < interceptCount; i++) {
+        intercepts[pool] = intercepts[i];
+        pool += intercepts[i].active ? 1 : 0;
+    }
+
+    interceptCount = result->poolCount;
+}
+
+
+/*
+ * Step 2: iteration
+ */
+
+static bool reduce_contributing_sights(const Vector3D &estimate) {
+    for (uint32_t s = 0; s < sightCount; s++) {
+        if (sights[s].observation.state != observation_t::COMPLETE) {
+            continue;
+        }
+
+        if (!reduce_at_location(&sights[s].observation, estimate)) {
+            LOG_ERROR("ER0454", "Observation %lu could not be reduced at the estimate",
+                      (unsigned long) (sights[s].number + 1));
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*
+ * Recomputes the pool intercepts. The pairs were well conditioned, and a reduction at a new location cannot move an
+ * intercept far enough for its circles to stop meeting: if that happens, something went very wrong, such as
+ * corrupted memory or data, and the calculation is broken off.
+ */
+static bool refresh_intercepts() {
+    for (uint32_t i = 0; i < interceptCount; i++) {
+        intercept_t *intercept = &intercepts[i];
+
+        if (!compute_left_intercept(&sights[intercept->left].observation, &sights[intercept->right].observation,
+                                    &intercept->location)) {
+            LOG_ERROR("ER0455", "Intercept %u, observations %lu and %lu, no longer exists",
+                      (unsigned) intercept->number, (unsigned long) sights[intercept->left].number,
+                      (unsigned long) sights[intercept->right].number);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*
+ * The median and 75th percentile (nearest rank) of the squared distances from one pool intercept to the others.
+ * Uses the distance buffer, and selects rather than sorts.
+ */
+static void measure_neighbours(const uint32_t point, double *median, double *quartile) {
+    uint32_t others = 0;
+
+    for (uint32_t i = 0; i < interceptCount; i++) {
+        if (i == point) {
+            continue;
+        }
+
+        distances[others] = distance_squared(intercepts[i].location, intercepts[point].location);
+        others++;
+    }
+
+    if (others == 0) {
+        *median = 0;
+        *quartile = 0;
+        return;
+    }
+
+    // ceil(others / 2) and ceil(3 * others / 4), as zero based indices; the second is never before the first
+    const uint32_t median_index = (others + 1) / 2 - 1;
+    const uint32_t quartile_index = (3 * others + 3) / 4 - 1;
+
+    std::nth_element(distances, distances + median_index, distances + others);
+    *median = distances[median_index];
+
+    std::nth_element(distances + median_index, distances + quartile_index, distances + others);
+    *quartile = distances[quartile_index];
+}
+
+// The pool intercept with the smallest median, then the smallest 75th percentile, then the first
+static uint32_t find_most_central(double *bestMedian, double *bestQuartile) {
+    uint32_t best = 0;
+
+    measure_neighbours(0, bestMedian, bestQuartile);
+
+    for (uint32_t i = 1; i < interceptCount; i++) {
+        double median = 0;
+        double quartile = 0;
+
+        measure_neighbours(i, &median, &quartile);
+
+        const bool better = median < *bestMedian || (median == *bestMedian && quartile < *bestQuartile);
+
+        if (better) {
+            best = i;
+            *bestMedian = median;
+            *bestQuartile = quartile;
+        }
+    }
+
+    return best;
+}
+
+// Normalised mean of the pool intercepts within the radius of the centre
+static Vector3D average_selection(const uint32_t centre, const double radiusSquared, uint32_t *selectedCount) {
+    Vector3D sum = { .x = 0, .y = 0, .z = 0 };
+    *selectedCount = 0;
+
+    for (uint32_t i = 0; i < interceptCount; i++) {
+        const bool selected = distance_squared(intercepts[i].location, intercepts[centre].location) <= radiusSquared;
+
+        intercepts[i].selected = selected;
+        sum += selected ? intercepts[i].location : Vector3D{ .x = 0, .y = 0, .z = 0 };
+        *selectedCount += selected ? 1 : 0;
+    }
+
+    return unit(sum);
+}
+
+typedef decltype(fix_result_t::outcome) fix_outcome_t;
+
+/*
+ * The stop rules, for the movement of the estimate in this iteration and the one before. NO_FIX: iterate again.
+ * A movement that grows again while small is the sights' precision reached, not a failure: the fix stands.
+ */
+static fix_outcome_t apply_stop_rules(const uint32_t iteration, const double movement, const double previousMovement) {
+    const bool growing = iteration >= 2 && movement > previousMovement;
+
+    if (movement <= CONVERGENCE_TOLERANCE) {
+        LOG_STATUS("Stop rule, iteration %lu: converged, moved at most %.2f nm", (unsigned long) iteration,
+                   CONVERGENCE_TOLERANCE);
+        return fix_result_t::CONVERGED;
+    }
+
+    if (growing && movement < SETTLED_MOVEMENT) {
+        LOG_STATUS("Stop rule, iteration %lu: settled, moved %.6f nm after %.6f nm, below %.1f nm",
+                   (unsigned long) iteration, movement, previousMovement, SETTLED_MOVEMENT);
+        return fix_result_t::CONVERGED;
+    }
+
+    if (growing) {
+        LOG_STATUS("Stop rule, iteration %lu: not converging, moved %.6f nm after %.6f nm",
+                   (unsigned long) iteration, movement, previousMovement);
+        return fix_result_t::DIVERGED;
+    }
+
+    if (iteration == MAX_ITERATIONS) {
+        LOG_STATUS("Stop rule, iteration %lu: not converging, still moving", (unsigned long) iteration);
+        return fix_result_t::DIVERGED;
+    }
+
+    return fix_result_t::NO_FIX;
+}
+
+static bool wrap_iterate(Vector3D *estimate, fix_result_t *result) {
+    const double floor_squared = radius_squared(FINE_FLOOR_RADIUS);
+    double previous_movement = 0;
+
+    for (uint32_t iteration = 1; ; iteration++) {
+        if (!reduce_contributing_sights(*estimate)) {
+            return false;
+        }
+
+        if (!refresh_intercepts()) {
+            return false;
+        }
+
+        double median = 0;
+        double quartile = 0;
+        const uint32_t centre = find_most_central(&median, &quartile);
+        const Vector3D next = average_selection(centre, std::max(median, floor_squared), &result->selectedCount);
+        const double movement = distance_nm(*estimate, next);
+        const position_coords geodetic = location_to_geodetic(next);
+
+        result->iterations = iteration;
+        result->medianDistance = squared_to_nm(median);
+        result->quartileDistance = squared_to_nm(quartile);
+
+        LOG_STATUS("Iteration %lu: intercept %u most central, median %.3f nm, 75%% %.3f nm; %lu of %lu averaged, "
+                   "moved %.6f nm (%.3f m), latitude %.6f geodetic, longitude %.6f", (unsigned long) iteration,
+                   (unsigned) intercepts[centre].number, result->medianDistance, result->quartileDistance,
+                   (unsigned long) result->selectedCount, (unsigned long) interceptCount, movement,
+                   movement * 1852.0, geodetic.latitude, geodetic.longitude);
+
+        uint32_t fixNumber = 0;
+
+        if (!fixList.addFix(result->selectedCount, next, &fixNumber)) {
+            LOG_ERROR("ER0453", "Fix of iteration %lu could not be saved", (unsigned long) iteration);
+            return false;
+        }
+
+        *estimate = next;
+
+        // The first rule to apply decides the outcome
+        const fix_outcome_t verdict = apply_stop_rules(iteration, movement, previous_movement);
+        result->outcome = result->outcome == fix_result_t::NO_FIX ? verdict : result->outcome;
+
+        if (result->outcome != fix_result_t::NO_FIX && !RUN_ALL_ITERATIONS) {
+            return true;
+        }
+
+        if (iteration == MAX_ITERATIONS) {
+            return true;
+        }
+
+        previous_movement = movement;
+    }
+}
+
+// Complete observations in no intercept averaged in the last iteration are marked SUSPECT
+static void judge_selected_sights(fix_result_t *result) {
+    for (uint32_t s = 0; s < sightCount; s++) {
+        bool selected = false;
+
+        for (uint32_t i = 0; i < interceptCount; i++) {
+            selected = selected || (intercepts[i].selected && (intercepts[i].left == s || intercepts[i].right == s));
+        }
+
+        observation_t *observation = &sights[s].observation;
+
+        if (selected || observation->state != observation_t::COMPLETE) {
+            continue;
+        }
+
+        LOG_ERROR("ER0457", "Observation %lu is in no averaged intercept: %s, sight %.4f degrees, limb %d",
+                  (unsigned long) (sights[s].number + 1), starNames.getName(observation->step0.body).buffer,
+                  rad2deg(observation->step0.rawSight), (int) observation->step0.limb);
+
+        observation->state = observation_t::SUSPECT;
+        result->suspectCount++;
+    }
+}
+
+// Iterates from the step 1 estimate, which is fix 0
+static bool iterate(Vector3D *estimate, fix_result_t *result) {
+    distances = static_cast<double *>(allocate(interceptCount * sizeof(double), "distances"));
+
+    if (distances == nullptr) {
+        return false;
+    }
+
+    if (!fixList.create()) {
+        LOG_ERROR("ER0451", "Fix list could not be created");
+        return false;
+    }
+
+    uint32_t fixNumber = 0;
+
+    if (!fixList.addFix(result->poolCount, *estimate, &fixNumber)) {
+        LOG_ERROR("ER0452", "Fix of the pool could not be saved");
+        fixList.end();
+        return false;
+    }
+
+    const bool iterated = wrap_iterate(estimate, result);
+    fixList.end();
+
+    return iterated;
+}
+
+
+static bool wrap_calculate_fix(fix_result_t *result) {
+    if (!load_sights(result)) {
+        return false;
+    }
+
+    if (sightCount < 2) {
+        LOG_STATUS("%lu sights, no intercepts possible", (unsigned long) sightCount);
+        return save_sights();
+    }
+
+    // Both intercepts of every pair, the most there can be
+    const uint32_t maximumIntercepts = sightCount * (sightCount - 1);
+
+    intercepts = static_cast<intercept_t *>(allocate(maximumIntercepts * sizeof(intercept_t), "intercepts"));
+
+    if (intercepts == nullptr) {
+        return false;
+    }
+
+    compute_all_intercepts();
+    result->interceptCount = interceptCount;
+
+    if (interceptCount == 0) {
+        LOG_STATUS("No pair of sights in general position, no intercepts");
+        return save_sights();
+    }
+
+    Vector3D estimate = select_pool(result);
+    judge_sights(result);
+
+    if (!save_intercepts()) {
+        return false;
+    }
+
+    compact_pool(result);
+
+    if (!iterate(&estimate, result)) {
+        return false;
+    }
+
+    judge_selected_sights(result);
+
+    if (!save_sights()) {
+        return false;
+    }
+
+    result->position = location_to_geodetic(estimate);
+
+    return true;
+}
+
+bool calculate_fix(fix_result_t *result) {
+    *result = fix_result_t();
+
+    const uint32_t started = micros();
+    const bool calculated = wrap_calculate_fix(result);
+    free_working_memory();
+
+    LOG_STATUS("Fix calculation took %lu us", (unsigned long) (micros() - started));
+
+    return calculated;
+}

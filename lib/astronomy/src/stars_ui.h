@@ -207,8 +207,30 @@ private:
 };
 
 
+// One stored observation: body, entered altitude, azimuth if known, and the verdict of the last calculation.
+// 1 or Esc goes back to the list, 0 deletes it: 0 sits at the far end of the keyboard from Esc and 1.
+class ObservationDetail : public CalculationBase {
+public:
+    ObservationDetail() : CalculationBase("Observation") { }
+
+    // The observation is not copied: it must stay in place while shown
+    void setObservation(uint32_t number, const observation_t *shown);
+
+    void display() override;
+
+    bool notifyCharacter(char c) override;
+
+private:
+    uint32_t number = 0;
+    const observation_t *observation = nullptr;
+
+    void remove();
+};
+
+
 // Lists stored observations by body name, a window of LIST_WINDOW at a time, numbered 1 to LIST_WINDOW on screen.
-// ; moves the window up, . moves it down. Observations are read from SD as they are shown, never all at once.
+// ; moves the window up, . moves it down, a number opens that observation. Observations are read from SD as they are
+// shown, never all at once. The window stays where it was when coming back to the list.
 class ListObservations : public CalculationBase {
 public:
     ListObservations() : CalculationBase("List") { }
@@ -223,8 +245,11 @@ private:
 
     uint32_t first = 0; // Index of the observation at the top of the window
 
-    // Kept here rather than on the stack, it holds a full almanac
+    // Kept here rather than on the stack, it holds a full almanac. Also the one shown by detail
     observation_t observation;
+    ObservationDetail detail;
+
+    void open(uint32_t index);
 
     void draw();
     void wrapDraw();
@@ -240,7 +265,7 @@ public:
     void display() override;
 
 private:
-    char resultMessage[64] = {};
+    char resultMessage[96] = {};
     bool originSet = false;
 
     // Runs the calculation; leaves the outcome in resultMessage and originSet

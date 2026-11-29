@@ -4,6 +4,7 @@
 
 #include <stars_base.h>
 #include <stars_calc.h>
+#include <stars_fix.h>
 #include <stars_ui.h>
 #include <angles.h>
 #include <positions.h>
@@ -541,10 +542,93 @@ void ObservationWizard::notifyEnter() {
 }
 
 
+// ************** ObservationDetail
+
+// Prints an angle in degrees as d'mm.m, rounded to a tenth of a minute
+static void print_angle(const char *label, const double degrees) {
+    const long tenths = lround(fabs(degrees) * 600.0);
+
+    screen.canvas->printf("%s%s%ld'%02ld.%ld\n", label, degrees < 0 ? "-" : "", tenths / 600, (tenths / 10) % 60,
+                          tenths % 10);
+}
+
+void ObservationDetail::setObservation(const uint32_t n, const observation_t *shown) {
+    number = n;
+    observation = shown;
+}
+
+void ObservationDetail::display() {
+    keys.setListener(this);
+    keys.clearPrompt();
+
+    screen.clearScreen();
+    screen.canvas->println(starNames.getName(observation->step0.body).buffer);
+    print_angle("Altitude ", rad2deg(observation->step0.rawSight));
+
+    // Known once the observation has been reduced at a location by a calculation
+    const Vector3D &location = observation->step0.observerLocation;
+    const double azimuth = observation->step1.almanac.step0.trueAzimuth;
+    const bool azimuthKnown = (location.x != 0 || location.y != 0 || location.z != 0) && !isnan(azimuth);
+
+    if (azimuthKnown) {
+        print_angle("Azimuth  ", rad2deg(azimuth));
+    } else {
+        screen.canvas->println("Azimuth unknown");
+    }
+
+    const char *verdict =
+        observation->state == observation_t::INACCURATE ? "Inaccurate: not used" :
+        observation->state == observation_t::SUSPECT ? "Suspect: sight is off" :
+        observation->state == observation_t::ERROR ? "Could not be reduced" : "";
+    screen.canvas->println(verdict);
+
+    screen.canvas->println();
+    screen.canvas->println("1: Back  0: Delete");
+    screen.update();
+}
+
+bool ObservationDetail::notifyCharacter(const char c) {
+    switch (c) {
+        case '1':
+            parent->display();
+            break;
+        case '0':
+            remove();
+            break;
+        default:
+            // Anything else is ignored, so that a stray key does not leave or delete
+            break;
+    }
+
+    return false;
+}
+
+void ObservationDetail::remove() {
+    const char *message = "Observation deleted";
+
+    if (!observationList.deleteObservation(number)) {
+        LOG_ERROR("ER0518", "Observation %lu could not be deleted", (unsigned long) (number + 1));
+        message = "Could not delete\nobservation";
+    } else if (!interceptList.clear()) {
+        // Intercepts refer to observations by number, which a delete shifts: they go, and come back on Calculate
+        LOG_ERROR("ER0520", "Intercepts could not be cleared after a delete");
+        message = "Observation deleted\nIntercepts not cleared";
+    } else {
+        LOG_STATUS("Observation %lu deleted", (unsigned long) (number + 1));
+    }
+
+    screen.message.setMessage(message);
+    screen.message.setParent(this->parent);
+    screen.message.display();
+}
+
+
 // ************** ListObservations
 
 void ListObservations::display() {
-    first = 0;
+    // The window stays where it was, unless observations have gone from under it
+    first = first < observationList.getObservationCount() ? first : 0;
+    detail.setParent(this);
 
     keys.setListener(this);
     keys.clearPrompt();
@@ -563,12 +647,31 @@ bool ListObservations::notifyCharacter(const char c) {
             first = first + LIST_WINDOW < count ? first + LIST_WINDOW : first;
             break;
         default:
+            // A line number opens that observation
+            if (c >= '1' && c < '1' + (char) LIST_WINDOW) {
+                open(first + (c - '1'));
+            }
             return false;
     }
 
     draw();
 
     return false;
+}
+
+void ListObservations::open(const uint32_t index) {
+    if (index >= observationList.getObservationCount()) {
+        // No observation on that line
+        return;
+    }
+
+    if (!observationList.getObservation(index, &observation)) {
+        LOG_ERROR("ER0519", "Observation %lu could not be read for showing", (unsigned long) (index + 1));
+        return;
+    }
+
+    detail.setObservation(index, &observation);
+    detail.display();
 }
 
 void ListObservations::draw() {
@@ -599,7 +702,10 @@ void ListObservations::wrapDraw() {
 
         screen.canvas->print(i + 1);
         // The space after the colon carries the marker: ! for an observation found inaccurate
-        screen.canvas->print(observation.state == observation_t::INACCURATE ? ":!" : ": ");
+        const char *marker =
+            observation.state == observation_t::INACCURATE ? ":!" :
+            observation.state == observation_t::SUSPECT ? ":?" : ": ";
+        screen.canvas->print(marker);
         screen.canvas->println(starNames.getName(observation.step0.body).buffer);
     }
 }
@@ -608,8 +714,6 @@ void ListObservations::wrapDraw() {
 // ************** CalculateIntercepts
 
 void CalculateIntercepts::display() {
-    uint32_t interceptCount = 0;
-
     screen.clearScreen();
     screen.canvas->println("Calculating...");
     screen.update();
@@ -623,47 +727,47 @@ void CalculateIntercepts::display() {
 }
 
 void CalculateIntercepts::wrapCalculate() {
-    uint32_t interceptCount = 0;
-    uint32_t inlierCount = 0;
-    position_coords origin;
+    fix_result_t result;
 
     originSet = false;
 
-    if (!compute_intercept_list(&interceptCount)) {
-        LOG_ERROR("ER0507", "Intercepts could not be calculated");
-        snprintf(resultMessage, sizeof(resultMessage), "Calculation failed\n%lu intercepts saved",
-                 (unsigned long) interceptCount);
+    const bool calculated = calculate_fix(&result);
+
+    if (!calculated && result.sightCount > FIX_MAX_SIGHTS) {
+        snprintf(resultMessage, sizeof(resultMessage), "Too many sights\n%lu, at most %lu",
+                 (unsigned long) result.sightCount, (unsigned long) FIX_MAX_SIGHTS);
         return;
     }
 
-    if (!compute_inlier_origin(&origin, &inlierCount)) {
-        LOG_ERROR("ER0508", "Inlier origin could not be calculated");
-        snprintf(resultMessage, sizeof(resultMessage), "%lu intercepts\nInlier filter failed",
-                 (unsigned long) interceptCount);
+    if (!calculated) {
+        LOG_ERROR("ER0517", "Fix could not be calculated");
+        snprintf(resultMessage, sizeof(resultMessage), "Calculation failed\nDetails on Serial");
         return;
     }
 
-    if (inlierCount == 0) {
-        // No intercepts: nothing to set
-        snprintf(resultMessage, sizeof(resultMessage), "No intercepts\nOrigin not set");
+    if (result.outcome == fix_result_t::NO_FIX) {
+        snprintf(resultMessage, sizeof(resultMessage), "%lu sights\nNo intercepts\nOrigin not set",
+                 (unsigned long) result.sightCount);
         return;
     }
 
-    // Calculated for now; once iteration is complete, the final fix is to be set as provided
-    Positions.setCalculatedOrigin(origin);
+    const uint32_t used = result.sightCount - result.inaccurateCount - result.suspectCount;
+
+    if (result.outcome == fix_result_t::DIVERGED) {
+        // Not to be taken over a provided position
+        Positions.setCalculatedOrigin(result.position);
+        originSet = true;
+        snprintf(resultMessage, sizeof(resultMessage), "Not converging\n%lu of %lu sights used\nOrigin calculated",
+                 (unsigned long) used, (unsigned long) result.sightCount);
+        return;
+    }
+
+    // A converged fix takes precedence over any calculated value
+    Positions.setOrigin(result.position);
     originSet = true;
-
-    uint32_t inaccurateCount = 0;
-
-    if (!mark_inaccurate_observations(&inaccurateCount)) {
-        LOG_ERROR("ER0509", "Observations could not be checked against the inliers");
-        snprintf(resultMessage, sizeof(resultMessage), "%lu of %lu intercepts\nused, origin set\nSight check failed",
-                 (unsigned long) inlierCount, (unsigned long) interceptCount);
-        return;
-    }
-
-    snprintf(resultMessage, sizeof(resultMessage), "%lu of %lu intercepts\nused, origin set\n%lu sights off",
-             (unsigned long) inlierCount, (unsigned long) interceptCount, (unsigned long) inaccurateCount);
+    snprintf(resultMessage, sizeof(resultMessage), "Fix, %lu iterations\n%lu of %lu sights used\nMedian %.1f nm",
+             (unsigned long) result.iterations, (unsigned long) used, (unsigned long) result.sightCount,
+             result.medianDistance);
 }
 
 
