@@ -259,8 +259,8 @@ static void log_intercept(const intercept_t &intercept) {
     const position_coords geodetic = location_to_geodetic(location);
 
     LOG_STATUS("Intercept %u, observations %lu and %lu: latitude %.6f geodetic, %.6f geocentric, longitude %.6f",
-               (unsigned) intercept.number, (unsigned long) sights[intercept.left].number,
-               (unsigned long) sights[intercept.right].number, geodetic.latitude, rad2deg(geocentric_latitude),
+               (unsigned) intercept.number, (unsigned long) (sights[intercept.left].number + 1),
+               (unsigned long) (sights[intercept.right].number + 1), geodetic.latitude, rad2deg(geocentric_latitude),
                geodetic.longitude);
 }
 
@@ -281,8 +281,9 @@ static void add_intercept(const uint32_t left, const uint32_t right, const Vecto
 // Not an error: the pair is too close, crosses badly, or is otherwise badly conditioned. Gives the check that
 // rejected it, with the value it was made on
 static void log_rejection(const uint32_t left, const uint32_t right, const pair_check_t &check) {
-    const unsigned long leftNumber = sights[left].number;
-    const unsigned long rightNumber = sights[right].number;
+    // As the observation list shows them, from 1
+    const unsigned long leftNumber = sights[left].number + 1;
+    const unsigned long rightNumber = sights[right].number + 1;
 
     switch (check.outcome) {
         case pair_check_t::TOO_CLOSE:
@@ -330,50 +331,103 @@ static void compute_all_intercepts() {
  * Step 1: the pool, the first estimate, and the verdicts
  */
 
-// The first intercept with the most others within the coarse radius
-static uint32_t find_densest_intercept(const double radiusSquared, uint32_t *bestNeighbours) {
+/*
+ * The two intercepts of a pair are added one after the other, so before the pool is compacted they are 2k and 2k + 1.
+ * Two sights give one position, so pairs are counted rather than intercepts: a pair is near if either of its
+ * intercepts is. Otherwise the far intercept of a pair could add a neighbour to a candidate at the edge of the
+ * cluster, and draw the pool towards it.
+ */
+static void count_near_pairs(const Vector3D &centre, const double coarseSquared, const double fineSquared,
+                             uint32_t *coarse, uint32_t *fine) {
+    *coarse = 0;
+    *fine = 0;
+
+    for (uint32_t i = 0; i + 1 < interceptCount; i += 2) {
+        const double nearer = std::min(distance_squared(intercepts[i].location, centre),
+                                       distance_squared(intercepts[i + 1].location, centre));
+        *coarse += nearer <= coarseSquared ? 1 : 0;
+        *fine += nearer <= fineSquared ? 1 : 0;
+    }
+}
+
+/*
+ * The intercept with the most pairs within the coarse radius. Of equals, the one with the most within the fine floor
+ * radius, so that the pool is centred in the cluster and not on an intercept at its edge, such as a Moon intercept
+ * before parallax is known. Strictly more, so the first of equals is kept.
+ */
+static uint32_t find_densest_intercept(const double coarseSquared, const double fineSquared) {
     uint32_t best = 0;
-    *bestNeighbours = 0;
+    uint32_t bestCoarse = 0;
+    uint32_t bestFine = 0;
 
     for (uint32_t candidate = 0; candidate < interceptCount; candidate++) {
-        uint32_t neighbours = 0;
+        uint32_t coarse = 0;
+        uint32_t fine = 0;
+        count_near_pairs(intercepts[candidate].location, coarseSquared, fineSquared, &coarse, &fine);
 
-        for (uint32_t other = 0; other < interceptCount; other++) {
-            const bool near =
-                other != candidate &&
-                distance_squared(intercepts[other].location, intercepts[candidate].location) <= radiusSquared;
-            neighbours += near ? 1 : 0;
-        }
-
-        // Strictly more, so the first of equals is kept
-        if (neighbours > *bestNeighbours) {
+        if (coarse > bestCoarse || (coarse == bestCoarse && fine > bestFine)) {
             best = candidate;
-            *bestNeighbours = neighbours;
+            bestCoarse = coarse;
+            bestFine = fine;
         }
     }
 
     return best;
 }
 
+// The normalised mean of the active intercepts, and how many there are
+static Vector3D pool_mean(uint32_t *count) {
+    Vector3D sum = { .x = 0, .y = 0, .z = 0 };
+    *count = 0;
+
+    for (uint32_t i = 0; i < interceptCount; i++) {
+        sum += intercepts[i].active ? intercepts[i].location : Vector3D{ .x = 0, .y = 0, .z = 0 };
+        *count += intercepts[i].active ? 1 : 0;
+    }
+
+    return unit(sum);
+}
+
+/*
+ * The geometry check only keeps the two intercepts of a pair about the coarse radius apart, so both can be in the
+ * pool. Two sights give one position: of the two, the one farther from the pool mean is left out.
+ */
+static void drop_far_twins(const Vector3D &mean) {
+    for (uint32_t i = 0; i + 1 < interceptCount; i += 2) {
+        intercept_t *first = &intercepts[i];
+        intercept_t *second = &intercepts[i + 1];
+
+        if (!first->active || !second->active) {
+            continue;
+        }
+
+        const bool firstFarther = distance_squared(first->location, mean) > distance_squared(second->location, mean);
+        intercept_t *farther = firstFarther ? first : second;
+        const intercept_t *nearer = firstFarther ? second : first;
+        farther->active = false;
+
+        LOG_STATUS("Intercept %u left out of the pool: intercept %u of the same pair is nearer the pool mean",
+                   (unsigned) farther->number, (unsigned) nearer->number);
+    }
+}
+
 // Marks the pool as active, and returns the normalised mean of the pool
 static Vector3D select_pool(fix_result_t *result) {
     const double coarse_squared = radius_squared(COARSE_RADIUS);
-    uint32_t neighbours = 0;
-    const uint32_t best = find_densest_intercept(coarse_squared, &neighbours);
-    Vector3D sum = { .x = 0, .y = 0, .z = 0 };
+    const uint32_t best = find_densest_intercept(coarse_squared, radius_squared(FINE_FLOOR_RADIUS));
 
     for (uint32_t i = 0; i < interceptCount; i++) {
         intercept_t *intercept = &intercepts[i];
-
         intercept->active = distance_squared(intercept->location, intercepts[best].location) <= coarse_squared;
-        sum += intercept->active ? intercept->location : Vector3D{ .x = 0, .y = 0, .z = 0 };
-        result->poolCount += intercept->active ? 1 : 0;
     }
 
-    const Vector3D estimate = unit(sum);
+    uint32_t withTwins = 0;
+    drop_far_twins(pool_mean(&withTwins));
+
+    const Vector3D estimate = pool_mean(&result->poolCount);
     const position_coords geodetic = location_to_geodetic(estimate);
 
-    LOG_STATUS("Intercept %lu has most intercepts within %.0f nm, pool %lu of %lu; mean latitude %.6f geodetic, "
+    LOG_STATUS("Intercept %lu has most pairs within %.0f nm, pool %lu of %lu; mean latitude %.6f geodetic, "
                "longitude %.6f", (unsigned long) best, COARSE_RADIUS, (unsigned long) result->poolCount,
                (unsigned long) interceptCount, geodetic.latitude, geodetic.longitude);
 
@@ -485,8 +539,8 @@ static bool refresh_intercepts() {
 
         if (!computed) {
             LOG_ERROR("ER0455", "Intercept %u, observations %lu and %lu, no longer exists",
-                      (unsigned) intercept->number, (unsigned long) sights[intercept->left].number,
-                      (unsigned long) sights[intercept->right].number);
+                      (unsigned) intercept->number, (unsigned long) (sights[intercept->left].number + 1),
+                      (unsigned long) (sights[intercept->right].number + 1));
             return false;
         }
     }
@@ -857,7 +911,14 @@ static result_observation_t describe_observation(const uint32_t number, observat
     entry.indexCompensation = observation->step0.indexCompensation;
     entry.heightOfEye = observation->step0.heightOfEye;
 
+    const char *name = starNames.getName(entry.body).buffer;
+    const char *verdict =
+        entry.state == observation_t::COMPLETE ? "used" :
+        entry.state == observation_t::SUSPECT ? "suspect" :
+        entry.state == observation_t::INACCURATE ? "inaccurate" : "not complete";
+
     if (result.outcome == fix_result_t::NO_FIX || !is_in_scope(*observation)) {
+        LOG_STATUS("Observation %lu, %s, %s: not reduced at the fix", (unsigned long) (number + 1), name, verdict);
         return entry;
     }
 
@@ -882,6 +943,10 @@ static result_observation_t describe_observation(const uint32_t number, observat
     entry.declination = atan2(ofDate.z, sqrt(ofDate.x * ofDate.x + ofDate.y * ofDate.y));
     entry.greenwichHourAngle = wrap_angle(-atan2(ground.y, ground.x));
     entry.residual = (computed_zenith_angle - observation->step7.zenithAngle) / NM_TO_RADIANS;
+
+    LOG_STATUS("Observation %lu, %s, %s: azimuth %.1f, sight %.4f, geocentric altitude %.4f, residual %+.2f nm",
+               (unsigned long) (number + 1), name, verdict, rad2deg(entry.azimuth), rad2deg(entry.rawSight),
+               rad2deg(entry.observedAltitude), entry.residual);
 
     return entry;
 }

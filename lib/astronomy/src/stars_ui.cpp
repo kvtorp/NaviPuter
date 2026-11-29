@@ -572,6 +572,11 @@ void ObservationDetail::display() {
 
     screen.clearScreen();
     screen.canvas->println(starNames.getName(observation->step0.body).buffer);
+
+    const timepoint_t &time = observation->step0.timepoint;
+    screen.canvas->printf("%04lu-%02lu-%02lu %02lu:%02lu:%02lu\n", (unsigned long) time.year,
+                          (unsigned long) time.month, (unsigned long) time.day, (unsigned long) time.hour,
+                          (unsigned long) time.minute, (unsigned long) time.second);
     print_angle("Altitude ", rad2deg(observation->step0.rawSight));
 
     // Known once the observation has been reduced at a location by a calculation
@@ -589,9 +594,8 @@ void ObservationDetail::display() {
         observation->state == observation_t::INACCURATE ? "Inaccurate: not used" :
         observation->state == observation_t::SUSPECT ? "Suspect: sight is off" :
         observation->state == observation_t::ERROR ? "Could not be reduced" : "";
+    // Room for six lines: the verdict line, empty for a sight in good standing, keeps the prompt apart
     screen.canvas->println(verdict);
-
-    screen.canvas->println();
     screen.canvas->println("1: Back  0: Delete");
     screen.update();
 }
@@ -823,6 +827,13 @@ static constexpr uint16_t PLOT_GOOD_COLOUR = TFT_GREEN;
 static constexpr uint16_t PLOT_BAD_COLOUR = TFT_RED;
 static constexpr uint16_t PLOT_LEGENDARY_COLOUR = TFT_GOLD;
 static constexpr uint16_t PLOT_FLOOR_COLOUR = TFT_DARKGREY;
+static constexpr uint16_t PLOT_LABEL_COLOUR = TFT_WHITE;
+// A light blue: pure blue is too dark to see on black
+static constexpr uint16_t PLOT_SELECTED_COLOUR = 0x547F;
+
+// Pixels, the arrowhead of a point off the screen
+static constexpr int32_t PLOT_ARROW_LENGTH = 6;
+static constexpr int32_t PLOT_ARROW_HALF_WIDTH = 3;
 
 // A radius in nm as pixels, kept to what can be drawn
 static int32_t to_pixels(const double nm, const double scale) {
@@ -830,6 +841,11 @@ static int32_t to_pixels(const double nm, const double scale) {
 }
 
 void PlotResult::display() {
+    selected = NO_OBSERVATION;
+    draw();
+}
+
+void PlotResult::draw() {
     const char *problem = wrapPlot();
 
     if (problem != nullptr) {
@@ -845,9 +861,33 @@ void PlotResult::display() {
     screen.updateFullScreen();
 }
 
+// The arrow keys, unshifted: ; up and , left step back, . down and / right step forward
 bool PlotResult::notifyCharacter(const char c) {
-    leave();
+    switch (c) {
+        case ';':
+        case ',':
+            step(-1);
+            break;
+        case '.':
+        case '/':
+            step(1);
+            break;
+        default:
+            leave();
+            break;
+    }
+
     return false;
+}
+
+// Through no observation, then each observation of the result in turn, and around
+void PlotResult::step(const int32_t direction) {
+    const int32_t states = (int32_t) result.observationCount + 1;
+    const int32_t current = selected == NO_OBSERVATION ? 0 : selected + 1;
+    const int32_t next = (current + direction + states) % states;
+
+    selected = next == 0 ? NO_OBSERVATION : next - 1;
+    draw();
 }
 
 // The result as text, with its position; from there any key goes back to the menu
@@ -918,12 +958,24 @@ const char *PlotResult::wrapPlot() {
     const double scale = 0.25 * height / std::max(result.fix.cep50, PLOT_FLOOR_RADIUS);
 
     drawRings(width / 2, height / 2, scale);
-    const char *problem = drawIntercepts(width / 2, height / 2, scale);
+    const char *problem = drawIntercepts(width / 2, height / 2, scale, false);
+
+    if (problem == nullptr) {
+        problem = readSelected();
+    }
+
+    // The selected observation's intercepts last, over the labels as well, so that nothing covers them
+    drawLabels(width, height);
+
+    if (problem == nullptr && selected != NO_OBSERVATION) {
+        problem = drawIntercepts(width / 2, height / 2, scale, true);
+    }
+
     resultLog.end();
 
-    LOG_STATUS("Plotted result %lu: CEP50 %.3f nm, CEP75 %.3f nm, %lu intercepts, %.3f px/nm",
+    LOG_STATUS("Plotted result %lu: CEP50 %.3f nm, CEP75 %.3f nm, %lu intercepts, %.3f px/nm, observation %ld",
                (unsigned long) (count - 1), result.fix.cep50, result.fix.cep75,
-               (unsigned long) result.interceptCount, scale);
+               (unsigned long) result.interceptCount, scale, (long) (selected + 1));
 
     return problem;
 }
@@ -946,10 +998,12 @@ void PlotResult::drawRings(const int32_t centreX, const int32_t centreY, const d
 }
 
 /*
- * Every pool intercept of the result, north up. Offsets from the fix are taken in its tangent plane, east and north:
- * at the distances that are drawn, the same as on the sphere.
+ * The pool intercepts of the result, north up: those of the selected observation if participating, the others if
+ * not. Offsets from the fix are taken in its tangent plane, east and north: at the distances that are drawn, the
+ * same as on the sphere.
  */
-const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t centreY, const double scale) {
+const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t centreY, const double scale,
+                                       const bool participating) {
     constexpr double NM_PER_RADIAN = 180.0 * 60.0 / M_PI;
     const Vector3D &fix = result.fix.location;
     const Vector3D pole = { .x = 0, .y = 0, .z = 1 };
@@ -958,6 +1012,7 @@ const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t cent
     // At a pole any direction is south; east is then taken along the y axis
     const Vector3D east = norm(east_raw) < 1e-12 ? Vector3D{ .x = 0, .y = 1, .z = 0 } : unit(east_raw);
     const Vector3D north = cross(fix, east);
+    const uint16_t colour = participating ? PLOT_SELECTED_COLOUR : PLOT_INTERCEPT_COLOUR;
 
     for (uint32_t i = 0; i < result.interceptCount; i++) {
         result_intercept_t intercept;
@@ -968,19 +1023,107 @@ const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t cent
             return "Intercepts could\nnot be read";
         }
 
-        const double x = dot(intercept.location, east) * NM_PER_RADIAN * scale;
-        const double y = dot(intercept.location, north) * NM_PER_RADIAN * scale;
+        // The result log holds every observation of the list, in order, so the selection is a list number
+        const bool part_of_selected = selected != NO_OBSERVATION &&
+                                      (intercept.leftObservation == (uint32_t) selected ||
+                                       intercept.rightObservation == (uint32_t) selected);
 
-        // Far off the screen: not drawn
-        if (fabs(x) > 10000 || fabs(y) > 10000) {
+        if (part_of_selected != participating) {
             continue;
         }
 
-        screen.canvas->fillCircle(centreX + (int32_t) lround(x), centreY - (int32_t) lround(y), 1,
-                                  PLOT_INTERCEPT_COLOUR);
+        // Pixels from the centre, y down the screen
+        const double x = dot(intercept.location, east) * NM_PER_RADIAN * scale;
+        const double y = -dot(intercept.location, north) * NM_PER_RADIAN * scale;
+
+        drawPoint(centreX, centreY, x, y, colour);
     }
 
     return nullptr;
+}
+
+/*
+ * A point on the screen as a dot. Off the screen, as an arrowhead pointing north, south, east or west, its tip where
+ * the line from the fix through the point leaves the screen.
+ */
+void PlotResult::drawPoint(const int32_t centreX, const int32_t centreY, const double x, const double y,
+                           const uint16_t colour) {
+    const int32_t right = screen.canvas->width() - 1;
+    const int32_t bottom = screen.canvas->height() - 1;
+    const double screenX = centreX + x;
+    const double screenY = centreY + y;
+
+    if (screenX >= 0 && screenX <= right && screenY >= 0 && screenY <= bottom) {
+        screen.canvas->fillCircle((int32_t) lround(screenX), (int32_t) lround(screenY), 1, colour);
+        return;
+    }
+
+    // How far along the line each edge is met; the nearer one is where it leaves the screen
+    const double toSide = x > 0 ? (right - centreX) / x : x < 0 ? -centreX / x : INFINITY;
+    const double toEnd = y > 0 ? (bottom - centreY) / y : y < 0 ? -centreY / y : INFINITY;
+    const double along = std::min(toSide, toEnd);
+    const int32_t tipX = (int32_t) lround(std::max(0.0, std::min((double) right, centreX + along * x)));
+    const int32_t tipY = (int32_t) lround(std::max(0.0, std::min((double) bottom, centreY + along * y)));
+    const int32_t length = PLOT_ARROW_LENGTH;
+    const int32_t half = PLOT_ARROW_HALF_WIDTH;
+
+    if (toSide <= toEnd) {
+        // East or west edge
+        const int32_t baseX = x > 0 ? tipX - length : tipX + length;
+        screen.canvas->fillTriangle(tipX, tipY, baseX, tipY - half, baseX, tipY + half, colour);
+        return;
+    }
+
+    // North or south edge
+    const int32_t baseY = y > 0 ? tipY - length : tipY + length;
+    screen.canvas->fillTriangle(tipX, tipY, tipX - half, baseY, tipX + half, baseY, colour);
+}
+
+// The selected observation as logged with the result, for its verdict and residual
+const char *PlotResult::readSelected() {
+    if (selected == NO_OBSERVATION) {
+        return nullptr;
+    }
+
+    const bool fetched = resultLog.observations.get(result.firstObservation + (uint32_t) selected,
+                                                    &selectedObservation);
+
+    if (!fetched) {
+        LOG_ERROR("ER0527", "Observation %ld of the result could not be read for plotting", (long) (selected + 1));
+        return "Observation could\nnot be read";
+    }
+
+    return nullptr;
+}
+
+/*
+ * N at the top, north being up. The selected observation's number in the lower left corner, red if the fix did not
+ * use it (inaccurate, suspect, or not complete), followed by its residual at the fix in minutes of arc if it was
+ * reduced there. A reduced observation always has an altitude; one that was not has all zeroes.
+ */
+void PlotResult::drawLabels(const int32_t width, const int32_t height) {
+    screen.canvas->setTextColor(PLOT_LABEL_COLOUR);
+    screen.canvas->setTextDatum(textdatum_t::top_center);
+    screen.canvas->drawString("N", width / 2, 0);
+
+    if (selected != NO_OBSERVATION) {
+        const bool used = selectedObservation.state == observation_t::COMPLETE;
+        const bool reduced = selectedObservation.observedAltitude != 0;
+        char number[24];
+        snprintf(number, sizeof(number), "%ld", (long) (selected + 1));
+
+        if (reduced) {
+            snprintf(number, sizeof(number), "%ld %+.1f'", (long) (selected + 1), selectedObservation.residual);
+        }
+
+        screen.canvas->setTextColor(used ? PLOT_SELECTED_COLOUR : PLOT_BAD_COLOUR);
+        screen.canvas->setTextDatum(textdatum_t::bottom_left);
+        screen.canvas->drawString(number, 0, height - 1);
+    }
+
+    // Back to how the rest of the program writes
+    screen.canvas->setTextDatum(textdatum_t::top_left);
+    screen.canvas->setTextColor(TFT_WHITE);
 }
 
 

@@ -961,9 +961,10 @@ void step4_compensate_refraction(observation_t *observation) {
         return;
     }
 
-    const double h = observation->step3.astronomicalHorizonAltitude;
+    const double h = rad2deg(observation->step3.astronomicalHorizonAltitude);
 
-    const double RInMinutes = 1 / tan(h + REFRACTION_BENNETT_NOMINATOR / (h + REFRACTION_BENNETT_DENOMINATOR ));
+    // Degrees throughout, as Bennett gives it
+    const double RInMinutes = 1 / tan(deg2rad(h + REFRACTION_BENNETT_NOMINATOR / (h + REFRACTION_BENNETT_DENOMINATOR)));
     const double RinRadians = deg2rad(RInMinutes / 60);
     const double temperatureAndPressureScaling =
         (REFRACTION_DEFAULT_PRESSURE / REFRACTION_BENNETT_PRESSURE_REFERENCE) *

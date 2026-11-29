@@ -4,3 +4,4 @@
 info/*.bin
 info/*.idx
 .claude/settings.local.json
+info/navi/

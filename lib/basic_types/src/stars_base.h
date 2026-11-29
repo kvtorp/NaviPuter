@@ -41,8 +41,10 @@ constexpr double WGS84_POLAR_RADIUS = WGS84_EQUATORIAL_RADIUS * (1 - WGS84_FLATT
 constexpr double EARTH_ROTATION_RATE = 7.292115146706979e-5; // rad/s, rate of the Earth Rotation Angle (IERS 2010)
 constexpr double STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT = 0.17;
 
-constexpr double REFRACTION_BENNETT_NOMINATOR = 7.31 * DEG_TO_RAD; // Radians
-constexpr double REFRACTION_BENNETT_DENOMINATOR = 4.4 * DEG_TO_RAD; // Radians
+// Bennett's formula is in degrees: R = cot(h + 7.31 / (h + 4.4)) minutes of arc, h and the fraction in degrees. The
+// fraction cannot be taken in radians by scaling these two alone, as it is not linear in h
+constexpr double REFRACTION_BENNETT_NOMINATOR = 7.31; // Degrees squared
+constexpr double REFRACTION_BENNETT_DENOMINATOR = 4.4; // Degrees
 constexpr double REFRACTION_BENNETT_PRESSURE_REFERENCE = 101000; // Pascal
 constexpr double REFRACTION_BENNETT_TEMPERATURE_REFERENCE = 283.15; // Kelvin
 constexpr double REFRACTION_DEFAULT_PRESSURE = 101325; // Pascal

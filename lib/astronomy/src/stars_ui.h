@@ -280,7 +280,9 @@ private:
 // and a bold 1 nm circle, and every pool intercept in white. CEP50 sets the scale, or the 1 nm circle if CEP50 is
 // smaller. The 1 nm circle is golden for a legendary fix, grey otherwise; CEP50 green if the fix converged, red
 // otherwise; CEP75 green unless the fix has a heavy tail.
-// The plot fills the whole display. Enter shows the result as text, any other key goes back to the menu.
+// The plot fills the whole display, with N at the top. The arrow keys step through the observations of the result:
+// the selected one's number shows in the lower left corner, and its intercepts in blue. Points off the screen are
+// arrowheads at the edge. Enter shows the result as text, any other key goes back to the menu.
 class PlotResult : public CalculationBase {
 public:
     PlotResult() : CalculationBase("Plot") { }
@@ -294,13 +296,22 @@ public:
     void notifyEnter() override;
 
 private:
+    static constexpr int32_t NO_OBSERVATION = -1;
+
     result_entry_t result;
     char text[128] = {};
+    int32_t selected = NO_OBSERVATION;  // Number in the observation list at the time of the result
+    result_observation_t selectedObservation;
 
+    void draw();
     // Returns a message if there is nothing to plot, or it could not be read
     const char *wrapPlot();
     void drawRings(int32_t centreX, int32_t centreY, double scale);
-    const char *drawIntercepts(int32_t centreX, int32_t centreY, double scale);
+    const char *drawIntercepts(int32_t centreX, int32_t centreY, double scale, bool participating);
+    void drawPoint(int32_t centreX, int32_t centreY, double x, double y, uint16_t colour);
+    const char *readSelected();
+    void drawLabels(int32_t width, int32_t height);
+    void step(int32_t direction);
     void leave();
     void showText();
 };

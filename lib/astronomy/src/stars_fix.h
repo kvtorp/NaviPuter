@@ -27,7 +27,7 @@ typedef struct fix_result_t {
     uint32_t suspectCount = 0;      // Of those, the ones in no averaged intercept, now marked SUSPECT
     uint32_t usedCount = 0;         // Of those, the ones neither inaccurate nor suspect
     uint32_t interceptCount = 0;    // Intercepts of all accepted pairs, both of each pair
-    uint32_t poolCount = 0;         // Intercepts within the coarse radius of the densest one
+    uint32_t poolCount = 0;         // Intercepts within the coarse radius of the densest one, one of each pair
     uint32_t selectedCount = 0;     // Pool intercepts averaged into the final estimate
     uint32_t iterations = 0;
     // nm, nearest rank over all pool intercepts, from the final position. The scatter of the intercepts, not the
