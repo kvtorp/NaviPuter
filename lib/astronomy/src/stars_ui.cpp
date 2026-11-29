@@ -8,6 +8,7 @@
 #include <stars_ui.h>
 #include <angles.h>
 #include <positions.h>
+#include <persistence.h>
 #include <logging.h>
 
 #include "stars_persistence.h"
@@ -316,7 +317,9 @@ static bool parse_altitude(const char *text, double *degrees) {
     double whole = 0;
     int count = 0;
 
-    if (!parse_digits(&cursor, &whole, &count)) {
+    const bool wholeParsed = parse_digits(&cursor, &whole, &count);
+
+    if (!wholeParsed) {
         return false;
     }
 
@@ -345,7 +348,9 @@ static bool parse_altitude(const char *text, double *degrees) {
 
     double minutes = 0;
 
-    if (!parse_digits(&cursor, &minutes, &count)) {
+    const bool minutesParsed = parse_digits(&cursor, &minutes, &count);
+
+    if (!minutesParsed) {
         return false;
     }
 
@@ -408,7 +413,9 @@ void AltitudeInput::notifyEnter() {
 
     keys.buffer[keys.length] = '\0';
 
-    if (!parse_altitude(keys.buffer, &degrees)) {
+    const bool parsed = parse_altitude(keys.buffer, &degrees);
+
+    if (!parsed) {
         LOG_ERROR("ER0503", "Altitude did not parse");
         keys.clearPrompt();
         draw(true);
@@ -497,11 +504,11 @@ void ObservationWizard::process() {
 void ObservationWizard::wrapProcess() {
     observation = observation_t{};
 
-    // Index correction and height of eye are zero for now
+    // Index correction is zero for now; height of eye is the setting, kept with the observation
     step0_set_measurements(
         &observation,
         bodyInput.body, get_now(), altitudeInput.altitude, limbInput.limb,
-        0, 0);
+        0, Persistence.getHeightOfEye());
 
     for (int i = 0; i < reduce_sight.length && observation.state != observation_t::ERROR; i++) {
         reduce_sight.bullets[i](&observation);
@@ -515,7 +522,9 @@ void ObservationWizard::wrapProcess() {
 
     uint32_t number = 0;
 
-    if (!observationList.addObservation(&observation, &number)) {
+    const bool added = observationList.addObservation(&observation, &number);
+
+    if (!added) {
         LOG_ERROR("ER0505", "Observation could not be saved");
         snprintf(resultMessage, sizeof(resultMessage), "Sight reduced, but\ncould not be saved");
         return;
@@ -604,22 +613,30 @@ bool ObservationDetail::notifyCharacter(const char c) {
 }
 
 void ObservationDetail::remove() {
-    const char *message = "Observation deleted";
-
-    if (!observationList.deleteObservation(number)) {
-        LOG_ERROR("ER0518", "Observation %lu could not be deleted", (unsigned long) (number + 1));
-        message = "Could not delete\nobservation";
-    } else if (!interceptList.clear()) {
-        // Intercepts refer to observations by number, which a delete shifts: they go, and come back on Calculate
-        LOG_ERROR("ER0520", "Intercepts could not be cleared after a delete");
-        message = "Observation deleted\nIntercepts not cleared";
-    } else {
-        LOG_STATUS("Observation %lu deleted", (unsigned long) (number + 1));
-    }
-
-    screen.message.setMessage(message);
+    screen.message.setMessage(wrapRemove());
     screen.message.setParent(this->parent);
     screen.message.display();
+}
+
+const char *ObservationDetail::wrapRemove() {
+    const bool deleted = observationList.deleteObservation(number);
+
+    if (!deleted) {
+        LOG_ERROR("ER0518", "Observation %lu could not be deleted", (unsigned long) (number + 1));
+        return "Could not delete\nobservation";
+    }
+
+    // Intercepts refer to observations by number, which a delete shifts: they go, and come back on Calculate
+    const bool cleared = interceptList.clear();
+
+    if (!cleared) {
+        LOG_ERROR("ER0520", "Intercepts could not be cleared after a delete");
+        return "Observation deleted\nIntercepts not cleared";
+    }
+
+    LOG_STATUS("Observation %lu deleted", (unsigned long) (number + 1));
+
+    return "Observation deleted";
 }
 
 
@@ -665,7 +682,9 @@ void ListObservations::open(const uint32_t index) {
         return;
     }
 
-    if (!observationList.getObservation(index, &observation)) {
+    const bool fetched = observationList.getObservation(index, &observation);
+
+    if (!fetched) {
         LOG_ERROR("ER0519", "Observation %lu could not be read for showing", (unsigned long) (index + 1));
         return;
     }
@@ -694,7 +713,9 @@ void ListObservations::wrapDraw() {
     }
 
     for (uint32_t i = 0; i < LIST_WINDOW && first + i < count; i++) {
-        if (!observationList.getObservation(first + i, &observation)) {
+        const bool fetched = observationList.getObservation(first + i, &observation);
+
+        if (!fetched) {
             LOG_ERROR("ER0506", "Observation could not be read for listing");
             screen.canvas->println("Read failed");
             return;
@@ -731,7 +752,7 @@ void CalculateIntercepts::wrapCalculate() {
 
     originSet = false;
 
-    const bool calculated = calculate_fix(&result);
+    const bool calculated = calculate_fix(Persistence.getShapeRatioThreshold(), &result);
 
     if (!calculated && result.sightCount > FIX_MAX_SIGHTS) {
         snprintf(resultMessage, sizeof(resultMessage), "Too many sights\n%lu, at most %lu",
@@ -751,23 +772,28 @@ void CalculateIntercepts::wrapCalculate() {
         return;
     }
 
-    const uint32_t used = result.sightCount - result.inaccurateCount - result.suspectCount;
-
     if (result.outcome == fix_result_t::DIVERGED) {
         // Not to be taken over a provided position
         Positions.setCalculatedOrigin(result.position);
         originSet = true;
-        snprintf(resultMessage, sizeof(resultMessage), "Not converging\n%lu of %lu sights used\nOrigin calculated",
-                 (unsigned long) used, (unsigned long) result.sightCount);
+        snprintf(resultMessage, sizeof(resultMessage),
+                 "Not converging\n%lu of %lu sights used\nCEP50 %.1f CEP75 %.1f nm\nOrigin calculated",
+                 (unsigned long) result.usedCount, (unsigned long) result.sightCount, result.cep50, result.cep75);
         return;
     }
+
+    // A text label for every verdict, so that it does not rest on colour alone
+    const char *label =
+        result.legendary ? "LEGENDARY" :
+        result.shape == fix_result_t::CONSISTENT ? "OK" :
+        result.shape == fix_result_t::HEAVY_TAIL ? "CHECK: heavy tail" : "TOO FEW to judge";
 
     // A converged fix takes precedence over any calculated value
     Positions.setOrigin(result.position);
     originSet = true;
-    snprintf(resultMessage, sizeof(resultMessage), "Fix, %lu iterations\n%lu of %lu sights used\nMedian %.1f nm",
-             (unsigned long) result.iterations, (unsigned long) used, (unsigned long) result.sightCount,
-             result.medianDistance);
+    snprintf(resultMessage, sizeof(resultMessage), "Fix, %lu iterations\n%lu of %lu sights used\n"
+             "CEP50 %.1f CEP75 %.1f nm\n%s", (unsigned long) result.iterations, (unsigned long) result.usedCount,
+             (unsigned long) result.sightCount, result.cep50, result.cep75, label);
 }
 
 
@@ -796,7 +822,8 @@ void ResetObservations::display() {
     uint32_t failed = 0;
 
     for (uint32_t number = 0; number < count; number++) {
-        failed += reset(number) ? 0 : 1;
+        const bool wasReset = reset(number);
+        failed += wasReset ? 0 : 1;
     }
 
     LOG_STATUS("%lu observations reset, %lu failed", (unsigned long) (count - failed), (unsigned long) failed);
@@ -811,7 +838,9 @@ void ResetObservations::display() {
 }
 
 bool ResetObservations::reset(const uint32_t number) {
-    if (!observationList.getObservation(number, &observation)) {
+    const bool fetched = observationList.getObservation(number, &observation);
+
+    if (!fetched) {
         LOG_ERROR("ER0521", "Observation %lu could not be read for reset", (unsigned long) (number + 1));
         return false;
     }
@@ -833,7 +862,9 @@ bool ResetObservations::reset(const uint32_t number) {
         return false;
     }
 
-    if (!observationList.setObservation(number, &observation)) {
+    const bool stored = observationList.setObservation(number, &observation);
+
+    if (!stored) {
         LOG_ERROR("ER0523", "Observation %lu could not be saved on reset", (unsigned long) (number + 1));
         return false;
     }

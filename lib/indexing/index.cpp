@@ -41,9 +41,13 @@ void Index::startEmpty() {
     close(fileDescriptor);
     fileDescriptor = -1;
 
-    if (access(fileName, F_OK) == 0 && unlink(fileName) != 0) {
-        LOG_ERROR("ER0215", "Failed to delete index file");
-        return;
+    if (access(fileName, F_OK) == 0) {
+        const int unlinkedIndexFile = unlink(fileName);
+
+        if (unlinkedIndexFile != 0) {
+            LOG_ERROR("ER0215", "Failed to delete index file");
+            return;
+        }
     }
 
     fileDescriptor = open(fileName, O_RDWR | O_CREAT | O_EXCL);

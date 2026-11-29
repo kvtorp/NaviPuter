@@ -225,6 +225,8 @@ private:
     const observation_t *observation = nullptr;
 
     void remove();
+    // Returns the message to show
+    const char *wrapRemove();
 };
 
 
@@ -265,7 +267,7 @@ public:
     void display() override;
 
 private:
-    char resultMessage[96] = {};
+    char resultMessage[128] = {};
     bool originSet = false;
 
     // Runs the calculation; leaves the outcome in resultMessage and originSet

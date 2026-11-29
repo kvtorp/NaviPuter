@@ -18,7 +18,7 @@
  *     03 astro persistence  (stars_persistence.h, stars_persistence.cpp)
  *     04 astro calculations (stars_calc.cpp)
  *     05 astro UI           (stars_ui.cpp)
- *     06 screen and menus   (screen.cpp)
+ *     06 screen and menus   (screen.cpp, wizards.cpp)
  *     07 startup            (main.cpp)
  *
  * Codes are never reused; a deleted message leaves a hole in the sequence.

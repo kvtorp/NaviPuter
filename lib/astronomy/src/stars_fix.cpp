@@ -43,6 +43,14 @@ static constexpr double CONVERGENCE_TOLERANCE = 0.01; // nm
 static constexpr double SETTLED_MOVEMENT = 2.0; // nm
 static constexpr uint32_t MAX_ITERATIONS = 10;
 
+// Step 3. Below this many pool intercepts (about 6 sights) the shape of the scatter is chance
+static constexpr uint32_t MIN_POINTS_FOR_SHAPE = 15;
+// A guess, to be revised once careful sights show what can be achieved
+static constexpr double LEGENDARY_RADIUS = 10.0; // nm
+static constexpr uint32_t LEGENDARY_MIN_SIGHTS = 6;
+// A CEP50 below this is all intercepts in one point, only seen with synthetic sights
+static constexpr double ZERO_CEP = 1e-6; // nm
+
 // Experiment: run all MAX_ITERATIONS, logging where the stop rules apply; false makes the first one stop
 static constexpr bool RUN_ALL_ITERATIONS = false;
 
@@ -92,6 +100,13 @@ static double distance_squared(const Vector3D &a, const Vector3D &b) {
 
 static double squared_to_nm(const double distanceSquared) {
     return sqrt(distanceSquared) / NM_TO_RADIANS;
+}
+
+// The great circle distance of a squared chord, for figures shown to the navigator: half the chord is the sine of
+// half the angle
+static double squared_to_arc_nm(const double distanceSquared) {
+    const double half_chord = sqrt(distanceSquared) / 2;
+    return 2 * atan2(half_chord, sqrt(std::max(0.0, 1 - square(half_chord)))) / NM_TO_RADIANS;
 }
 
 // Great circle distance in nm; atan2 keeps its precision at small angles
@@ -152,7 +167,9 @@ static bool wrap_load_sights(fix_result_t *result) {
     const uint32_t observationCount = observationList.getObservationCount();
 
     for (uint32_t number = 0; number < observationCount; number++) {
-        if (!observationList.getObservation(number, &countingObservation)) {
+        const bool fetched = observationList.getObservation(number, &countingObservation);
+
+        if (!fetched) {
             LOG_ERROR("ER0445", "Observation %lu could not be read for counting", (unsigned long) number);
             return false;
         }
@@ -178,7 +195,9 @@ static bool wrap_load_sights(fix_result_t *result) {
 
     // Read through the counting buffer, as only the observations in scope have room
     for (uint32_t number = 0; number < observationCount && sightCount < result->sightCount; number++) {
-        if (!observationList.getObservation(number, &countingObservation)) {
+        const bool fetched = observationList.getObservation(number, &countingObservation);
+
+        if (!fetched) {
             LOG_ERROR("ER0446", "Observation %lu could not be read", (unsigned long) number);
             return false;
         }
@@ -210,7 +229,9 @@ static bool load_sights(fix_result_t *result) {
 
 static bool wrap_save_sights() {
     for (uint32_t i = 0; i < sightCount; i++) {
-        if (!observationList.setObservation(sights[i].number, &sights[i].observation)) {
+        const bool stored = observationList.setObservation(sights[i].number, &sights[i].observation);
+
+        if (!stored) {
             LOG_ERROR("ER0447", "Observation %lu could not be saved", (unsigned long) sights[i].number);
             return false;
         }
@@ -290,8 +311,10 @@ static void compute_all_intercepts() {
             Vector3D inverseIntercept;
             pair_check_t check;
 
-            if (!compute_intercepts(&sights[left].observation, &sights[right].observation, &intercept,
-                                    &inverseIntercept, &check)) {
+            const bool accepted = compute_intercepts(&sights[left].observation, &sights[right].observation,
+                                                     &intercept, &inverseIntercept, &check);
+
+            if (!accepted) {
                 log_rejection(left, right, check);
                 continue;
             }
@@ -387,8 +410,10 @@ static bool wrap_save_intercepts() {
         const intercept_t &intercept = intercepts[i];
         uint32_t number = 0;
 
-        if (!interceptList.addIntercept(sights[intercept.left].number, sights[intercept.right].number,
-                                        intercept.location, intercept.active, &number)) {
+        const bool added = interceptList.addIntercept(sights[intercept.left].number, sights[intercept.right].number,
+                                                      intercept.location, intercept.active, &number);
+
+        if (!added) {
             LOG_ERROR("ER0450", "Intercept %lu could not be saved", (unsigned long) i);
             return false;
         }
@@ -399,7 +424,9 @@ static bool wrap_save_intercepts() {
 
 // The step 0 intercepts, the pool in use
 static bool save_intercepts() {
-    if (!interceptList.create()) {
+    const bool created = interceptList.create();
+
+    if (!created) {
         LOG_ERROR("ER0449", "Intercept list could not be created");
         return false;
     }
@@ -433,7 +460,9 @@ static bool reduce_contributing_sights(const Vector3D &estimate) {
             continue;
         }
 
-        if (!reduce_at_location(&sights[s].observation, estimate)) {
+        const bool reduced = reduce_at_location(&sights[s].observation, estimate);
+
+        if (!reduced) {
             LOG_ERROR("ER0454", "Observation %lu could not be reduced at the estimate",
                       (unsigned long) (sights[s].number + 1));
             return false;
@@ -452,8 +481,10 @@ static bool refresh_intercepts() {
     for (uint32_t i = 0; i < interceptCount; i++) {
         intercept_t *intercept = &intercepts[i];
 
-        if (!compute_left_intercept(&sights[intercept->left].observation, &sights[intercept->right].observation,
-                                    &intercept->location)) {
+        const bool computed = compute_left_intercept(&sights[intercept->left].observation,
+                                                     &sights[intercept->right].observation, &intercept->location);
+
+        if (!computed) {
             LOG_ERROR("ER0455", "Intercept %u, observations %lu and %lu, no longer exists",
                       (unsigned) intercept->number, (unsigned long) sights[intercept->left].number,
                       (unsigned long) sights[intercept->right].number);
@@ -577,11 +608,15 @@ static bool wrap_iterate(Vector3D *estimate, fix_result_t *result) {
     double previous_movement = 0;
 
     for (uint32_t iteration = 1; ; iteration++) {
-        if (!reduce_contributing_sights(*estimate)) {
+        const bool reduced = reduce_contributing_sights(*estimate);
+
+        if (!reduced) {
             return false;
         }
 
-        if (!refresh_intercepts()) {
+        const bool refreshed = refresh_intercepts();
+
+        if (!refreshed) {
             return false;
         }
 
@@ -593,18 +628,18 @@ static bool wrap_iterate(Vector3D *estimate, fix_result_t *result) {
         const position_coords geodetic = location_to_geodetic(next);
 
         result->iterations = iteration;
-        result->medianDistance = squared_to_nm(median);
-        result->quartileDistance = squared_to_nm(quartile);
 
         LOG_STATUS("Iteration %lu: intercept %u most central, median %.3f nm, 75%% %.3f nm; %lu of %lu averaged, "
                    "moved %.6f nm (%.3f m), latitude %.6f geodetic, longitude %.6f", (unsigned long) iteration,
-                   (unsigned) intercepts[centre].number, result->medianDistance, result->quartileDistance,
+                   (unsigned) intercepts[centre].number, squared_to_nm(median), squared_to_nm(quartile),
                    (unsigned long) result->selectedCount, (unsigned long) interceptCount, movement,
                    movement * 1852.0, geodetic.latitude, geodetic.longitude);
 
         uint32_t fixNumber = 0;
 
-        if (!fixList.addFix(result->selectedCount, next, &fixNumber)) {
+        const bool added = fixList.addFix(result->selectedCount, next, &fixNumber);
+
+        if (!added) {
             LOG_ERROR("ER0453", "Fix of iteration %lu could not be saved", (unsigned long) iteration);
             return false;
         }
@@ -659,14 +694,18 @@ static bool iterate(Vector3D *estimate, fix_result_t *result) {
         return false;
     }
 
-    if (!fixList.create()) {
+    const bool created = fixList.create();
+
+    if (!created) {
         LOG_ERROR("ER0451", "Fix list could not be created");
         return false;
     }
 
     uint32_t fixNumber = 0;
 
-    if (!fixList.addFix(result->poolCount, *estimate, &fixNumber)) {
+    const bool added = fixList.addFix(result->poolCount, *estimate, &fixNumber);
+
+    if (!added) {
         LOG_ERROR("ER0452", "Fix of the pool could not be saved");
         fixList.end();
         return false;
@@ -679,8 +718,59 @@ static bool iterate(Vector3D *estimate, fix_result_t *result) {
 }
 
 
-static bool wrap_calculate_fix(fix_result_t *result) {
-    if (!load_sights(result)) {
+
+/*
+ * Step 3: quality figures. All pool intercepts are measured from the final position, not only the averaged ones:
+ * those were cut off at the selection radius, which would hide a tail
+ */
+
+static void measure_spread(const Vector3D &position, fix_result_t *result) {
+    for (uint32_t i = 0; i < interceptCount; i++) {
+        distances[i] = distance_squared(intercepts[i].location, position);
+    }
+
+    // ceil(n / 2) and ceil(3 * n / 4), as zero based indices; the pool is never empty here
+    const uint32_t median_index = (interceptCount + 1) / 2 - 1;
+    const uint32_t quartile_index = (3 * interceptCount + 3) / 4 - 1;
+
+    std::nth_element(distances, distances + median_index, distances + interceptCount);
+    result->cep50 = squared_to_arc_nm(distances[median_index]);
+
+    std::nth_element(distances + median_index, distances + quartile_index, distances + interceptCount);
+    result->cep75 = squared_to_arc_nm(distances[quartile_index]);
+
+    result->shapeRatio = result->cep50 < ZERO_CEP ? 0 : result->cep75 / result->cep50;
+}
+
+// The shape verdict and legendary, of a converged fix only
+static void judge_fix(const double shapeRatioThreshold, fix_result_t *result) {
+    if (result->outcome != fix_result_t::CONVERGED) {
+        return;
+    }
+
+    result->shape =
+        result->poolCount < MIN_POINTS_FOR_SHAPE ? fix_result_t::TOO_FEW_TO_JUDGE :
+        result->cep50 < ZERO_CEP ? fix_result_t::CONSISTENT :
+        result->shapeRatio <= shapeRatioThreshold ? fix_result_t::CONSISTENT : fix_result_t::HEAVY_TAIL;
+
+    result->legendary = result->shape == fix_result_t::CONSISTENT && result->cep75 <= LEGENDARY_RADIUS &&
+                        result->usedCount >= LEGENDARY_MIN_SIGHTS;
+}
+
+static void log_quality(const double shapeRatioThreshold, const fix_result_t &result) {
+    static const char *const shapes[] = { "not judged", "too few to judge", "consistent", "heavy tail" };
+
+    LOG_STATUS("Fix quality: CEP50 %.3f nm, CEP75 %.3f nm over %lu pool intercepts, ratio %.3f against %.2f, %s%s; "
+               "%lu of %lu sights used", result.cep50, result.cep75, (unsigned long) result.poolCount,
+               result.shapeRatio, shapeRatioThreshold, shapes[result.shape], result.legendary ? ", legendary" : "",
+               (unsigned long) result.usedCount, (unsigned long) result.sightCount);
+}
+
+
+static bool wrap_calculate_fix(const double shapeRatioThreshold, fix_result_t *result) {
+    const bool loaded = load_sights(result);
+
+    if (!loaded) {
         return false;
     }
 
@@ -709,19 +799,30 @@ static bool wrap_calculate_fix(fix_result_t *result) {
     Vector3D estimate = select_pool(result);
     judge_sights(result);
 
-    if (!save_intercepts()) {
+    const bool interceptsSaved = save_intercepts();
+
+    if (!interceptsSaved) {
         return false;
     }
 
     compact_pool(result);
 
-    if (!iterate(&estimate, result)) {
+    const bool iterated = iterate(&estimate, result);
+
+    if (!iterated) {
         return false;
     }
 
     judge_selected_sights(result);
+    result->usedCount = result->sightCount - result->inaccurateCount - result->suspectCount;
 
-    if (!save_sights()) {
+    measure_spread(estimate, result);
+    judge_fix(shapeRatioThreshold, result);
+    log_quality(shapeRatioThreshold, *result);
+
+    const bool sightsSaved = save_sights();
+
+    if (!sightsSaved) {
         return false;
     }
 
@@ -730,11 +831,11 @@ static bool wrap_calculate_fix(fix_result_t *result) {
     return true;
 }
 
-bool calculate_fix(fix_result_t *result) {
+bool calculate_fix(const double shapeRatioThreshold, fix_result_t *result) {
     *result = fix_result_t();
 
     const uint32_t started = micros();
-    const bool calculated = wrap_calculate_fix(result);
+    const bool calculated = wrap_calculate_fix(shapeRatioThreshold, result);
     free_working_memory();
 
     LOG_STATUS("Fix calculation took %lu us", (unsigned long) (micros() - started));

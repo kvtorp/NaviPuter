@@ -427,7 +427,9 @@ bool reduce_at_location(observation_t *observation, const Vector3D &observerLoca
 
     almanac_t *almanac = &observation->step1.almanac;
 
-    if (!compute_observer_position(almanac, observerLocation)) {
+    const bool positioned = compute_observer_position(almanac, observerLocation);
+
+    if (!positioned) {
         LOG_ERROR("ER0440", "Observer position could not be computed");
         observation->state = observation_t::ERROR;
         return false;

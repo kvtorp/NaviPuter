@@ -58,7 +58,9 @@ public:
             return;
         }
 
-        if ( lseek(fileDescriptor, position, SEEK_SET) != position ) {
+        const off_t foundPosition = lseek(fileDescriptor, position, SEEK_SET);
+
+        if (foundPosition != position) {
             LOG_ERROR("ER0102", "Could not go to position %lu", (unsigned long) position);
             state = RecordState::Corrupt;
             return;
@@ -287,7 +289,9 @@ protected:
         buffer[bufferLength - 2] = checksum.checkA;
         buffer[bufferLength - 1] = checksum.checkB;
 
-        if ( lseek(fileDescriptor, getFilePosition(), SEEK_SET) != getFilePosition()) {
+        const off_t foundPosition = lseek(fileDescriptor, getFilePosition(), SEEK_SET);
+
+        if (foundPosition != getFilePosition()) {
             LOG_ERROR("ER0119", "File seek error");
             return;
         }
@@ -305,7 +309,9 @@ protected:
             totalBytesWritten = totalBytesWritten + writtenBytes;
         }
 
-        if ( fsync(fileDescriptor) != 0) {
+        const int syncedFile = fsync(fileDescriptor);
+
+        if (syncedFile != 0) {
             LOG_ERROR("ER0121", "Sync ambiguous");
         }
 
@@ -329,7 +335,9 @@ public:
             return;
         }
 
-        if ( lseek(this->fileDescriptor, 0, SEEK_SET) != 0 ) {
+        const off_t foundPosition = lseek(this->fileDescriptor, 0, SEEK_SET);
+
+        if (foundPosition != 0) {
             this->state = RecordState::Corrupt;
             return;
         }
@@ -411,13 +419,19 @@ public:
  * Provenance 1 byte
  * Odometer 8 bytes
  *
- *
- *
+ * Settings
+ * Height of eye 8 bytes, meters
+ * Shape ratio threshold 8 bytes, CEP75 / CEP50 above which a fix has a heavy tail
  *
  * Checksum 2 bytes
+ *
+ * A file of an older, shorter record does not read, and is replaced by a new one with the defaults
  */
 
-class PersistenceRecord : public LineRecord<87, PersistenceHeader::bufferLength> {
+// Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
+constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
+
+class PersistenceRecord : public LineRecord<103, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -586,6 +600,22 @@ public:
     }
     void setOdometer(double odo) {
         updateDouble(77, odo);
+    }
+
+    // Settings
+
+    double getHeightOfEye() const {
+        return getDouble(85);
+    }
+    void setHeightOfEye(double meters) {
+        updateDouble(85, meters);
+    }
+
+    double getShapeRatioThreshold() const {
+        return getDouble(93);
+    }
+    void setShapeRatioThreshold(double ratio) {
+        updateDouble(93, ratio);
     }
 
 

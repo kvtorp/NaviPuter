@@ -103,6 +103,35 @@ protected:
 };
 
 
+// Settings, kept in the persistence record
+
+// Height of eye in meters, taken into each new observation
+class HeightOfEyeWizard : public ScalarWizard {
+public:
+  explicit HeightOfEyeWizard()
+    : ScalarWizard("Height of eye") {
+  }
+
+  void display() override;
+
+protected:
+  void done() override;
+};
+
+// CEP75 / CEP50 above which a fix has a heavy tail; to be calibrated
+class ShapeRatioWizard : public ScalarWizard {
+public:
+  explicit ShapeRatioWizard()
+    : ScalarWizard("Shape ratio") {
+  }
+
+  void display() override;
+
+protected:
+  void done() override;
+};
+
+
 class OffsetDistanceWizard : public ScalarWizard {
 public:
   explicit OffsetDistanceWizard()

@@ -1,6 +1,8 @@
 #include "wizards.h"
 #include <calculations.h>
 #include <positions.h>
+#include <persistence.h>
+#include <logging.h>
 
 #include "stars_calc.h"
 
@@ -141,6 +143,90 @@ void DistanceWizard::done() {
   Positions.setDistance(input);
 
   parent->display();
+}
+
+
+// Settings
+
+// Shows the outcome of a setting, and goes back to the parent
+static void show_setting(KeyboardListener *parent, const char *message) {
+  screen.message.setMessage(message);
+  screen.message.setPosition(nullptr);
+  screen.message.setParent(parent);
+  screen.message.display();
+}
+
+// Saves the record a setter has changed; false if the persistence file is not available
+static bool save_setting() {
+  if (Persistence.getState() != RecordState::Synced) {
+    LOG_ERROR("ER0601", "Persistence record not available, setting not saved");
+    return false;
+  }
+
+  Persistence.saveRecord();
+
+  if (Persistence.getState() != RecordState::Synced) {
+    LOG_ERROR("ER0602", "Persistence record could not be saved, setting lost on restart");
+    return false;
+  }
+
+  return true;
+}
+
+void HeightOfEyeWizard::display() {
+  keys.setListener(this);
+  keys.clearPrompt();
+
+  screen.clearScreen();
+  screen.canvas->println("Height of eye, m");
+  screen.canvas->printf("Now %.1f m\n", Persistence.getHeightOfEye());
+  screen.canvas->println("For new observations");
+  screen.update();
+}
+
+void HeightOfEyeWizard::done() {
+  keys.clearPrompt();
+
+  // The range the sight reduction accepts
+  if (!(input >= 0 && input < 20000)) {
+    show_setting(parent, "Not a height of eye\n0 to 20000 m");
+    return;
+  }
+
+  Persistence.setHeightOfEye(input);
+  LOG_STATUS("Height of eye set to %.2f m", input);
+
+  const bool saved = save_setting();
+  show_setting(parent, saved ? "Height of eye set" : "Height of eye\nnot saved");
+}
+
+void ShapeRatioWizard::display() {
+  keys.setListener(this);
+  keys.clearPrompt();
+
+  screen.clearScreen();
+  screen.canvas->println("Shape ratio threshold");
+  screen.canvas->printf("Now %.2f, default %.1f\n", Persistence.getShapeRatioThreshold(),
+                        DEFAULT_SHAPE_RATIO_THRESHOLD);
+  screen.canvas->println("CEP75/CEP50 above it:");
+  screen.canvas->println("heavy tail");
+  screen.update();
+}
+
+void ShapeRatioWizard::done() {
+  keys.clearPrompt();
+
+  // CEP75 is never below CEP50, so a threshold below 1 would call every fix heavy tailed
+  if (!(input >= 1 && input <= 10)) {
+    show_setting(parent, "Not a shape ratio\n1 to 10");
+    return;
+  }
+
+  Persistence.setShapeRatioThreshold(input);
+  LOG_STATUS("Shape ratio threshold set to %.3f", input);
+
+  const bool saved = save_setting();
+  show_setting(parent, saved ? "Shape ratio set" : "Shape ratio\nnot saved");
 }
 
 

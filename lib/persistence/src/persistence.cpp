@@ -33,6 +33,8 @@ void setup_persistence() {
 
         Persistence.reset();
         Persistence.setYear(0);
+        Persistence.setHeightOfEye(0);
+        Persistence.setShapeRatioThreshold(DEFAULT_SHAPE_RATIO_THRESHOLD);
         Persistence.saveRecord();
     }
 

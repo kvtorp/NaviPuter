@@ -393,7 +393,9 @@ bool ObservationList::clear() {
         return true;
     }
 
-    if (unlink(ASTRO_OBSERVATIONS) != 0) {
+    const int unlinkedObservationsFile = unlink(ASTRO_OBSERVATIONS);
+
+    if (unlinkedObservationsFile != 0) {
         LOG_ERROR("ER0320", "Could not delete observations file");
         return false;
     }
@@ -543,7 +545,9 @@ ObservationList observationList = ObservationList();
 
 
 bool InterceptList::create() {
-    if (!clear()) {
+    const bool cleared = clear();
+
+    if (!cleared) {
         LOG_ERROR("ER0331", "Old intercepts file could not be deleted");
         return false;
     }
@@ -748,7 +752,9 @@ bool InterceptList::clear() {
         return true;
     }
 
-    if (unlink(ASTRO_INTERCEPTS) != 0) {
+    const int unlinkedInterceptsFile = unlink(ASTRO_INTERCEPTS);
+
+    if (unlinkedInterceptsFile != 0) {
         LOG_ERROR("ER0337", "Could not delete intercepts file");
         return false;
     }
@@ -760,7 +766,9 @@ InterceptList interceptList = InterceptList();
 
 
 bool FixList::create() {
-    if (!clear()) {
+    const bool cleared = clear();
+
+    if (!cleared) {
         LOG_ERROR("ER0349", "Old fixes file could not be deleted");
         return false;
     }
@@ -842,7 +850,9 @@ bool FixList::clear() {
         return true;
     }
 
-    if (unlink(ASTRO_FIXES) != 0) {
+    const int unlinkedFixesFile = unlink(ASTRO_FIXES);
+
+    if (unlinkedFixesFile != 0) {
         LOG_ERROR("ER0355", "Could not delete fixes file");
         return false;
     }

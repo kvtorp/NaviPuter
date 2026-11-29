@@ -101,6 +101,9 @@ KeyboardListener* getRootMenu() {
   observations->addSubMenu(new CalculateIntercepts());
   observations->addSubMenu(new ClearObservations());
   observations->addSubMenu(new ResetObservations());
+  KeyboardListener *settings = ortho->addSubMenu(new MenuBase("Settings"));
+  settings->addSubMenu(new HeightOfEyeWizard());
+  settings->addSubMenu(new ShapeRatioWizard());
 
   KeyboardListener *device = mainMenu->addSubMenu(new MenuBase("Device"));
   device->addSubMenu(new CheckStarFiles());
