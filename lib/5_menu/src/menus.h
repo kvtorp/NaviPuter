@@ -7,21 +7,21 @@
 
 class Welcome : public MenuBase {
 public:
-  explicit Welcome()
-    : MenuBase("") {
-  }
+    explicit Welcome()
+        : MenuBase("") {
+    }
 
-  void setParent(KeyboardListener *p) override;
-  void display() override;
-  bool notifyCharacter(char c) override;
-  void notifyEsc() override;
-  void notifyTab() override;
-  void notifyDel() override;
-  void notifyEnter() override;
+    void setParent(KeyboardListener *p) override;
+    void display() override;
+    bool notifyCharacter(char c) override;
+    void notifyEsc() override;
+    void notifyTab() override;
+    void notifyDel() override;
+    void notifyEnter() override;
 
 private:
 
-  void goToMain();
+    void goToMain();
 };
 
 
