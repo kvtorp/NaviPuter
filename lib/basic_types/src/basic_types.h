@@ -6,6 +6,7 @@
 #define NAVIPUTER_BASIC_TYPES_H
 
 #include <stdint.h>
+#include <vector.h>
 
 // In files, strings must be fixed-length to enable fixed-length records
 // 16 is chosen because it fits the cardputer screen
@@ -22,10 +23,15 @@ typedef enum : uint8_t {
     PROVIDED
 } provenance_option;
 
+// A position on earth held both ways, kept in step by whoever sets it (see geodesy.h): geodetic latitude and
+// longitude, and the location, the earth-fixed geocentric unit vector pointing out the same surface point on the WGS84
+// ellipsoid. A location from an orthodromic calculation goes on to the next without a round trip through latitude and
+// longitude. A zero location points out no surface point: the position is not set
 typedef struct position_coords {
     // Degrees
     double latitude = 0;
     double longitude = 0;
+    Vector3D location = {};
 } position_coords;
 
 typedef struct position_p {

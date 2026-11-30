@@ -1,12 +1,17 @@
 #include "calculations.h"
-#include "positions.h"
 #include "angles.h"
+#include <geodesy.h>
+#include <persistence.h>
 
+
+course_offset_t CourseOffset;
 
 
 void LoxoCalculationBase::calculateLoxoCourseDist(bool verbose) {
-    bool originMissing = (Positions.origin.provenance == NOT_SET);
-    bool destinationMissing = (Positions.destination.provenance == NOT_SET);
+    const position_p origin = Persistence.getOrigin();
+    const position_p destination = Persistence.getDestination();
+    const bool originMissing = origin.provenance == NOT_SET;
+    const bool destinationMissing = destination.provenance == NOT_SET;
 
     if (originMissing && verbose) {
         screen.canvas->println("No Origin set");
@@ -20,51 +25,41 @@ void LoxoCalculationBase::calculateLoxoCourseDist(bool verbose) {
     }
 
     // User provided wins over calculated, speed wins over duration
-    bool hasSpeed = (Positions.speed.provenance == PROVIDED) && Positions.speed.value > 0;
-    bool hasDuration = (Positions.duration.provenance == PROVIDED) && Positions.duration.value > 0;
+    const scalar_p speed = Persistence.getSpeed();
+    const scalar_p duration = Persistence.getDuration();
+    bool hasSpeed = (speed.provenance == PROVIDED) && speed.value > 0;
+    bool hasDuration = (duration.provenance == PROVIDED) && duration.value > 0;
 
     if (!hasSpeed && !hasDuration) {
-        hasSpeed = (Positions.speed.provenance == CALCULATED) && Positions.speed.value > 0;
-        hasDuration = (Positions.duration.provenance == CALCULATED) && Positions.duration.value > 0;
+        hasSpeed = (speed.provenance == CALCULATED) && speed.value > 0;
+        hasDuration = (duration.provenance == CALCULATED) && duration.value > 0;
     }
 
     if (hasSpeed && hasDuration) {
         hasDuration = false;
     }
 
-    double averageLatitudeCosine = cos(
-        deg2rad((Positions.origin.position.latitude + Positions.destination.position.latitude) / 2));
-    double latitudeDistance = 60.0 * (Positions.destination.position.latitude - Positions.origin.position.latitude);
-    double deltaLongitude = Positions.destination.position.longitude - Positions.origin.position.longitude;
+    double course = 0;
+    double distance = 0;
+    loxodrome_course_distance(origin.position, destination.position, &course, &distance);
 
-    if (deltaLongitude > 180.0) {
-        deltaLongitude = deltaLongitude - 360.0;
-    }
-    if (deltaLongitude < -180.0) {
-        deltaLongitude = deltaLongitude + 360.0;
-    }
-
-    double longitudeDistance = 60 * averageLatitudeCosine * deltaLongitude;
-
-    Positions.distance.value = sqrt(latitudeDistance * latitudeDistance + longitudeDistance * longitudeDistance);
-    Positions.distance.provenance = CALCULATED;
-
-    Positions.setCalculatedCourse(crs_ang(rad2deg(atan2(latitudeDistance, longitudeDistance))));
+    Persistence.setDistance(distance, CALCULATED);
+    Persistence.setCourse(course, CALCULATED);
 
     if (verbose) {
         screen.canvas->print("Course: ");
-        screen.canvas->print(Positions.course.value, 1);
+        screen.canvas->print(course, 1);
         screen.canvas->println(" deg");
         screen.canvas->print("Distance: ");
-        screen.canvas->print(Positions.distance.value, 1);
+        screen.canvas->print(distance, 1);
         screen.canvas->println(" nm");
     }
 
     if (hasSpeed) {
-        Positions.duration.value = Positions.distance.value / Positions.speed.value;
-        Positions.duration.provenance = CALCULATED;
+        const double hoursUnderway = distance / speed.value;
+        Persistence.setDuration(hoursUnderway, CALCULATED);
 
-        double work = Positions.duration.value + (0.5 / 60);
+        double work = hoursUnderway + (0.5 / 60);
         int hours = work;
         work = work - hours;
         int minutes = 60 * work;
@@ -76,27 +71,35 @@ void LoxoCalculationBase::calculateLoxoCourseDist(bool verbose) {
     }
 
     if (hasDuration) {
-        Positions.speed.value = Positions.distance.value / Positions.duration.value;
-        Positions.speed.provenance = CALCULATED;
-
-        double work = Positions.speed.value + 0.05;
+        const double knots = distance / duration.value;
+        Persistence.setSpeed(knots, CALCULATED);
 
         if (verbose) {
             screen.canvas->print("Speed: ");
-            screen.printScalar(Positions.speed.value);
+            screen.printScalar(knots);
         }
     }
 
-    Positions.save();
+    const bool saved = save_persistence();
+
+    if (!saved && verbose) {
+        screen.canvas->println("Not saved");
+    }
 }
 
 
 void LoxoCalculationBase::calculateLoxoDest(bool verbose) {
-    bool originMissing = (Positions.origin.provenance == NOT_SET);
-    bool courseMissing = (Positions.course.provenance == NOT_SET);
-    bool distanceMissing = (Positions.distance.provenance == NOT_SET || Positions.distance.value == 0) && (
-                               Positions.speed.provenance == NOT_SET || Positions.speed.value == 0 || Positions.duration
-                               .provenance == NOT_SET || Positions.duration.value == 0);
+    const position_p origin = Persistence.getOrigin();
+    const scalar_p course = Persistence.getCourse();
+    const scalar_p speed = Persistence.getSpeed();
+    const scalar_p duration = Persistence.getDuration();
+    scalar_p distance = Persistence.getDistance();
+
+    const bool originMissing = origin.provenance == NOT_SET;
+    const bool courseMissing = course.provenance == NOT_SET;
+    const bool distanceMissing = (distance.provenance == NOT_SET || distance.value == 0) && (
+                                     speed.provenance == NOT_SET || speed.value == 0 ||
+                                     duration.provenance == NOT_SET || duration.value == 0);
 
     if (originMissing && verbose) {
         screen.canvas->println("No Origin set");
@@ -114,56 +117,81 @@ void LoxoCalculationBase::calculateLoxoDest(bool verbose) {
         return;
     }
 
-    double angle;
-    double latitudeDifference;
-    double longitudeDifference;
-    double averageLatitudeCosine;
-
-    if (Positions.distance.provenance == NOT_SET || Positions.distance.value == 0) {
-        Positions.distance.value = Positions.speed.value * Positions.duration.value;
-        Positions.distance.provenance = CALCULATED;
+    if (distance.provenance == NOT_SET || distance.value == 0) {
+        distance.value = speed.value * duration.value;
+        Persistence.setDistance(distance.value, CALCULATED);
     }
 
-    angle = deg2rad(crs_ang(Positions.course.value));
-    latitudeDifference = Positions.distance.value * sin(angle) / 60.0;
+    const position_coords destination = loxodrome_destination(origin.position, course.value, distance.value);
+    Persistence.setDestinationLatLon(destination.latitude, destination.longitude, CALCULATED);
 
-    Positions.destination.position.latitude = Positions.origin.position.latitude + latitudeDifference;
-    averageLatitudeCosine = cos(
-        deg2rad((Positions.origin.position.latitude + Positions.destination.position.latitude) / 2));
-
-    longitudeDifference = Positions.distance.value * cos(angle) / (60 * averageLatitudeCosine);
-    Positions.destination.position.longitude = Positions.origin.position.longitude + longitudeDifference;
-
-    Positions.save();
+    const bool saved = save_persistence();
 
     if (verbose) {
         screen.canvas->println("Destination:");
-        screen.printPosition(Positions.destination.position);
+        screen.printPosition(destination);
+    }
+
+    if (!saved && verbose) {
+        screen.canvas->println("Not saved");
     }
 }
 
 
 void LoxoCalculationBase::calculateCourseOffset(bool verbose) {
-    double courseOffset = rad2deg(asin(Positions.offsetDistance.value / Positions.distance.value));
+    const scalar_p course = Persistence.getCourse();
+    const scalar_p distance = Persistence.getDistance();
+
+    // Already inside the circle to stay out of: no course passes at that distance. The course
+    // just calculated heads straight for the destination, so it is cleared rather than left to steer
+    if (CourseOffset.distance.value >= distance.value) {
+        if (verbose) {
+            screen.canvas->println("ALREADY WITHIN");
+            screen.canvas->printf("%.1f nm of Destination\n", CourseOffset.distance.value);
+            screen.canvas->printf("Distance %.1f nm\n", distance.value);
+            screen.canvas->println("No course set");
+        }
+
+        Persistence.clearCourse();
+        CourseOffset = course_offset_t{};
+
+        const bool saved = save_persistence();
+
+        if (!saved && verbose) {
+            screen.canvas->println("Not saved");
+        }
+        return;
+    }
+
+    const double courseOffset = rad2deg(asin(CourseOffset.distance.value / distance.value));
+    const double newCourse = normalise_course(course.value + CourseOffset.direction.value * courseOffset);
 
     if (verbose) {
         screen.canvas->print("Base course: ");
-        screen.printScalar(Positions.course.value);
+        screen.printScalar(course.value);
         screen.canvas->println();
         screen.canvas->print("Course offset: ");
         screen.printScalar(courseOffset);
         screen.canvas->println();
     }
 
-    Positions.setCalculatedCourse(Positions.course.value + Positions.offsetDirection.value * courseOffset);
+    Persistence.setCourse(newCourse, CALCULATED);
 
     if (verbose) {
         screen.canvas->print("New course: ");
-        screen.printScalar(Positions.course.value);
+        screen.printScalar(newCourse);
     }
 
-    Positions.clearDestination();
-    Positions.save();
+    // The offset only shapes this course: once it is set, the next offset is asked for afresh
+    Persistence.clearDestination();
+    CourseOffset = course_offset_t{};
+
+    const bool saved = save_persistence();
+
+    if (!saved && verbose) {
+        screen.canvas->println();
+        screen.canvas->println("Not saved");
+    }
 }
 
 
@@ -197,114 +225,95 @@ void CourseOffsetCalculation::display() {
     screen.update();
 }
 
-void DisplayOrigin::display() {
-    switch (Positions.origin.provenance) {
+
+// Shows a position with its provenance, or that there is none
+static void show_position(KeyboardListener *parent, const position_p &place, const char *provided,
+                          const char *calculated, const char *none) {
+    switch (place.provenance) {
         case PROVIDED:
-            screen.message.setMessage("Origin");
-            screen.message.setPosition(&Positions.origin.position);
+            screen.message.setMessage(provided);
+            screen.message.setPosition(&place.position);
             break;
 
         case CALCULATED:
-            screen.message.setMessage("Calculated Origin");
-            screen.message.setPosition(&Positions.origin.position);
+            screen.message.setMessage(calculated);
+            screen.message.setPosition(&place.position);
             break;
 
         case NOT_SET:
-            screen.message.setMessage("No Origin");
+            screen.message.setMessage(none);
             break;
     }
 
-    screen.message.setParent(this->parent);
+    screen.message.setParent(parent);
     screen.message.display();
+}
+
+// Shows a scalar with its provenance, or that there is none
+static void show_scalar(KeyboardListener *parent, const scalar_p &scalar, const char *provided,
+                        const char *calculated, const char *none) {
+    switch (scalar.provenance) {
+        case PROVIDED:
+            screen.message.setMessage(provided);
+            screen.message.setScalar(&scalar.value);
+            break;
+
+        case CALCULATED:
+            screen.message.setMessage(calculated);
+            screen.message.setScalar(&scalar.value);
+            break;
+
+        case NOT_SET:
+            screen.message.setMessage(none);
+            break;
+    }
+
+    screen.message.setParent(parent);
+    screen.message.display();
+}
+
+// Saves a value cleared in the record, and says so
+static void show_cleared(KeyboardListener *parent, const char *cleared, const char *notSaved) {
+    const bool saved = save_persistence();
+
+    screen.message.setMessage(saved ? cleared : notSaved);
+    screen.message.setParent(parent);
+    screen.message.display();
+}
+
+
+void DisplayOrigin::display() {
+    show_position(parent, Persistence.getOrigin(), "Origin", "Calculated Origin", "No Origin");
 }
 
 void ClearOrigin::display() {
-    Positions.clearOrigin();
-    screen.message.setMessage("Cleared origin");
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    Persistence.clearOrigin();
+    show_cleared(parent, "Cleared origin", "Cleared origin\nnot saved");
 }
 
 void DisplayDestination::display() {
-    switch (Positions.destination.provenance) {
-        case PROVIDED:
-            screen.message.setMessage("Destination");
-            screen.message.setPosition(&Positions.destination.position);
-            break;
-
-        case CALCULATED:
-            screen.message.setMessage("Calculated Destination");
-            screen.message.setPosition(&Positions.destination.position);
-            break;
-
-        case NOT_SET:
-            screen.message.setMessage("No Destination");
-            break;
-    }
-
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    show_position(parent, Persistence.getDestination(), "Destination", "Calculated Destination", "No Destination");
 }
 
 void ClearDestination::display() {
-    Positions.clearDestination();
-    screen.message.setMessage("Cleared destination");
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    Persistence.clearDestination();
+    show_cleared(parent, "Cleared destination", "Cleared destination\nnot saved");
 }
 
 void DisplayCourse::display() {
-    switch (Positions.course.provenance) {
-        case PROVIDED:
-            screen.message.setMessage("Course");
-            screen.message.setScalar(&Positions.course.value);
-            break;
-
-        case CALCULATED:
-            screen.message.setMessage("Calculated Course");
-            screen.message.setScalar(&Positions.course.value);
-            break;
-
-        case NOT_SET:
-            screen.message.setMessage("No Course");
-            break;
-    }
-
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    show_scalar(parent, Persistence.getCourse(), "Course", "Calculated Course", "No Course");
 }
 
 void ClearCourse::display() {
-    Positions.clearCourse();
-    screen.message.setMessage("Cleared course");
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    Persistence.clearCourse();
+    show_cleared(parent, "Cleared course", "Cleared course\nnot saved");
 }
 
 void DisplayDistance::display() {
-    switch (Positions.distance.provenance) {
-        case PROVIDED:
-            screen.message.setMessage("Distance");
-            screen.message.setScalar(&Positions.distance.value);
-            break;
-
-        case CALCULATED:
-            screen.message.setMessage("Calculated Distance");
-            screen.message.setScalar(&Positions.distance.value);
-            break;
-
-        case NOT_SET:
-            screen.message.setMessage("No Distance");
-            break;
-    }
-
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    show_scalar(parent, Persistence.getDistance(), "Distance", "Calculated Distance", "No Distance");
 }
 
 void ClearDistance::display() {
-    Positions.clearDistance();
-    screen.message.setMessage("Cleared distance");
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    Persistence.clearDistance();
+    show_cleared(parent, "Cleared distance", "Cleared distance\nnot saved");
 }

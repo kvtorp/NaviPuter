@@ -86,8 +86,10 @@ public:
 
     void setMessage(const char *msg);
 
+    // Copied, so it may be a temporary; nullptr shows none
     void setPosition(const position_coords *pos);
 
+    // Copied, so it may be a temporary; nullptr shows none
     void setScalar(const double *scalar);
 
     void setDate(timepoint_t d);
@@ -110,8 +112,10 @@ public:
 
 private:
     const char *message = nullptr;
-    const position_coords *positionToPrint = nullptr;
-    const double *scalarToPrint = nullptr;
+    position_coords positionToPrint{};
+    bool printPosition = false;
+    double scalarToPrint = 0;
+    bool printScalar = false;
     timepoint_t timepoint{};
     bool printTime = false;
     bool printDate = false;

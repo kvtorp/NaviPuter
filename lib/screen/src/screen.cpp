@@ -460,11 +460,13 @@ void Message::setMessage(const char *msg) {
 }
 
 void Message::setPosition(const position_coords *pos) {
-    positionToPrint = pos;
+    printPosition = pos != nullptr;
+    positionToPrint = printPosition ? *pos : position_coords{};
 }
 
 void Message::setScalar(const double *scalar) {
-    scalarToPrint = scalar;
+    printScalar = scalar != nullptr;
+    scalarToPrint = printScalar ? *scalar : 0;
 }
 
 void Message::setDate(timepoint_t d) {
@@ -488,8 +490,8 @@ void Message::display() {
 
     screen.clearScreen();
     screen.canvas->println(message);
-    if (positionToPrint) screen.printPosition(*positionToPrint);
-    if (scalarToPrint) screen.printScalar(*scalarToPrint);
+    if (printPosition) screen.printPosition(positionToPrint);
+    if (printScalar) screen.printScalar(scalarToPrint);
     if (printDate) {
         screen.canvas->print(timepoint.year);
         screen.canvas->print("-");
@@ -522,8 +524,8 @@ void Message::display() {
 
     screen.update();
 
-    positionToPrint = nullptr;
-    scalarToPrint = nullptr;
+    printPosition = false;
+    printScalar = false;
     printTime = false;
     printDate = false;
 }

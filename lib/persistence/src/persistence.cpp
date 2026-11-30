@@ -6,6 +6,14 @@
 
 PersistenceRecord Persistence = PersistenceRecord();
 
+// A new record with the defaults, not yet saved. All zero is the rest: no positions, nothing set
+static void set_defaults() {
+    Persistence.reset();
+    Persistence.setYear(0);
+    Persistence.setHeightOfEye(0);
+    Persistence.setShapeRatioThreshold(DEFAULT_SHAPE_RATIO_THRESHOLD);
+}
+
 void setup_persistence() {
     PersistenceHeader header = PersistenceHeader();
 
@@ -17,6 +25,8 @@ void setup_persistence() {
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0123", "Failed to open persistence file for RW");
+        // Kept in memory only, so that the values can still be used until a restart
+        set_defaults();
         return;
     }
 
@@ -31,10 +41,7 @@ void setup_persistence() {
         header.setVersion();
         header.saveHeader();
 
-        Persistence.reset();
-        Persistence.setYear(0);
-        Persistence.setHeightOfEye(0);
-        Persistence.setShapeRatioThreshold(DEFAULT_SHAPE_RATIO_THRESHOLD);
+        set_defaults();
         Persistence.saveRecord();
     }
 
@@ -44,4 +51,15 @@ void setup_persistence() {
     if (Persistence.getState() != RecordState::Synced) {
         LOG_ERROR("ER0125", "Persistence record not OK");
     }
+}
+
+bool save_persistence() {
+    Persistence.saveRecord();
+
+    if (Persistence.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0126", "Persistence record could not be saved, the change is lost on restart");
+        return false;
+    }
+
+    return true;
 }

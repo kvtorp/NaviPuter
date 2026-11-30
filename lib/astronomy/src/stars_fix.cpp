@@ -32,9 +32,6 @@
  * The intercept list holds the step 0 intercepts, the pool in use. The fix list holds every estimate.
  */
 
-// 1 nm is 1 minute of arc on the unit sphere
-static constexpr double NM_TO_RADIANS = M_PI / (180.0 * 60.0);
-
 static constexpr double COARSE_RADIUS = 1000.0; // nm
 static constexpr double CONVERGENCE_TOLERANCE = 0.01; // nm
 // A movement larger than the one before, but below this, is the precision of the sights reached: a fix. Above it,
@@ -89,7 +86,7 @@ static double square(const double value) {
  * need no square root. At the distances that matter, chord and arc are the same, so radii are converted as arcs.
  */
 static double radius_squared(const double nm) {
-    return square(nm * NM_TO_RADIANS);
+    return square(nm * RADIANS_PER_NM);
 }
 
 static double distance_squared(const Vector3D &a, const Vector3D &b) {
@@ -98,33 +95,14 @@ static double distance_squared(const Vector3D &a, const Vector3D &b) {
 }
 
 static double squared_to_nm(const double distanceSquared) {
-    return sqrt(distanceSquared) / NM_TO_RADIANS;
+    return sqrt(distanceSquared) / RADIANS_PER_NM;
 }
 
 // The great circle distance of a squared chord, for figures shown to the navigator: half the chord is the sine of
 // half the angle
 static double squared_to_arc_nm(const double distanceSquared) {
     const double half_chord = sqrt(distanceSquared) / 2;
-    return 2 * atan2(half_chord, sqrt(std::max(0.0, 1 - square(half_chord)))) / NM_TO_RADIANS;
-}
-
-// Great circle distance in nm; atan2 keeps its precision at small angles
-static double distance_nm(const Vector3D &a, const Vector3D &b) {
-    return atan2(norm(cross(a, b)), dot(a, b)) / NM_TO_RADIANS;
-}
-
-// Geodetic latitude and longitude, in degrees, of the surface point at an Earth-fixed geocentric location
-static position_coords location_to_geodetic(const Vector3D &location) {
-    const double horizontal = sqrt(location.x * location.x + location.y * location.y);
-    // On the ellipsoid, tan(geodetic) = tan(geocentric) / (1 - f)^2
-    const double geodetic_latitude =
-        atan2(location.z, (1 - WGS84_FLATTENING) * (1 - WGS84_FLATTENING) * horizontal);
-
-    position_coords result;
-    result.latitude = rad2deg(geodetic_latitude);
-    result.longitude = rad2deg(atan2(location.y, location.x));
-
-    return result;
+    return 2 * atan2(half_chord, sqrt(std::max(0.0, 1 - square(half_chord)))) / RADIANS_PER_NM;
 }
 
 static void *allocate(const size_t bytes, const char *what) {
@@ -256,7 +234,7 @@ static void log_intercept(const intercept_t &intercept) {
     const Vector3D &location = intercept.location;
     const double horizontal = sqrt(location.x * location.x + location.y * location.y);
     const double geocentric_latitude = atan2(location.z, horizontal);
-    const position_coords geodetic = location_to_geodetic(location);
+    const position_coords geodetic = position_at_location(location);
 
     LOG_STATUS("Intercept %u, observations %lu and %lu: latitude %.6f geodetic, %.6f geocentric, longitude %.6f",
                (unsigned) intercept.number, (unsigned long) (sights[intercept.left].number + 1),
@@ -425,7 +403,7 @@ static Vector3D select_pool(fix_result_t *result) {
     drop_far_twins(pool_mean(&withTwins));
 
     const Vector3D estimate = pool_mean(&result->poolCount);
-    const position_coords geodetic = location_to_geodetic(estimate);
+    const position_coords geodetic = position_at_location(estimate);
 
     LOG_STATUS("Intercept %lu has most pairs within %.0f nm, pool %lu of %lu; mean latitude %.6f geodetic, "
                "longitude %.6f", (unsigned long) best, COARSE_RADIUS, (unsigned long) result->poolCount,
@@ -677,8 +655,8 @@ static bool wrap_iterate(Vector3D *estimate, fix_result_t *result) {
         double quartile = 0;
         const uint32_t centre = find_most_central(&median, &quartile);
         const Vector3D next = average_selection(centre, std::max(median, floor_squared), &result->selectedCount);
-        const double movement = distance_nm(*estimate, next);
-        const position_coords geodetic = location_to_geodetic(next);
+        const double movement = great_circle_nm(*estimate, next);
+        const position_coords geodetic = position_at_location(next);
 
         result->iterations = iteration;
 
@@ -879,8 +857,7 @@ static bool wrap_calculate_fix(const double shapeRatioThreshold, fix_result_t *r
         return false;
     }
 
-    result->position = location_to_geodetic(estimate);
-    result->location = estimate;
+    result->position = position_at_location(estimate);
 
     return true;
 }
@@ -925,7 +902,7 @@ static result_observation_t describe_observation(const uint32_t number, observat
 
     // Inaccurate sights were left at the earlier location; all are reduced at the fix itself
     observation->state = observation_t::COMPLETE;
-    const bool reduced = reduce_at_location(observation, result.location);
+    const bool reduced = reduce_at_location(observation, result.position.location);
 
     if (!reduced) {
         LOG_ERROR("ER0458", "Observation %lu could not be reduced at the fix for the result log",
@@ -936,14 +913,14 @@ static result_observation_t describe_observation(const uint32_t number, observat
     const almanac_t &almanac = observation->step1.almanac;
     const Vector3D &ofDate = almanac.step10.directionOfDate;
     const Vector3D &ground = almanac.step11.groundLocation;
-    const double computed_zenith_angle = atan2(norm(cross(result.location, ground)), dot(result.location, ground));
+    const double computed_zenith_angle = atan2(norm(cross(result.position.location, ground)), dot(result.position.location, ground));
 
     entry.observedAltitude = observation->step6.geocentricAltitude;
     entry.azimuth = almanac.step0.trueAzimuth;
     entry.rightAscension = wrap_angle(atan2(ofDate.y, ofDate.x));
     entry.declination = atan2(ofDate.z, sqrt(ofDate.x * ofDate.x + ofDate.y * ofDate.y));
     entry.greenwichHourAngle = wrap_angle(-atan2(ground.y, ground.x));
-    entry.residual = (computed_zenith_angle - observation->step7.zenithAngle) / NM_TO_RADIANS;
+    entry.residual = (computed_zenith_angle - observation->step7.zenithAngle) / RADIANS_PER_NM;
 
     LOG_STATUS("Observation %lu, %s, %s: azimuth %.1f, sight %.4f, geocentric altitude %.4f, residual %+.2f nm",
                (unsigned long) (number + 1), name, verdict, rad2deg(entry.azimuth), rad2deg(entry.rawSight),

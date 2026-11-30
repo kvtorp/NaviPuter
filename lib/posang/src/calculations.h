@@ -2,6 +2,17 @@
 #define NAVI_CALCULATIONS_H
 
 #include <screen.h>
+#include <basic_types.h>
+
+
+// The distance and side to pass the destination by, for the course offset calculation. Kept in memory only, not in
+// the persistence record
+typedef struct course_offset_t {
+    scalar_p distance;  // nm
+    int_p direction;    // 1 passes by starboard, -1 by port
+} course_offset_t;
+
+extern course_offset_t CourseOffset;
 
 
 class LoxoCalculationBase : public CalculationBase {

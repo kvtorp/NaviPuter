@@ -644,9 +644,9 @@ public:
         updateByte(13, fix.legendary ? 1 : 0);
         updateDouble(14, fix.position.latitude);
         updateDouble(22, fix.position.longitude);
-        updateDouble(30, fix.location.x);
-        updateDouble(38, fix.location.y);
-        updateDouble(46, fix.location.z);
+        updateDouble(30, fix.position.location.x);
+        updateDouble(38, fix.position.location.y);
+        updateDouble(46, fix.position.location.z);
         updateDouble(54, fix.cep50);
         updateDouble(62, fix.cep75);
         updateDouble(70, fix.shapeRatio);
@@ -679,7 +679,7 @@ public:
         fix->legendary = getByte(13) != 0;
         fix->position.latitude = getDouble(14);
         fix->position.longitude = getDouble(22);
-        fix->location = { .x = getDouble(30), .y = getDouble(38), .z = getDouble(46) };
+        fix->position.location = { .x = getDouble(30), .y = getDouble(38), .z = getDouble(46) };
         fix->cep50 = getDouble(54);
         fix->cep75 = getDouble(62);
         fix->shapeRatio = getDouble(70);

@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <unistd.h>
 #include <basic_types.h>
+#include <geodesy.h>
 #include <logging.h>
 
 static const char *PERSISTENCE_FILE PROGMEM = "/sd/navi/persist.bin";
@@ -386,8 +387,9 @@ public:
     uint16_t getVersion() const {
         return getShort(1);
     }
+    // 2: origin and destination with their locations
     void setVersion() {
-        updateShort(1, 1);
+        updateShort(1, 2);
     }
 
     void saveHeader() {
@@ -410,16 +412,18 @@ public:
  * Origin
  * Longitude 8 bytes
  * Latitude 8 bytes
+ * Location x, y, z 8 bytes each, earth-fixed geocentric
  * Provenance 1 byte
  * Destination
  * Longitude 8 bytes
  * Latitude 8 bytes
+ * Location x, y, z 8 bytes each, earth-fixed geocentric
  * Provenance 1 byte
-* Course 8 bytes
+ * Course 8 bytes
  * Provenance 1 byte
-* Distance 8 bytes
+ * Distance 8 bytes
  * Provenance 1 byte
-* Speed 8 bytes
+ * Speed 8 bytes
  * Provenance 1 byte
  * Duration 8 bytes
  * Provenance 1 byte
@@ -437,7 +441,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<103, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<151, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -487,150 +491,164 @@ public:
         updateByte(6, day);
     }
 
-/**
- * Loxodromic data
- * Origin
- * Longitude 8 bytes
- * Latitude 8 bytes
- * Provenance 1 byte
- * Destination
- * Longitude 8 bytes
- * Latitude 8 bytes
- * Provenance 1 byte
- * */
+    /*
+     * Loxodromic data
+     * The record is where these are kept: they are read from it when needed, and the record is saved with
+     * save_persistence() after a change. A position is kept both ways, latitude and longitude and the location, and
+     * reads back exactly as it was set: a setter takes one way and computes the other.
+     */
 
-    double getOriginLongitude() const {
-        return getDouble(7);
+    position_p getOrigin() const {
+        return getPlace(ORIGIN);
     }
-    void setOriginLongitude(double lon) {
-        updateDouble(7, lon);
+    void setOriginLatLon(const double latitude, const double longitude, const provenance_option provenance) {
+        setPlace(ORIGIN, position_at_lat_lon(latitude, longitude), provenance);
     }
-    double getOriginLatitude() const {
-        return getDouble(15);
+    void setOriginLocation(const Vector3D &location, const provenance_option provenance) {
+        setPlace(ORIGIN, position_at_location(location), provenance);
     }
-    void setOriginLatitude(double lat) {
-        updateDouble(15, lat);
-    }
-    provenance_option getOriginProvenance() const {
-        return provenance_option(getByte(23));
-    }
-    void setOriginProvenance(provenance_option provenance) {
-        updateByte(23, provenance);
+    void clearOrigin() {
+        setPlace(ORIGIN, position_coords{}, NOT_SET);
     }
 
-    double getDestinationLongitude() const {
-        return getDouble(24);
+    position_p getDestination() const {
+        return getPlace(DESTINATION);
     }
-    void setDestinationLongitude(double lon) {
-        updateDouble(24, lon);
+    void setDestinationLatLon(const double latitude, const double longitude, const provenance_option provenance) {
+        setPlace(DESTINATION, position_at_lat_lon(latitude, longitude), provenance);
     }
-    double getDestinationLatitude() const {
-        return getDouble(32);
+    void setDestinationLocation(const Vector3D &location, const provenance_option provenance) {
+        setPlace(DESTINATION, position_at_location(location), provenance);
     }
-    void setDestinationLatitude(double lat) {
-        updateDouble(32, lat);
-    }
-    provenance_option getDestinationProvenance() const {
-        return provenance_option(getByte(40));
-    }
-    void setDestinationProvenance(provenance_option provenance) {
-        updateByte(40, provenance);
+    void clearDestination() {
+        setPlace(DESTINATION, position_coords{}, NOT_SET);
     }
 
-    /**
-     * Course 8 bytes
-     * Provenance 1 byte
-     * Distance 8 bytes
-     * Provenance 1 byte
-     * Speed 8 bytes
-     * Provenance 1 byte
-     * Duration 8 bytes
-     * Provenance 1 byte
-     * Odometer 8 bytes
-     **/
-
-    double getCourse() const {
-        return getDouble(41);
+    // Degrees, kept in [0, 360)
+    scalar_p getCourse() const {
+        return getScalar(COURSE);
     }
-    void setCourse(double course) {
-        updateDouble(41, course);
+    void setCourse(const double course, const provenance_option provenance) {
+        setScalar(COURSE, normalise_course(course), provenance);
     }
-    provenance_option getCourseProvenance() const {
-        return provenance_option(getByte(49));
-    }
-    void setCourseProvenance(provenance_option provenance) {
-        updateByte(49, provenance);
+    void clearCourse() {
+        setScalar(COURSE, 0, NOT_SET);
     }
 
-    double getDistance() const {
-        return getDouble(50);
+    // nm
+    scalar_p getDistance() const {
+        return getScalar(DISTANCE);
     }
-    void setDistance(double distance) {
-        updateDouble(50, distance);
+    void setDistance(const double distance, const provenance_option provenance) {
+        setScalar(DISTANCE, distance, provenance);
     }
-    provenance_option getDistanceProvenance() const {
-        return provenance_option(getByte(58));
-    }
-    void setDistanceProvenance(provenance_option provenance) {
-        updateByte(58, provenance);
+    void clearDistance() {
+        setScalar(DISTANCE, 0, NOT_SET);
     }
 
-    double getSpeed() const {
-        return getDouble(59);
+    // Knots
+    scalar_p getSpeed() const {
+        return getScalar(SPEED);
     }
-    void setSpeed(double speed) {
-        updateDouble(59, speed);
+    void setSpeed(const double speed, const provenance_option provenance) {
+        setScalar(SPEED, speed, provenance);
     }
-    provenance_option getSpeedProvenance() const {
-        return provenance_option(getByte(67));
-    }
-    void setSpeedProvenance(provenance_option provenance) {
-        updateByte(67, provenance);
+    void clearSpeed() {
+        setScalar(SPEED, 0, NOT_SET);
     }
 
-    double getDuration() const {
-        return getDouble(68);
+    // Hours
+    scalar_p getDuration() const {
+        return getScalar(DURATION);
     }
-    void setDuration(double duration) {
-        updateDouble(68, duration);
+    void setDuration(const double duration, const provenance_option provenance) {
+        setScalar(DURATION, duration, provenance);
     }
-    provenance_option getDurationProvenance() const {
-        return provenance_option(getByte(76));
-    }
-    void setDurationProvenance(provenance_option provenance) {
-        updateByte(76, provenance);
+    void clearDuration() {
+        setScalar(DURATION, 0, NOT_SET);
     }
 
     double getOdometer() const {
-        return getDouble(77);
+        return getDouble(125);
     }
     void setOdometer(double odo) {
-        updateDouble(77, odo);
+        updateDouble(125, odo);
     }
 
     // Settings
 
     double getHeightOfEye() const {
-        return getDouble(85);
+        return getDouble(133);
     }
     void setHeightOfEye(double meters) {
-        updateDouble(85, meters);
+        updateDouble(133, meters);
     }
 
     double getShapeRatioThreshold() const {
-        return getDouble(93);
+        return getDouble(141);
     }
     void setShapeRatioThreshold(double ratio) {
-        updateDouble(93, ratio);
+        updateDouble(141, ratio);
     }
 
 
 protected:
 
     uint32_t getIndex() override { return 0; }
+
+private:
+
+    // Offsets of the origin and destination, and of the fields within each: longitude, latitude, location, provenance
+    static constexpr size_t ORIGIN = 7;
+    static constexpr size_t DESTINATION = 48;
+    static constexpr size_t PLACE_LONGITUDE = 0;
+    static constexpr size_t PLACE_LATITUDE = 8;
+    static constexpr size_t PLACE_LOCATION = 16;
+    static constexpr size_t PLACE_PROVENANCE = 40;
+
+    // Offsets of the scalars with a provenance, each a value and its provenance
+    static constexpr size_t COURSE = 89;
+    static constexpr size_t DISTANCE = 98;
+    static constexpr size_t SPEED = 107;
+    static constexpr size_t DURATION = 116;
+    static constexpr size_t SCALAR_PROVENANCE = 8;
+
+    position_p getPlace(const size_t offset) const {
+        position_p place;
+        place.position.longitude = getDouble(offset + PLACE_LONGITUDE);
+        place.position.latitude = getDouble(offset + PLACE_LATITUDE);
+        place.position.location = getField<Vector3D>(offset + PLACE_LOCATION);
+        place.provenance = provenance_option(getByte(offset + PLACE_PROVENANCE));
+
+        return place;
+    }
+
+    void setPlace(const size_t offset, const position_coords &position, const provenance_option provenance) {
+        updateDouble(offset + PLACE_LONGITUDE, position.longitude);
+        updateDouble(offset + PLACE_LATITUDE, position.latitude);
+        updateField<Vector3D>(offset + PLACE_LOCATION, position.location);
+        updateByte(offset + PLACE_PROVENANCE, provenance);
+    }
+
+    scalar_p getScalar(const size_t offset) const {
+        scalar_p scalar;
+        scalar.value = getDouble(offset);
+        scalar.provenance = provenance_option(getByte(offset + SCALAR_PROVENANCE));
+
+        return scalar;
+    }
+
+    void setScalar(const size_t offset, const double value, const provenance_option provenance) {
+        updateDouble(offset, value);
+        updateByte(offset + SCALAR_PROVENANCE, provenance);
+    }
 };
 
 void setup_persistence();
+
+// Saves the record after its setters have changed it. False if it could not be saved: the change then holds until a
+// restart
+bool save_persistence();
 
 extern PersistenceRecord Persistence;
 

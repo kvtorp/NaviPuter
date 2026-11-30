@@ -7,7 +7,6 @@
 #include <stars_fix.h>
 #include <stars_ui.h>
 #include <angles.h>
-#include <positions.h>
 #include <persistence.h>
 #include <logging.h>
 
@@ -789,8 +788,10 @@ void CalculateIntercepts::display() {
 
     wrapCalculate();
 
+    const position_p origin = Persistence.getOrigin();
+
     screen.message.setMessage(resultMessage);
-    screen.message.setPosition(originSet ? &Positions.origin.position : nullptr);
+    screen.message.setPosition(originSet ? &origin.position : nullptr);
     screen.message.setParent(this->parent);
     screen.message.display();
 }
@@ -845,17 +846,15 @@ void CalculateIntercepts::wrapCalculate() {
     const size_t length = strlen(resultMessage);
     originSet = true;
 
-    if (result.outcome == fix_result_t::DIVERGED) {
-        // Not to be taken over a provided position
-        Positions.setCalculatedOrigin(result.position);
-        snprintf(resultMessage + length, sizeof(resultMessage) - length, "\nOrigin calculated%s",
-                 result.logged ? "" : "\nResult not logged");
-        return;
-    }
+    // A converged fix is taken as provided: it takes precedence over any calculated value
+    const bool converged = result.outcome == fix_result_t::CONVERGED;
+    Persistence.setOriginLocation(result.position.location, converged ? PROVIDED : CALCULATED);
+    const bool saved = save_persistence();
 
-    // A converged fix takes precedence over any calculated value
-    Positions.setOrigin(result.position);
-    snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s", result.logged ? "" : "\nResult not logged");
+    snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s%s%s",
+             converged ? "" : "\nOrigin calculated",
+             saved ? "" : "\nOrigin not saved",
+             result.logged ? "" : "\nResult not logged");
 }
 
 
@@ -1106,14 +1105,14 @@ void PlotResult::drawRings(const int32_t centreX, const int32_t centreY, const d
  */
 const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t centreY, const double scale,
                                        const bool participating) {
-    constexpr double NM_PER_RADIAN = 180.0 * 60.0 / M_PI;
-    const Vector3D &fix = result.fix.location;
-    const Vector3D pole = { .x = 0, .y = 0, .z = 1 };
-    const Vector3D east_raw = cross(pole, fix);
+    const Vector3D &fix = result.fix.position.location;
+    Vector3D north = {};
+    Vector3D east = {};
+    const bool axesFound = horizon_axes(fix, &north, &east);
 
     // At a pole any direction is south; east is then taken along the y axis
-    const Vector3D east = norm(east_raw) < 1e-12 ? Vector3D{ .x = 0, .y = 1, .z = 0 } : unit(east_raw);
-    const Vector3D north = cross(fix, east);
+    east = axesFound ? east : Vector3D{ .x = 0, .y = 1, .z = 0 };
+    north = axesFound ? north : cross(fix, east);
     const uint16_t colour = participating ? PLOT_SELECTED_COLOUR : PLOT_INTERCEPT_COLOUR;
 
     for (uint32_t i = 0; i < result.interceptCount; i++) {

@@ -349,12 +349,7 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocat
     }
 
     const Vector3D location = observerLocation / length;
-    const double a = WGS84_EQUATORIAL_RADIUS;
-    const double b = WGS84_POLAR_RADIUS;
-    const double radius = a * b / sqrt(b * b * (location.x * location.x + location.y * location.y) +
-                                       a * a * location.z * location.z);
-
-    const Vector3D surface_point = radius * location;
+    const Vector3D surface_point = ellipsoid_surface_point(location);
 
     const double cos_gast = cos(almanac->step0.angleGAST);
     const double sin_gast = sin(almanac->step0.angleGAST);
@@ -369,28 +364,21 @@ bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocat
         surface_point_of_date.y * almanac->step0.equatorYAxis +
         surface_point_of_date.z * almanac->step0.celestialPoleZAxis;
 
-    const Vector3D geodetic_location = unit(Vector3D{
-        .x = surface_point.x / (a * a),
-        .y = surface_point.y / (a * a),
-        .z = surface_point.z / (b * b)
-    });
+    const Vector3D geodetic_location = ellipsoid_normal(surface_point);
 
     // atan2 keeps precision for these small angles
     almanac->step0.geodeticLocation = geodetic_location;
     almanac->step0.verticalDeflection =
         atan2(norm(cross(geodetic_location, location)), dot(geodetic_location, location));
 
-    const Vector3D pole = { .x = 0, .y = 0, .z = 1 };
-    const Vector3D north_raw = pole - dot(pole, geodetic_location) * geodetic_location;
-    const double north_length = norm(north_raw);
+    Vector3D north = {};
+    Vector3D east = {};
+    const bool axesFound = horizon_axes(geodetic_location, &north, &east);
 
-    if (north_length < 1e-12) {
+    if (!axesFound) {
         almanac->step0.trueAzimuth = NAN;
         return true;
     }
-
-    const Vector3D north = north_raw / north_length;
-    const Vector3D east = cross(north, geodetic_location);
 
     const Vector3D &direction = almanac->step11.groundLocation;
     double azimuth = atan2(dot(direction, east), dot(direction, north));

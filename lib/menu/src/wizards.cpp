@@ -1,6 +1,5 @@
 #include "wizards.h"
 #include <calculations.h>
-#include <positions.h>
 #include <persistence.h>
 #include <logging.h>
 
@@ -60,14 +59,13 @@ void PointWizard::display() {
 
 // Origin
 void OriginPointWizard::done() {
-  position_coords origin;
+  Persistence.setOriginLatLon(latIn->latitude, lonIn->longitude, PROVIDED);
 
-  origin.latitude = latIn->latitude;
-  origin.longitude = lonIn->longitude;
-  Positions.setOrigin(origin);
+  const bool saved = save_persistence();
+  const position_p origin = Persistence.getOrigin();
 
-  screen.message.setMessage("Origin set");
-  screen.message.setPosition(&Positions.origin.position);
+  screen.message.setMessage(saved ? "Origin set" : "Origin set\nnot saved");
+  screen.message.setPosition(&origin.position);
   screen.message.setParent(parent);
   screen.message.display();
 }
@@ -75,14 +73,13 @@ void OriginPointWizard::done() {
 
 // Destination
 void DestinationPointWizard::done() {
-  position_coords destination;
+  Persistence.setDestinationLatLon(latIn->latitude, lonIn->longitude, PROVIDED);
 
-  destination.latitude = latIn->latitude;
-  destination.longitude = lonIn->longitude;
-  Positions.setDestination(destination);
+  const bool saved = save_persistence();
+  const position_p destination = Persistence.getDestination();
 
-  screen.message.setMessage("Destination set");
-  screen.message.setPosition(&Positions.destination.position);
+  screen.message.setMessage(saved ? "Destination set" : "Destination set\nnot saved");
+  screen.message.setPosition(&destination.position);
   screen.message.setParent(parent);
   screen.message.display();
 }
@@ -122,7 +119,8 @@ void CourseWizard::display() {
 void CourseWizard::done() {
   input = keys.getInputAsDouble();
   keys.clearPrompt();
-  Positions.setCourse(input);
+  Persistence.setCourse(input, PROVIDED);
+  save_persistence();
 
   parent->display();
 }
@@ -140,7 +138,8 @@ void DistanceWizard::display() {
 void DistanceWizard::done() {
   input = keys.getInputAsDouble();
   keys.clearPrompt();
-  Positions.setDistance(input);
+  Persistence.setDistance(input, PROVIDED);
+  save_persistence();
 
   parent->display();
 }
@@ -154,23 +153,6 @@ static void show_setting(KeyboardListener *parent, const char *message) {
   screen.message.setPosition(nullptr);
   screen.message.setParent(parent);
   screen.message.display();
-}
-
-// Saves the record a setter has changed; false if the persistence file is not available
-static bool save_setting() {
-  if (Persistence.getState() != RecordState::Synced) {
-    LOG_ERROR("ER0601", "Persistence record not available, setting not saved");
-    return false;
-  }
-
-  Persistence.saveRecord();
-
-  if (Persistence.getState() != RecordState::Synced) {
-    LOG_ERROR("ER0602", "Persistence record could not be saved, setting lost on restart");
-    return false;
-  }
-
-  return true;
 }
 
 void HeightOfEyeWizard::display() {
@@ -196,7 +178,7 @@ void HeightOfEyeWizard::done() {
   Persistence.setHeightOfEye(input);
   LOG_STATUS("Height of eye set to %.2f m", input);
 
-  const bool saved = save_setting();
+  const bool saved = save_persistence();
   show_setting(parent, saved ? "Height of eye set" : "Height of eye\nnot saved");
 }
 
@@ -225,7 +207,7 @@ void ShapeRatioWizard::done() {
   Persistence.setShapeRatioThreshold(input);
   LOG_STATUS("Shape ratio threshold set to %.3f", input);
 
-  const bool saved = save_setting();
+  const bool saved = save_persistence();
   show_setting(parent, saved ? "Shape ratio set" : "Shape ratio\nnot saved");
 }
 
@@ -243,7 +225,8 @@ void OffsetDistanceWizard::display() {
 void OffsetDistanceWizard::done() {
   input = keys.getInputAsDouble();
   keys.clearPrompt();
-  Positions.setOffsetDistance(input);
+  CourseOffset.distance.value = input;
+  CourseOffset.distance.provenance = PROVIDED;
 
   parent->display();
 }
@@ -263,12 +246,14 @@ void OffsetDirectionWizard::display() {
 bool OffsetDirectionWizard::notifyCharacter(const char c) {
   switch (c) {
     case '0':
-      Positions.setOffsetDirection(1);
+      CourseOffset.direction.value = 1;
+      CourseOffset.direction.provenance = PROVIDED;
       parent->display();
       break;
 
     case '1':
-      Positions.setOffsetDirection(-1);
+      CourseOffset.direction.value = -1;
+      CourseOffset.direction.provenance = PROVIDED;
       parent->display();
       break;
   }
@@ -288,35 +273,34 @@ void OffsetDirectionWizard::notifyEnter() {}
 
 
 CourseOffsetCalculationWizard::CourseOffsetCalculationWizard(): WizardBase("Calculate Offset") {
-  Positions.clearOffsetDistance();
-  Positions.clearOffsetDirection();
+  CourseOffset = course_offset_t{};
 }
 
 void CourseOffsetCalculationWizard::display() {
   KeyboardListener *wizard = nullptr;
 
-  if (Positions.origin.provenance == NOT_SET) {
+  if (Persistence.getOrigin().provenance == NOT_SET) {
     wizard = new OriginPointWizard();
     wizard->setParent(this);
     wizard->display();
     return;
   }
 
-  if (Positions.destination.provenance == NOT_SET) {
+  if (Persistence.getDestination().provenance == NOT_SET) {
     wizard = new DestinationPointWizard();
     wizard->setParent(this);
     wizard->display();
     return;
   }
 
-  if (Positions.offsetDistance.provenance == NOT_SET) {
+  if (CourseOffset.distance.provenance == NOT_SET) {
     wizard = new OffsetDistanceWizard();
     wizard->setParent(this);
     wizard->display();
     return;
   }
 
-  if (Positions.offsetDirection.provenance == NOT_SET) {
+  if (CourseOffset.direction.provenance == NOT_SET) {
     wizard = new OffsetDirectionWizard();
     wizard->setParent(this);
     wizard->display();

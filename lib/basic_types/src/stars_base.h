@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <basic_types.h>
 #include <vector.h>
+#include <geodesy.h>
 
 constexpr uint8_t STAR_BIT = 128;
 constexpr uint8_t STAR_INVALID = 255;
@@ -34,10 +35,6 @@ constexpr uint8_t SOLAR_INDEX(const uint8_t id) { return IS_SOLAR(id) ? id : SOL
 static constexpr uint32_t J2000 = 2451545; // Julian days until 2000-01-01 12:00:00 UTC
 constexpr double LIGHTSPEED = 299792.458; // km/s
 constexpr int CHEBYSHEV_DEGREE = 7; // Remember that a degree-N polynomial needs N+1 coefficients
-constexpr double AVERAGE_EARTH_RADIUS = 6371008.7714; // Average, m
-constexpr double WGS84_EQUATORIAL_RADIUS = 6378.137; // km
-constexpr double WGS84_FLATTENING = 1 / 298.257223563;
-constexpr double WGS84_POLAR_RADIUS = WGS84_EQUATORIAL_RADIUS * (1 - WGS84_FLATTENING); // km
 constexpr double EARTH_ROTATION_RATE = 7.292115146706979e-5; // rad/s, rate of the Earth Rotation Angle (IERS 2010)
 constexpr double STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT = 0.17;
 

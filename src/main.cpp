@@ -8,7 +8,6 @@
 #include <FFat.h>
 #include <screen.h>
 #include <menus.h>
-#include <positions.h>
 
 #include <persistence.h>
 
@@ -41,7 +40,6 @@ void setup() {
     LOG_STATUS("Starting init");
     setup_persistence();
     load_now();
-    Positions.load();
     BodyIndex.initialise();
     screen.init(&canvas);
     KeyboardListener* root = getRootMenu();

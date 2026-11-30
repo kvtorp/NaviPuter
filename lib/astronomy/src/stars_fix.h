@@ -36,8 +36,7 @@ typedef struct fix_result_t {
     double cep75 = 0;
     double shapeRatio = 0;          // CEP75 / CEP50; 0 if CEP50 is 0
     double shapeRatioThreshold = 0; // The setting the shape was judged with
-    position_coords position;       // Geodetic, degrees
-    Vector3D location = {};         // Earth-fixed geocentric unit vector; zero without a fix
+    position_coords position;       // Geodetic latitude and longitude, and the location; zero location without a fix
     bool logged = false;            // Written to the result log
 } fix_result_t;
 

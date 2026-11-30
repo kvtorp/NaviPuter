@@ -10,7 +10,3 @@ double deg2rad(double degs) {
   return DEG_TO_RAD * degs;
 }
 
-double crs_ang(double v) {
-  return 90.0 - v;
-}
-

@@ -5,7 +5,6 @@
 
 double rad2deg(double rads);
 double deg2rad(double degs);
-double crs_ang(double v);
 
 
 
