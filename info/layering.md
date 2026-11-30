@@ -63,7 +63,10 @@ flowchart TD
     subgraph L3[layer 3: calculation]
         subgraph l3a[3_astronomy]
             st["stars_types.h (definitions)<br/>body ids, almanac_t, observation_t, fix_result_t"]
-            spers[stars_persistence.h]
+            eph["ephemeris_files.h<br/>made by the PC scripts"]
+            obs["observation_files.h<br/>observations, intercepts, fixes"]
+            res[result_log.h]
+            bidx[body_index.h]
             scalc[stars_calc.h]
             sfix[stars_fix.h]
         end
@@ -94,21 +97,25 @@ flowchart TD
     geo --> scr
     log --> scr
     bt --> st
-    st --> spers
-    rec --> spers
-    idx --> spers
+    st --> eph
+    rec --> eph
+    st --> obs
+    rec --> obs
+    st --> res
+    rec --> res
+    idx --> bidx
     st --> scalc
     st --> sfix
     scr --> calc
     scr --> sui
     idx --> sui
-    spers --> sui
+    res --> sui
     scr --> wiz
     scr --> men
     L5 --> main
 ```
 
-Within a layer, only definitions headers are included by headers: `vector.h` includes `basic_types.h`, and the astronomy headers include `stars_types.h`. Beyond that, only source files use their siblings: `stars_fix.cpp` uses `stars_calc.h`, and `stars_calc.cpp` uses `stars_persistence.h`.
+Within a layer, only definitions headers are included by headers: `vector.h` includes `basic_types.h`, and the astronomy headers include `stars_types.h`. Beyond that, only source files use their siblings: `stars_fix.cpp` uses `stars_calc.h` and the three file headers, `stars_calc.cpp` uses `ephemeris_files.h`, and `body_index.cpp` uses `ephemeris_files.h` for the catalogues.
 
 ### What moved, and why
 
@@ -125,8 +132,9 @@ Within a layer, only definitions headers are included by headers: `vector.h` inc
 | `index.h/.cpp` | `indexing` | `2_index` (with a `src/` folder) | |
 | `screen.h/.cpp` | `screen` | `2_screen` | |
 | `stars_base.h` | `basic_types` | `3_astronomy/stars_types.h` | Astronomy's definitions header |
-| `fix_result_t` | `stars_fix.h` | `stars_types.h` | So that `stars_persistence.h` can store it without including a sibling |
+| `fix_result_t` | `stars_fix.h` | `stars_types.h` | So that the result log can store it without including a sibling |
 | `stars_calc`, `stars_fix`, `stars_persistence` | `astronomy` | `3_astronomy` | |
+| `stars_persistence.h/.cpp` | `3_astronomy` | `ephemeris_files`, `observation_files`, `result_log`, `body_index` | One header and source per file family, each with its own paths. `ephemeris_files` holds exactly the files the PC scripts make, ready to be generated from a shared definition |
 | `calculations.h/.cpp` | `posang` | `3_navigation` | Dead reckoning screens and the course offset |
 | `stars_ui.h/.cpp`, `stars_test.cpp` | `astronomy` | `4_astro_ui` | |
 | `wizards`, `menus` | `menu` | `5_menu` | The composition root of the menu tree |
@@ -244,7 +252,6 @@ Dotted arrows are includes in source files that cross a library boundary.
 - **B: one library per layer.** Rejected: each layer becomes a grab bag, which is the "one big file" problem at a different scale.
 - **C: keep the old library names, with the layers in this document only.** Rejected: nothing in the tree would show the layer.
 
-## Still to do
+## Code in headers
 
-1. **Method bodies out of the big headers.** `persistence.h` is now about 300 lines, `stars_persistence.h` 1115, `stars_ui.h` 382 and `index.h` 221. Non-template classes such as `PersistenceRecord` can keep their declarations in the header and move their bodies to the `.cpp`. The header then includes only what its declarations need, and the source includes what its code needs. Templates (`FileRecord<...>`) have to stay in headers.
-2. **Split `stars_persistence.h`** into the star and solar files, the observation, intercept and fix lists, and the result archive.
+Bodies in a header are limited to field accessors and one-line delegations. These document the record layout next to its layout comment, and are the part that a generator would one day write. Everything with logic lives in the `.cpp`: a condition, a loop, logging, a calculation, a save, or a conversion of a whole struct. That includes `readRecord`, the result log's `setEntry`/`getEntry`, the index's edge handling, and the persistence record's position setters. As a result, `persistence.h` no longer includes `geodesy.h`. Templates (`FileRecord<...>`, `ArchiveFile<...>`) and trivial constructors stay in headers.

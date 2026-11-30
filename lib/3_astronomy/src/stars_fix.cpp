@@ -5,7 +5,9 @@
 #include "stars_fix.h"
 #include <Arduino.h>
 #include "stars_calc.h"
-#include "stars_persistence.h"
+#include "ephemeris_files.h"
+#include "observation_files.h"
+#include "result_log.h"
 #include <vector.h>
 #include <geodesy.h>
 #include <angles.h>

@@ -5,7 +5,7 @@
 #include <vector.h>
 #include <geodesy.h>
 #include "stars_types.h"
-#include "stars_persistence.h"
+#include "ephemeris_files.h"
 #include "stars_calc.h"
 #include <erfa.h>
 

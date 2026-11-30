@@ -47,10 +47,7 @@ public:
         return getByte(0);
     }
 
-    void setFileType() {
-        setByte(0, FILE_TYPE_INDEX);
-        save();
-    }
+    void setFileType();
 
     uint32_t getVertexCount() {
         return getInteger(1);
@@ -60,10 +57,7 @@ public:
         updateInteger(1, vertices);
     }
 
-    void incrementVertexCount() {
-        updateInteger(1, getVertexCount() + 1);
-        save();
-    }
+    void incrementVertexCount();
 
 };
 
@@ -76,15 +70,7 @@ public:
     uint32_t getVertexIndex() {
         return getInteger(0);
     }
-    void setVertexIndex(uint32_t index) {
-        if (index >= INDEX_MAX_VERTICES) {
-            LOG_ERROR("ER0210", "Index full");
-            state = RecordState::Corrupt;
-            return;
-        }
-
-        setInteger(0, index);
-    }
+    void setVertexIndex(uint32_t index);
 
     uint32_t getParent() {
         return getInteger(4);
@@ -106,54 +92,12 @@ public:
     uint32_t getValue() {
         return getInteger(9);
     }
-    void setValue(uint32_t value) {
-        if (isResult()) {
-            return;
-        }
+    void setValue(uint32_t value);
 
-        setFlags(getFlags() | uint8_t(1));
-        updateInteger(9, value);
-        save();
-    }
+    uint8_t getEdgeCount();
 
-    uint8_t getEdgeCount() {
-        uint8_t result = 0;
-
-        for (int i = 0; i < INDEX_MAX_EDGES; i++) {
-            result += getNext(i) > 0 ? 1 : 0;
-        }
-
-        return result;
-    }
-
-    uint32_t getNext(uint8_t edge) {
-        if (edge >= INDEX_MAX_EDGES) {
-            LOG_ERROR("ER0211", "Reading edge out of bounds");
-            return 0;
-        }
-        return getInteger(13 + 4 * edge);
-    }
-    void setNext(uint8_t edge, uint32_t vertex) {
-        if (edge >= INDEX_MAX_EDGES) {
-            LOG_ERROR("ER0212", "Setting edge out of bounds");
-            return;
-        }
-
-        if (vertex == 0) {
-            LOG_ERROR("ER0213", "Attempting to delete an edge");
-            return;
-        }
-
-        if (getNext(edge) > 0) {
-            if (vertex == getNext(edge))
-                return;
-            LOG_ERROR("ER0214", "Attempting to update an edge");
-            return;
-        }
-
-        updateInteger(13 + 4 * edge, vertex);
-        save();
-    }
+    uint32_t getNext(uint8_t edge);
+    void setNext(uint8_t edge, uint32_t vertex);
 
 protected:
     uint32_t getIndex() override {

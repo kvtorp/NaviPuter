@@ -3,7 +3,9 @@
 //
 #include <stars_types.h>
 #include <persistence.h>
-#include <stars_persistence.h>
+#include <ephemeris_files.h>
+#include <observation_files.h>
+#include <body_index.h>
 #include <stars_calc.h>
 #include "stars_ui.h"
 #include <Arduino.h>

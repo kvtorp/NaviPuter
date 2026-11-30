@@ -496,3 +496,82 @@ char Index::getCharForEdge(uint8_t e) {
 
     return result;
 }
+
+
+// Record bodies
+
+void IndexHeader::setFileType() {
+    setByte(0, FILE_TYPE_INDEX);
+    save();
+}
+
+
+void IndexHeader::incrementVertexCount() {
+    updateInteger(1, getVertexCount() + 1);
+    save();
+}
+
+
+void IndexVertex::setVertexIndex(uint32_t index) {
+    if (index >= INDEX_MAX_VERTICES) {
+        LOG_ERROR("ER0210", "Index full");
+        state = RecordState::Corrupt;
+        return;
+    }
+
+    setInteger(0, index);
+}
+
+
+void IndexVertex::setValue(uint32_t value) {
+    if (isResult()) {
+        return;
+    }
+
+    setFlags(getFlags() | uint8_t(1));
+    updateInteger(9, value);
+    save();
+}
+
+
+uint8_t IndexVertex::getEdgeCount() {
+    uint8_t result = 0;
+
+    for (int i = 0; i < INDEX_MAX_EDGES; i++) {
+        result += getNext(i) > 0 ? 1 : 0;
+    }
+
+    return result;
+}
+
+
+uint32_t IndexVertex::getNext(uint8_t edge) {
+    if (edge >= INDEX_MAX_EDGES) {
+        LOG_ERROR("ER0211", "Reading edge out of bounds");
+        return 0;
+    }
+    return getInteger(13 + 4 * edge);
+}
+
+
+void IndexVertex::setNext(uint8_t edge, uint32_t vertex) {
+    if (edge >= INDEX_MAX_EDGES) {
+        LOG_ERROR("ER0212", "Setting edge out of bounds");
+        return;
+    }
+
+    if (vertex == 0) {
+        LOG_ERROR("ER0213", "Attempting to delete an edge");
+        return;
+    }
+
+    if (getNext(edge) > 0) {
+        if (vertex == getNext(edge))
+            return;
+        LOG_ERROR("ER0214", "Attempting to update an edge");
+        return;
+    }
+
+    updateInteger(13 + 4 * edge, vertex);
+    save();
+}

@@ -6,7 +6,6 @@
 #define NAVIPUTER_PERSISTENCE_H
 #include <Arduino.h>
 #include <basic_types.h>
-#include <geodesy.h>
 #include <logging.h>
 #include <records.h>
 
@@ -146,12 +145,8 @@ public:
     position_p getOrigin() const {
         return getPlace(ORIGIN);
     }
-    void setOriginLatLon(const double latitude, const double longitude, const provenance_option provenance) {
-        setPlace(ORIGIN, position_at_lat_lon(latitude, longitude), provenance);
-    }
-    void setOriginLocation(const Vector3D &location, const provenance_option provenance) {
-        setPlace(ORIGIN, position_at_location(location), provenance);
-    }
+    void setOriginLatLon(const double latitude, const double longitude, const provenance_option provenance);
+    void setOriginLocation(const Vector3D &location, const provenance_option provenance);
     void clearOrigin() {
         setPlace(ORIGIN, position_coords{}, NOT_SET);
     }
@@ -159,12 +154,8 @@ public:
     position_p getDestination() const {
         return getPlace(DESTINATION);
     }
-    void setDestinationLatLon(const double latitude, const double longitude, const provenance_option provenance) {
-        setPlace(DESTINATION, position_at_lat_lon(latitude, longitude), provenance);
-    }
-    void setDestinationLocation(const Vector3D &location, const provenance_option provenance) {
-        setPlace(DESTINATION, position_at_location(location), provenance);
-    }
+    void setDestinationLatLon(const double latitude, const double longitude, const provenance_option provenance);
+    void setDestinationLocation(const Vector3D &location, const provenance_option provenance);
     void clearDestination() {
         setPlace(DESTINATION, position_coords{}, NOT_SET);
     }
@@ -173,9 +164,7 @@ public:
     scalar_p getCourse() const {
         return getScalar(COURSE);
     }
-    void setCourse(const double course, const provenance_option provenance) {
-        setScalar(COURSE, normalise_course(course), provenance);
-    }
+    void setCourse(const double course, const provenance_option provenance);
     void clearCourse() {
         setScalar(COURSE, 0, NOT_SET);
     }
@@ -258,35 +247,13 @@ private:
     static constexpr size_t DURATION = 116;
     static constexpr size_t SCALAR_PROVENANCE = 8;
 
-    position_p getPlace(const size_t offset) const {
-        position_p place;
-        place.position.longitude = getDouble(offset + PLACE_LONGITUDE);
-        place.position.latitude = getDouble(offset + PLACE_LATITUDE);
-        place.position.location = getField<Vector3D>(offset + PLACE_LOCATION);
-        place.provenance = provenance_option(getByte(offset + PLACE_PROVENANCE));
+    position_p getPlace(const size_t offset) const;
 
-        return place;
-    }
+    void setPlace(const size_t offset, const position_coords &position, const provenance_option provenance);
 
-    void setPlace(const size_t offset, const position_coords &position, const provenance_option provenance) {
-        updateDouble(offset + PLACE_LONGITUDE, position.longitude);
-        updateDouble(offset + PLACE_LATITUDE, position.latitude);
-        updateField<Vector3D>(offset + PLACE_LOCATION, position.location);
-        updateByte(offset + PLACE_PROVENANCE, provenance);
-    }
+    scalar_p getScalar(const size_t offset) const;
 
-    scalar_p getScalar(const size_t offset) const {
-        scalar_p scalar;
-        scalar.value = getDouble(offset);
-        scalar.provenance = provenance_option(getByte(offset + SCALAR_PROVENANCE));
-
-        return scalar;
-    }
-
-    void setScalar(const size_t offset, const double value, const provenance_option provenance) {
-        updateDouble(offset, value);
-        updateByte(offset + SCALAR_PROVENANCE, provenance);
-    }
+    void setScalar(const size_t offset, const double value, const provenance_option provenance);
 };
 
 void setup_persistence();

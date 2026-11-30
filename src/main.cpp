@@ -11,7 +11,7 @@
 
 #include <persistence.h>
 #include <index.h>
-#include <stars_persistence.h>
+#include <body_index.h>
 
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39

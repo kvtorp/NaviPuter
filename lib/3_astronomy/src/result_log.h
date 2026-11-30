@@ -1,0 +1,348 @@
+//
+// The result log, written here: an audit log of every calculation
+//
+
+#ifndef NAVIPUTER_RESULT_LOG_H
+#define NAVIPUTER_RESULT_LOG_H
+#include <stars_types.h>
+#include <records.h>
+#include <fcntl.h>
+
+static const char *ASTRO_RESULTS PROGMEM = "/sd/navi/results.bin";
+static const char *ASTRO_RESULT_OBSERVATIONS PROGMEM = "/sd/navi/result-observations.bin";
+static const char *ASTRO_RESULT_INTERCEPTS PROGMEM = "/sd/navi/result-intercepts.bin";
+
+
+/*
+ * The result log: an audit log of every calculation, never rewritten, kept when observations are cleared. Three
+ * append-only files: the results, and for each result a copy of every observation in the list, and its pool
+ * intercepts. A result points to its first observation and intercept, and holds how many there are.
+ */
+
+// One calculation
+typedef struct result_entry_t {
+    timepoint_t earliestObservation; // Time of the earliest observation logged with it, to the second; zero if none
+    fix_result_t fix;
+    uint32_t firstObservation = 0;  // In the result observations file
+    uint32_t observationCount = 0;
+    uint32_t firstIntercept = 0;    // In the result intercepts file
+    uint32_t interceptCount = 0;
+} result_entry_t;
+
+// One observation as it was at a calculation. The reduction is the one at the fix; all zero without one, or for an
+// observation that could not be reduced
+typedef struct result_observation_t {
+    uint32_t number = 0;            // In the observation list, at the time
+    uint8_t state = 0;              // observation_t state, the verdict included
+    uint8_t body = SOLAR_INVALID;
+    timepoint_t time;               // Date and time to the second are kept
+    double rawSight = 0;            // Radians, as entered
+    int8_t limb = LIMB_CENTER;
+    double indexCompensation = 0;   // Radians
+    double heightOfEye = 0;         // Meters
+    double observedAltitude = 0;    // Radians, geocentric: dip, refraction, limb and parallax applied
+    double azimuth = 0;             // Radians, true, from the fix
+    double rightAscension = 0;      // Radians, apparent, of date
+    double declination = 0;         // Radians, apparent, of date
+    double greenwichHourAngle = 0;  // Radians
+    double residual = 0;            // nm, observed minus computed altitude at the fix: positive is towards the body
+} result_observation_t;
+
+// One pool intercept of a calculation, at its final location
+typedef struct result_intercept_t {
+    uint32_t leftObservation = 0;   // Numbers in the observation list, at the time
+    uint32_t rightObservation = 0;
+    bool averaged = false;          // Averaged into the fix in the last iteration
+    Vector3D location = {};         // Earth-fixed geocentric unit vector
+} result_intercept_t;
+
+
+/***
+ * Header of each result log file:
+ * File type 1 byte
+ * Number of lines 4 bytes
+ * Checksum 2 bytes
+ */
+class ArchiveHeader : public HeaderRecord<7> {
+public:
+
+    uint8_t getFileType() const {
+        return getByte(0);
+    }
+    void setFileType(const uint8_t fileType) {
+        updateByte(0, fileType);
+    }
+
+    uint32_t getLineCount() const {
+        return getInteger(1);
+    }
+    void setLineCount(const uint32_t count) {
+        updateInteger(1, count);
+    }
+
+    void saveHeader() {
+        save();
+    }
+};
+
+/***
+ * Result line:
+ * Result index 4 bytes
+ * Earliest observation: year 2 bytes, month, day, hour, minute, second 1 byte each
+ * Outcome 1 byte, shape 1 byte, legendary 1 byte
+ * Latitude, longitude 8 bytes each, degrees geodetic
+ * Location, earth-fixed geocentric, 3 doubles, 24 bytes
+ * CEP50, CEP75 8 bytes each, nm; shape ratio 8 bytes; shape ratio threshold 8 bytes
+ * Sights, inaccurate, suspect, used, intercepts, pool, averaged, iterations 4 bytes each
+ * First observation, observation count, first intercept, intercept count 4 bytes each
+ * Checksum 2 bytes
+ */
+class ResultRecord : public LineRecord<136, ArchiveHeader::bufferLength> {
+public:
+    typedef result_entry_t entry_t;
+
+    uint32_t getLineIndex() const {
+        return getInteger(0);
+    }
+    void setLineIndex(const uint32_t index) {
+        updateInteger(0, index);
+    }
+
+    void setEntry(const result_entry_t &entry);
+
+    void getEntry(result_entry_t *entry) const;
+
+    // Flushed by the archive before its header is written
+    void saveLine() {
+        save(false);
+    }
+
+protected:
+
+    uint32_t getIndex() override { return getLineIndex(); }
+};
+
+/***
+ * Result observation line:
+ * Line index 4 bytes
+ * Number in the observation list 4 bytes
+ * State 1 byte, body 1 byte
+ * Time: year 2 bytes, month, day, hour, minute, second 1 byte each
+ * Raw sight 8 bytes, limb 1 byte, index compensation 8 bytes, height of eye 8 bytes
+ * Observed altitude, azimuth, right ascension, declination, Greenwich hour angle, residual 8 bytes each
+ * Checksum 2 bytes
+ */
+class ResultObservationRecord : public LineRecord<92, ArchiveHeader::bufferLength> {
+public:
+    typedef result_observation_t entry_t;
+
+    uint32_t getLineIndex() const {
+        return getInteger(0);
+    }
+    void setLineIndex(const uint32_t index) {
+        updateInteger(0, index);
+    }
+
+    void setEntry(const result_observation_t &entry);
+
+    void getEntry(result_observation_t *entry) const;
+
+    void saveLine() {
+        save(false);
+    }
+
+protected:
+
+    uint32_t getIndex() override { return getLineIndex(); }
+};
+
+/***
+ * Result intercept line:
+ * Line index 4 bytes
+ * Left and right observation numbers in the observation list 4 bytes each
+ * Averaged 1 byte, 0 or 1
+ * Location, earth-fixed geocentric, 3 doubles, 24 bytes
+ * Checksum 2 bytes
+ */
+class ResultInterceptRecord : public LineRecord<39, ArchiveHeader::bufferLength> {
+public:
+    typedef result_intercept_t entry_t;
+
+    uint32_t getLineIndex() const {
+        return getInteger(0);
+    }
+    void setLineIndex(const uint32_t index) {
+        updateInteger(0, index);
+    }
+
+    void setEntry(const result_intercept_t &entry);
+
+    void getEntry(result_intercept_t *entry) const;
+
+    void saveLine() {
+        save(false);
+    }
+
+protected:
+
+    uint32_t getIndex() override { return getLineIndex(); }
+};
+
+
+/*
+ * An append-only file of one record type. Lines are appended without flushing; commit flushes them and then counts
+ * them in the header, so an interrupted append leaves uncounted lines, never a counted missing one.
+ */
+template<typename RECORD>
+class ArchiveFile {
+public:
+    typedef typename RECORD::entry_t entry_t;
+
+    ArchiveFile(const char *path, const uint8_t fileType) : path(path), fileType(fileType) { }
+
+    // Opens the file, creating it if there is none. Returns false if it cannot be opened, or is not of this type
+    bool open() {
+        const bool exists = access(path, F_OK) == 0;
+        state = RecordState::Corrupt;
+        fileDescriptor = exists ? ::open(path, O_RDWR) : ::open(path, O_RDWR | O_CREAT | O_EXCL);
+
+        if (fileDescriptor < 0) {
+            LOG_ERROR("ER0376", "Could not open result log file %s", path);
+            return false;
+        }
+
+        header.setFileDescriptor(fileDescriptor);
+        record.setFileDescriptor(fileDescriptor);
+        header.reset();
+
+        if (!exists) {
+            header.setFileType(fileType);
+            header.setLineCount(0);
+            header.saveHeader();
+        } else {
+            header.read();
+        }
+
+        if (header.getState() != RecordState::Synced || header.getFileType() != fileType) {
+            LOG_ERROR("ER0377", "Result log file %s has no valid header", path);
+            close();
+            return false;
+        }
+
+        count = header.getLineCount();
+        state = RecordState::Synced;
+        return true;
+    }
+
+    void close() {
+        ::close(fileDescriptor);
+        fileDescriptor = -1;
+        state = RecordState::Empty;
+    }
+
+    // Lines in the file, the appended but not yet committed ones included
+    uint32_t getCount() const {
+        return count;
+    }
+
+    bool append(const entry_t &entry) {
+        if (state != RecordState::Synced) {
+            LOG_ERROR("ER0378", "Result log file %s not available for append", path);
+            return false;
+        }
+
+        record.reset();
+        record.setLineIndex(count);
+        record.setEntry(entry);
+        record.saveLine();
+
+        if (record.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0379", "Result log line %lu could not be written to %s", (unsigned long) count, path);
+            return false;
+        }
+
+        count++;
+        return true;
+    }
+
+    bool commit() {
+        if (state != RecordState::Synced) {
+            LOG_ERROR("ER0380", "Result log file %s not available for commit", path);
+            return false;
+        }
+
+        const int syncedFile = fsync(fileDescriptor);
+
+        if (syncedFile != 0) {
+            LOG_ERROR("ER0381", "Result log file %s lines could not be flushed", path);
+            return false;
+        }
+
+        header.setLineCount(count);
+        header.saveHeader();
+
+        if (header.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0382", "Result log file %s header could not be written", path);
+            state = RecordState::Corrupt;
+            return false;
+        }
+
+        return true;
+    }
+
+    bool get(const uint32_t number, entry_t *entry) {
+        if (state != RecordState::Synced) {
+            LOG_ERROR("ER0383", "Result log file %s not available for reading", path);
+            return false;
+        }
+
+        if (number >= header.getLineCount()) {
+            LOG_ERROR("ER0384", "Line %lu not in result log file %s", (unsigned long) number, path);
+            return false;
+        }
+
+        record.reset();
+        record.readAt(number);
+
+        if (record.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0385", "Line %lu of result log file %s could not be read", (unsigned long) number, path);
+            return false;
+        }
+
+        record.getEntry(entry);
+        return true;
+    }
+
+private:
+
+    const char *path;
+    const uint8_t fileType;
+    ArchiveHeader header;
+    RECORD record;
+    RecordState state = RecordState::Empty;
+    int fileDescriptor = -1;
+    uint32_t count = 0;
+};
+
+
+class ResultLog {
+public:
+
+    ArchiveFile<ResultRecord> results = ArchiveFile<ResultRecord>(ASTRO_RESULTS, FILE_TYPE_RESULTS);
+    ArchiveFile<ResultObservationRecord> observations =
+        ArchiveFile<ResultObservationRecord>(ASTRO_RESULT_OBSERVATIONS, FILE_TYPE_RESULT_OBSERVATIONS);
+    ArchiveFile<ResultInterceptRecord> intercepts =
+        ArchiveFile<ResultInterceptRecord>(ASTRO_RESULT_INTERCEPTS, FILE_TYPE_RESULT_INTERCEPTS);
+
+    // Opens all three files; false if any cannot be opened, and then none is left open
+    bool begin();
+    void end();
+
+    // Observations and intercepts first, then the results, so that a result never points past the lines it has
+    bool commit();
+};
+
+
+extern ResultLog resultLog;
+
+#endif //NAVIPUTER_RESULT_LOG_H

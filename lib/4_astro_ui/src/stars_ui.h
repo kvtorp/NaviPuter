@@ -8,7 +8,7 @@
 #include <screen.h>
 #include <index.h>
 #include <stars_types.h>
-#include <stars_persistence.h>
+#include <result_log.h>
 
 class AlmanacTest : public CalculationBase {
 public:

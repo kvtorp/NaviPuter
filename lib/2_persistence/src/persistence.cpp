@@ -3,6 +3,7 @@
 //
 
 #include "persistence.h"
+#include <geodesy.h>
 
 PersistenceRecord Persistence = PersistenceRecord();
 
@@ -97,4 +98,65 @@ bool save_persistence() {
     }
 
     return true;
+}
+
+
+// Record bodies
+
+void PersistenceRecord::setOriginLatLon(const double latitude, const double longitude, const provenance_option provenance) {
+    setPlace(ORIGIN, position_at_lat_lon(latitude, longitude), provenance);
+}
+
+
+void PersistenceRecord::setOriginLocation(const Vector3D &location, const provenance_option provenance) {
+    setPlace(ORIGIN, position_at_location(location), provenance);
+}
+
+
+void PersistenceRecord::setDestinationLatLon(const double latitude, const double longitude, const provenance_option provenance) {
+    setPlace(DESTINATION, position_at_lat_lon(latitude, longitude), provenance);
+}
+
+
+void PersistenceRecord::setDestinationLocation(const Vector3D &location, const provenance_option provenance) {
+    setPlace(DESTINATION, position_at_location(location), provenance);
+}
+
+
+void PersistenceRecord::setCourse(const double course, const provenance_option provenance) {
+    setScalar(COURSE, normalise_course(course), provenance);
+}
+
+
+position_p PersistenceRecord::getPlace(const size_t offset) const {
+    position_p place;
+    place.position.longitude = getDouble(offset + PLACE_LONGITUDE);
+    place.position.latitude = getDouble(offset + PLACE_LATITUDE);
+    place.position.location = getField<Vector3D>(offset + PLACE_LOCATION);
+    place.provenance = provenance_option(getByte(offset + PLACE_PROVENANCE));
+
+    return place;
+}
+
+
+void PersistenceRecord::setPlace(const size_t offset, const position_coords &position, const provenance_option provenance) {
+    updateDouble(offset + PLACE_LONGITUDE, position.longitude);
+    updateDouble(offset + PLACE_LATITUDE, position.latitude);
+    updateField<Vector3D>(offset + PLACE_LOCATION, position.location);
+    updateByte(offset + PLACE_PROVENANCE, provenance);
+}
+
+
+scalar_p PersistenceRecord::getScalar(const size_t offset) const {
+    scalar_p scalar;
+    scalar.value = getDouble(offset);
+    scalar.provenance = provenance_option(getByte(offset + SCALAR_PROVENANCE));
+
+    return scalar;
+}
+
+
+void PersistenceRecord::setScalar(const size_t offset, const double value, const provenance_option provenance) {
+    updateDouble(offset, value);
+    updateByte(offset + SCALAR_PROVENANCE, provenance);
 }

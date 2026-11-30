@@ -12,7 +12,10 @@
 #include <persistence.h>
 #include <logging.h>
 
-#include <stars_persistence.h>
+#include <ephemeris_files.h>
+#include <observation_files.h>
+#include <result_log.h>
+#include <body_index.h>
 
 
 void AlmanacBase::setBody(uint8_t b) {

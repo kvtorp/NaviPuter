@@ -15,7 +15,7 @@
  *
  *     01 persistence        (persistence.h, persistence.cpp)
  *     02 indexing           (index.h, index.cpp)
- *     03 astro persistence  (stars_persistence.h, stars_persistence.cpp)
+ *     03 astro persistence  (ephemeris_files, observation_files, result_log, body_index)
  *     04 astro calculations (stars_calc.cpp)
  *     05 astro UI           (stars_ui.cpp)
  *     06 screen and menus   (screen.cpp, wizards.cpp)
