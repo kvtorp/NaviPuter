@@ -8,7 +8,6 @@
 #include <stars_types.h>
 #include <records.h>
 
-static const char *ASTRO_TOP_DIR PROGMEM = "/sd/navi";
 static const char *ASTRO_SOLAR_SYSTEM_EPHEMERIS PROGMEM = "/sd/navi/solar.bin";
 static const char *ASTRO_SOLAR_SYSTEM_CATALOGUE PROGMEM = "/sd/navi/solar-catalog.bin";
 static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/sd/navi/stars.bin";

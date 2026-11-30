@@ -6,22 +6,6 @@
 #define NAVIPUTER_INDEX_H
 
 #include <records.h>
-/*
-typedef struct index_header_t {
-    uint8_t file_type = 100;
-    uint32_t total_vertices = 0;
-    uint32_t deleted_vertices = 0;
-
-} index_header_t;
-
-typedef struct index_record_t {
-    uint32_t index = 0;
-    uint32_t parent = 0;
-    uint8_t flags = 0;
-    uint32_t value = 0;
-    uint32_t edges[INDEX_MAX_EDGES] = {};
-} index_record_t;
-*/
 
 constexpr uint8_t INDEX_ILLEGAL_CHARACTER = 255;
 constexpr uint32_t INDEX_MAX_VERTICES = 25000000;
