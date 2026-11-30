@@ -37,89 +37,77 @@ void load_now() {
 }
 
 
-void DisplayDate::display() {
-    screen.message.setMessage("Date:");
-    screen.message.setDate(get_now());
+// The date and time as the messages show them
+static void format_date(char *text, const size_t size, const char *label, const timepoint_t &time) {
+    snprintf(text, size, "%s\n%lu-%02lu-%02lu", label, (unsigned long) time.year, (unsigned long) time.month,
+             (unsigned long) time.day);
+}
 
-    screen.message.setParent(this->parent);
-    screen.message.display();
+static void format_time(char *text, const size_t size, const char *label, const timepoint_t &time) {
+    snprintf(text, size, "%s\n%02lu:%02lu:%02lu", label, (unsigned long) time.hour, (unsigned long) time.minute,
+             (unsigned long) time.second);
 }
 
 
-void DisplayTime::display() {
-    screen.message.setMessage("Time:");
-    screen.message.setTime(get_now());
+void DisplayDate::enter() {
+    char text[MESSAGE_LENGTH];
+    format_date(text, sizeof(text), "Date:", get_now());
 
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    screen.message.show(parent, text);
 }
 
 
-void DateWizard::setParent(KeyboardListener *p) {
-    parent = p;
-    state = DATE;
+void DisplayTime::enter() {
+    char text[MESSAGE_LENGTH];
+    format_time(text, sizeof(text), "Time:", get_now());
+
+    screen.message.show(parent, text);
 }
 
 
-void DateWizard::display() {
-    switch (state) {
-    case DATE:
-        dateInput.setParent(this);
-        dateInput.display();
-        state = DONE;
-        break;
+void DateWizard::enter() {
+    dateInput.open(this);
+}
 
-    case DONE:
-        if (dateInput.set) {
-            timepoint_t now = get_now();
-            now.year = dateInput.year;
-            now.month = dateInput.month;
-            now.day = dateInput.day;
-            set_now(now);
-            screen.message.setDate(now);
-            screen.message.setMessage("Date set:");
-            screen.message.setParent(parent);
-            state = DATE;
-            screen.message.display();
-        } else {
-            state = DATE;
-            parent->display();
-        }
-        break;
+
+void DateWizard::resume() {
+    if (!dateInput.set) {
+        leave();
+        return;
     }
+
+    timepoint_t now = get_now();
+    now.year = dateInput.first;
+    now.month = dateInput.second;
+    now.day = dateInput.third;
+    set_now(now);
+
+    char text[MESSAGE_LENGTH];
+    format_date(text, sizeof(text), "Date set:", now);
+
+    screen.message.show(parent, text);
 }
 
 
-void TimeWizard::setParent(KeyboardListener *p) {
-    parent = p;
-    state = TIME;
+void TimeWizard::enter() {
+    timeInput.open(this);
 }
 
 
-void TimeWizard::display() {
-    switch (state) {
-    case TIME:
-        timeInput.setParent(this);
-        timeInput.display();
-        state = DONE;
-        break;
-
-    case DONE:
-        if (timeInput.set) {
-            timepoint_t now = get_now();
-            now.hour = timeInput.hours;
-            now.minute = timeInput.minutes;
-            now.second = timeInput.seconds;
-            set_now(now);
-            screen.message.setTime(now);
-            screen.message.setMessage("Time set:");
-            screen.message.setParent(parent);
-            state = TIME;
-            screen.message.display();
-        } else {
-            state = TIME;
-            parent->display();
-        }
-        break;
+void TimeWizard::resume() {
+    if (!timeInput.set) {
+        leave();
+        return;
     }
+
+    timepoint_t now = get_now();
+    now.hour = timeInput.first;
+    now.minute = timeInput.second;
+    now.second = timeInput.third;
+    set_now(now);
+
+    char text[MESSAGE_LENGTH];
+    format_time(text, sizeof(text), "Time set:", now);
+
+    screen.message.show(parent, text);
 }

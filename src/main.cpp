@@ -40,9 +40,9 @@ void setup() {
     load_now();
     BodyIndex.initialise();
     screen.init(&canvas);
-    KeyboardListener* root = getRootMenu();
-    keys.setRootListener(root);
-    root->display();
+    Page *root = getRootMenu();
+    keys.setRoot(root);
+    root->open(root);
     LOG_STATUS("Init done");
 }
 

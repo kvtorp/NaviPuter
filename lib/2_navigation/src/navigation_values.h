@@ -28,29 +28,27 @@ protected:
 
 
 class CourseWizard : public ScalarWizard {
-
 public:
     explicit CourseWizard()
         : ScalarWizard("Set Course") {
     }
 
-    void display() override;
-
 protected:
+    void printQuestion() override;
+
     void done() override;
 };
 
 
 class DistanceWizard : public ScalarWizard {
-
 public:
     explicit DistanceWizard()
         : ScalarWizard("Set Distance") {
     }
 
-    void display() override;
-
 protected:
+    void printQuestion() override;
+
     void done() override;
 };
 
@@ -61,7 +59,8 @@ public:
         : CalculationBase("Display Origin") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -71,7 +70,8 @@ public:
         : CalculationBase("Clear Origin") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -81,7 +81,8 @@ public:
         : CalculationBase("Display Destination") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -91,7 +92,8 @@ public:
         : CalculationBase("Clear Destination") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -101,7 +103,8 @@ public:
         : CalculationBase("Display Course") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -111,7 +114,8 @@ public:
         : CalculationBase("Clear Course") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -121,7 +125,8 @@ public:
         : CalculationBase("Display Distance") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -131,7 +136,8 @@ public:
         : CalculationBase("Clear Distance") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 #endif //NAVIPUTER_NAVIGATION_VALUES_H

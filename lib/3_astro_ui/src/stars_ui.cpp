@@ -25,8 +25,7 @@ void AlmanacBase::setBody(uint8_t b) {
 
 
 
-void AlmanacBase::display() {
-    keys.setListener(this);
+void AlmanacBase::enter() {
     screen.clearScreen();
     screen.canvas->println("Almanac");
 
@@ -97,11 +96,9 @@ void AlmanacBase::computeBody() {
     screen.canvas->println(seconds);
 }
 
-void BodyChooser::display() {
+void BodyChooser::enter() {
     input = {};
     found = BodyIndex.lookup(input);
-    keys.setListener(this);
-    keys.clearPrompt();
     draw();
 }
 
@@ -129,28 +126,16 @@ void BodyChooser::draw() {
     screen.update();
 }
 
-void BodyChooser::notifyEsc() {
-    keys.clearPrompt();
-    parent->display();
-}
-
 void BodyChooser::notifyTab() {
     // Spool forward to the first vertex with a number of edges different from one
     // Autocompletes either to what is being written, or to the first choice of letter
     // Eg V - tab gives VE as VEnus and VEga are the two options
     file_string in;
-
-    for (int i = 0; i < FILE_STRING_LENGTH && keys.buffer[i] != 0; i++) {
-        in.buffer[i] = keys.buffer[i];
-    }
+    strncpy(in.buffer, keys.text(), FILE_STRING_LENGTH);
 
     BodyIndex.autocomplete(&in);
 
-    for (int i = 0; i <= FILE_STRING_LENGTH; i++) {
-        keys.buffer[i] = in.buffer[i];
-    }
-
-    keys.length = strlen(keys.buffer);
+    keys.setText(in.buffer);
 
     input = {};
 
@@ -164,10 +149,14 @@ void BodyChooser::notifyTab() {
     found = BodyIndex.lookup(input);
 
     draw();
-    keys.prompt();
 }
 
 void BodyChooser::notifyDel() {
+    // Nothing typed, nothing to take back
+    if (input.length == 0) {
+        return;
+    }
+
     input.length--;
     found = BodyIndex.lookup(input);
     draw();
@@ -181,53 +170,41 @@ void BodyChooser::notifyEnter() {
     bodyChosen(found.results[0]);
 }
 
+// The almanac leaves to where the chooser was opened from
 void BodyChooser::bodyChosen(const uint8_t body) {
-    almanac.setParent(this->parent);
     almanac.setBody(body);
-    almanac.display();
-    keys.clearPrompt();
-    keys.prompt();
+    almanac.open(parent);
 }
 
 
 // ************** BodyInput
 
-void BodyInput::display() {
+void BodyInput::enter() {
     body = SOLAR_INVALID;
     set = false;
 
-    BodyChooser::display();
+    BodyChooser::enter();
 }
 
 void BodyInput::notifyEsc() {
     set = false;
-    keys.clearPrompt();
-    parent->display();
+    leave();
 }
 
 void BodyInput::bodyChosen(const uint8_t b) {
     body = b;
     set = true;
-    keys.clearPrompt();
-    parent->display();
+    leave();
 }
 
 
 // ************** LimbInput
 
-void LimbInput::display() {
-    limb = LIMB_CENTER;
-    set = false;
-
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    screen.clearScreen();
+void LimbInput::printQuestion() {
     screen.canvas->println("Observed limb");
     screen.canvas->println("1: Lower");
     screen.canvas->println("2: Center");
     screen.canvas->println("3: Upper");
-    screen.update();
 }
 
 bool LimbInput::notifyCharacter(const char c) {
@@ -245,249 +222,106 @@ bool LimbInput::notifyCharacter(const char c) {
             return false;
     }
 
-    set = true;
-    parent->display();
+    accept();
 
     return false;
-}
-
-void LimbInput::notifyEsc() {
-    set = false;
-    parent->display();
-}
-
-void LimbInput::notifyTab() {
-}
-
-void LimbInput::notifyDel() {
-}
-
-void LimbInput::notifyEnter() {
 }
 
 
 // ************** AltitudeInput
 
-static bool parse_digits(const char **cursor, double *value, int *count) {
-    *value = 0;
-    *count = 0;
+void AltitudeInput::enter() {
+    invalid = false;
 
-    while (**cursor >= '0' && **cursor <= '9') {
-        *value = *value * 10 + (**cursor - '0');
-        (*cursor)++;
-        (*count)++;
-    }
-
-    return *count > 0;
+    InputBase::enter();
 }
 
-static double parse_fraction(const char **cursor) {
-    // Exact for the digits a user can type: accumulate as an integer, divide once
-    double numerator = 0;
-    double denominator = 1;
-
-    while (**cursor >= '0' && **cursor <= '9') {
-        numerator = numerator * 10 + (**cursor - '0');
-        denominator *= 10;
-        (*cursor)++;
-    }
-
-    return numerator / denominator;
-}
-
-/*
- * Accepts
- *   dd.ddddddd   decimal degrees (fraction optional)
- *   dd'mm.m'     degrees and decimal minutes (fraction and trailing ' optional), minutes below 60
- * and returns the angle in degrees.
- */
-static bool parse_altitude(const char *text, double *degrees) {
-    const char *cursor = text;
-    double whole = 0;
-    int count = 0;
-
-    const bool wholeParsed = parse_digits(&cursor, &whole, &count);
-
-    if (!wholeParsed) {
-        return false;
-    }
-
-    if (*cursor == '\0') {
-        *degrees = whole;
-        return true;
-    }
-
-    if (*cursor == '.') {
-        cursor++;
-        const double fraction = parse_fraction(&cursor);
-
-        if (*cursor != '\0') {
-            return false;
-        }
-
-        *degrees = whole + fraction;
-        return true;
-    }
-
-    if (*cursor != '\'') {
-        return false;
-    }
-
-    cursor++;
-
-    double minutes = 0;
-
-    const bool minutesParsed = parse_digits(&cursor, &minutes, &count);
-
-    if (!minutesParsed) {
-        return false;
-    }
-
-    if (*cursor == '.') {
-        cursor++;
-        minutes += parse_fraction(&cursor);
-    }
-
-    if (*cursor == '\'') {
-        cursor++;
-    }
-
-    if (*cursor != '\0' || minutes >= 60) {
-        return false;
-    }
-
-    *degrees = whole + minutes / 60;
-    return true;
-}
-
-void AltitudeInput::display() {
-    altitude = 0;
-    set = false;
-
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    draw(false);
-}
-
-void AltitudeInput::draw(const bool invalid) {
-    screen.clearScreen();
+void AltitudeInput::printQuestion() {
     screen.canvas->println("Sextant altitude");
     screen.canvas->println("dd.ddddd or dd'mm.m'");
+
     if (invalid) {
         screen.canvas->println();
         screen.canvas->println("Not a valid angle");
     }
-    screen.update();
 }
 
 bool AltitudeInput::notifyCharacter(const char c) {
     return (c >= '0' && c <= '9') || c == '.' || c == '\'';
 }
 
-void AltitudeInput::notifyEsc() {
-    set = false;
-    keys.clearPrompt();
-    parent->display();
-}
-
-void AltitudeInput::notifyTab() {
-}
-
-void AltitudeInput::notifyDel() {
-}
-
 void AltitudeInput::notifyEnter() {
     double degrees = 0;
 
-    keys.buffer[keys.length] = '\0';
-
-    const bool parsed = parse_altitude(keys.buffer, &degrees);
+    const bool parsed = parse_altitude(keys.text(), &degrees);
 
     if (!parsed) {
         LOG_ERROR("ER0503", "Altitude did not parse");
+        invalid = true;
         keys.clearPrompt();
-        draw(true);
+        draw();
         return;
     }
 
     altitude = deg2rad(degrees);
-    set = true;
-    keys.clearPrompt();
-    parent->display();
+    accept();
 }
 
 
 // ************** ObservationWizard
 
-void ObservationWizard::setParent(KeyboardListener *p) {
-    parent = p;
-    state = BODY;
+void ObservationWizard::enter() {
+    state = BODY_ASKED;
+    bodyInput.open(this);
 }
 
-void ObservationWizard::display() {
+void ObservationWizard::resume() {
     switch (state) {
-        case BODY:
-            bodyInput.setParent(this);
-            state = BODY_ENTERED;
-            bodyInput.display();
-            break;
-
-        case BODY_ENTERED:
+        case BODY_ASKED:
             if (!bodyInput.set) {
-                abort();
+                leave();
                 return;
             }
 
             if (bodyInput.body == SOLAR_SUN || bodyInput.body == SOLAR_MOON) {
-                limbInput.setParent(this);
-                state = LIMB_ENTERED;
-                limbInput.display();
-            } else {
-                limbInput.limb = LIMB_CENTER;
-                askAltitude();
+                state = LIMB_ASKED;
+                limbInput.open(this);
+                return;
             }
-            break;
 
-        case LIMB_ENTERED:
+            limbInput.limb = LIMB_CENTER;
+            askAltitude();
+            return;
+
+        case LIMB_ASKED:
             if (!limbInput.set) {
-                abort();
+                leave();
                 return;
             }
 
             askAltitude();
-            break;
+            return;
 
-        case ALTITUDE_ENTERED:
+        case ALTITUDE_ASKED:
             if (!altitudeInput.set) {
-                abort();
+                leave();
                 return;
             }
 
             process();
-            break;
+            return;
     }
 }
 
 void ObservationWizard::askAltitude() {
-    altitudeInput.setParent(this);
-    state = ALTITUDE_ENTERED;
-    altitudeInput.display();
-}
-
-void ObservationWizard::abort() {
-    state = BODY;
-    parent->display();
+    state = ALTITUDE_ASKED;
+    altitudeInput.open(this);
 }
 
 void ObservationWizard::process() {
-    state = BODY;
-
     wrapProcess();
 
-    screen.message.setMessage(resultMessage);
-    screen.message.setParent(parent);
-    screen.message.display();
+    screen.message.show(parent, resultMessage);
 }
 
 void ObservationWizard::wrapProcess() {
@@ -523,23 +357,6 @@ void ObservationWizard::wrapProcess() {
              (unsigned long) number + 1, starNames.getName(bodyInput.body).buffer);
 }
 
-bool ObservationWizard::notifyCharacter(const char c) {
-    return false;
-}
-
-void ObservationWizard::notifyEsc() {
-}
-
-void ObservationWizard::notifyTab() {
-}
-
-void ObservationWizard::notifyDel() {
-}
-
-void ObservationWizard::notifyEnter() {
-}
-
-
 // ************** ObservationDetail
 
 // Prints an angle in degrees as d'mm.m, rounded to a tenth of a minute
@@ -555,10 +372,7 @@ void ObservationDetail::setObservation(const uint32_t n, const observation_t *sh
     observation = shown;
 }
 
-void ObservationDetail::display() {
-    keys.setListener(this);
-    keys.clearPrompt();
-
+void ObservationDetail::enter() {
     screen.clearScreen();
     screen.canvas->println(starNames.getName(observation->step0.body).buffer);
 
@@ -601,7 +415,7 @@ void ObservationDetail::act() {
 bool ObservationDetail::notifyCharacter(const char c) {
     switch (c) {
         case '1':
-            parent->display();
+            leave();
             break;
         case '0':
             act();
@@ -615,9 +429,7 @@ bool ObservationDetail::notifyCharacter(const char c) {
 }
 
 void ObservationDetail::remove() {
-    screen.message.setMessage(wrapRemove());
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    screen.message.show(parent, wrapRemove());
 }
 
 const char *ObservationDetail::wrapRemove() {
@@ -654,10 +466,7 @@ const char *ExcludeObservationDetail::prompt() const {
 }
 
 void ExcludeObservationDetail::act() {
-    screen.message.setMessage(wrapExclude());
-    screen.message.setPosition(nullptr);
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    screen.message.show(parent, wrapExclude());
 }
 
 // Only the state changes: the entered values and the reduction stay, for inspection
@@ -678,13 +487,9 @@ const char *ExcludeObservationDetail::wrapExclude() {
 
 // ************** ListObservations
 
-void ListObservations::display() {
+void ListObservations::enter() {
     // The window stays where it was, unless observations have gone from under it
     first = first < observationList.getObservationCount() ? first : 0;
-    detail.setParent(this);
-
-    keys.setListener(this);
-    keys.clearPrompt();
 
     draw();
 }
@@ -726,7 +531,7 @@ void ListObservations::open(const uint32_t index) {
     }
 
     detail.setObservation(index, &observation);
-    detail.display();
+    detail.open(this);
 }
 
 void ListObservations::draw() {
@@ -771,19 +576,20 @@ void ListObservations::wrapDraw() {
 
 // ************** CalculateIntercepts
 
-void CalculateIntercepts::display() {
+void CalculateIntercepts::enter() {
     screen.clearScreen();
     screen.canvas->println("Calculating...");
     screen.update();
 
     wrapCalculate();
 
-    const position_p origin = Persistence.getOrigin();
+    if (!originSet) {
+        screen.message.show(parent, resultMessage);
+        return;
+    }
 
-    screen.message.setMessage(resultMessage);
-    screen.message.setPosition(originSet ? &origin.position : nullptr);
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    const position_p origin = Persistence.getOrigin();
+    screen.message.show(parent, resultMessage, origin.position);
 }
 
 /*
@@ -873,8 +679,7 @@ static int32_t to_pixels(const double nm, const double scale) {
     return (int32_t) lround(std::min(nm * scale, 10000.0));
 }
 
-void PlotResult::display() {
-    detail.setParent(this);
+void PlotResult::enter() {
     selected = keepSelection ? selected : NO_OBSERVATION;
     keepSelection = false;
     draw();
@@ -885,14 +690,10 @@ void PlotResult::draw() {
 
     if (problem != nullptr) {
         screen.restoreLayout();
-        screen.message.setMessage(problem);
-        screen.message.setPosition(nullptr);
-        screen.message.setParent(this->parent);
-        screen.message.display();
+        screen.message.show(parent, problem);
         return;
     }
 
-    keys.setListener(this);
     screen.updateFullScreen();
 }
 
@@ -908,7 +709,7 @@ bool PlotResult::notifyCharacter(const char c) {
             step(1);
             break;
         default:
-            leave();
+            notifyAnyKey();
             break;
     }
 
@@ -930,22 +731,7 @@ void PlotResult::showText() {
     describe_fix(result.fix, text, sizeof(text));
 
     screen.restoreLayout();
-    screen.message.setMessage(text);
-    screen.message.setPosition(&result.fix.position);
-    screen.message.setParent(this->parent);
-    screen.message.display();
-}
-
-void PlotResult::notifyEsc() {
-    leave();
-}
-
-void PlotResult::notifyTab() {
-    leave();
-}
-
-void PlotResult::notifyDel() {
-    leave();
+    screen.message.show(parent, text, result.fix.position);
 }
 
 void PlotResult::notifyEnter() {
@@ -964,15 +750,12 @@ void PlotResult::openSelected() {
     screen.restoreLayout();
 
     if (problem != nullptr) {
-        screen.message.setMessage(problem);
-        screen.message.setPosition(nullptr);
-        screen.message.setParent(this);
-        screen.message.display();
+        screen.message.show(this, problem);
         return;
     }
 
     detail.setObservation((uint32_t) selected, &observation);
-    detail.display();
+    detail.open(this);
 }
 
 /*
@@ -1008,9 +791,9 @@ const char *PlotResult::wrapOpenSelected() {
     return nullptr;
 }
 
-void PlotResult::leave() {
+void PlotResult::notifyAnyKey() {
     screen.restoreLayout();
-    parent->display();
+    leave();
 }
 
 const char *PlotResult::wrapPlot() {
@@ -1220,7 +1003,7 @@ void PlotResult::drawLabels(const int32_t width, const int32_t height) {
 
 // ************** ClearObservations
 
-void ClearObservations::display() {
+void ClearObservations::enter() {
     // Intercepts and fixes are made from the observations, so they go too
     const bool observationsCleared = observationList.clear();
     const bool interceptsCleared = interceptList.clear();
@@ -1230,15 +1013,13 @@ void ClearObservations::display() {
                               ? "Observations cleared"
                               : "Could not clear\nobservations";
 
-    screen.message.setMessage(message);
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    screen.message.show(parent, message);
 }
 
 
 // ************** ResetObservations
 
-void ResetObservations::display() {
+void ResetObservations::enter() {
     const uint32_t count = observationList.getObservationCount();
     uint32_t failed = 0;
 
@@ -1249,13 +1030,12 @@ void ResetObservations::display() {
 
     LOG_STATUS("%lu observations reset, %lu failed", (unsigned long) (count - failed), (unsigned long) failed);
 
-    static char message[48];
+    // The message is copied, so it may live here
+    char message[48];
     snprintf(message, sizeof(message), "%lu observations reset\n%lu failed", (unsigned long) (count - failed),
              (unsigned long) failed);
 
-    screen.message.setMessage(message);
-    screen.message.setParent(this->parent);
-    screen.message.display();
+    screen.message.show(parent, message);
 }
 
 bool ResetObservations::reset(const uint32_t number) {
@@ -1299,33 +1079,17 @@ AlmanacBase almanac = AlmanacBase();
 
 // Settings
 
-// Shows the outcome of a setting, and goes back to the parent
-static void show_setting(KeyboardListener *parent, const char *message) {
-    screen.message.setMessage(message);
-    screen.message.setPosition(nullptr);
-    screen.message.setParent(parent);
-    screen.message.display();
-}
-
-
-void HeightOfEyeWizard::display() {
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    screen.clearScreen();
+void HeightOfEyeWizard::printQuestion() {
     screen.canvas->println("Height of eye, m");
     screen.canvas->printf("Now %.1f m\n", Persistence.getHeightOfEye());
     screen.canvas->println("For new observations");
-    screen.update();
 }
 
 
 void HeightOfEyeWizard::done() {
-    keys.clearPrompt();
-
     // The range the sight reduction accepts
     if (!(input >= 0 && input < 20000)) {
-        show_setting(parent, "Not a height of eye\n0 to 20000 m");
+        screen.message.show(parent, "Not a height of eye\n0 to 20000 m");
         return;
     }
 
@@ -1333,30 +1097,23 @@ void HeightOfEyeWizard::done() {
     LOG_STATUS("Height of eye set to %.2f m", input);
 
     const bool saved = save_persistence();
-    show_setting(parent, saved ? "Height of eye set" : "Height of eye\nnot saved");
+    screen.message.show(parent, saved ? "Height of eye set" : "Height of eye\nnot saved");
 }
 
 
-void ShapeRatioWizard::display() {
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    screen.clearScreen();
+void ShapeRatioWizard::printQuestion() {
     screen.canvas->println("Shape ratio threshold");
     screen.canvas->printf("Now %.2f, default %.1f\n", Persistence.getShapeRatioThreshold(),
                           DEFAULT_SHAPE_RATIO_THRESHOLD);
     screen.canvas->println("CEP75/CEP50 above it:");
     screen.canvas->println("heavy tail");
-    screen.update();
 }
 
 
 void ShapeRatioWizard::done() {
-    keys.clearPrompt();
-
     // CEP75 is never below CEP50, so a threshold below 1 would call every fix heavy tailed
     if (!(input >= 1 && input <= 10)) {
-        show_setting(parent, "Not a shape ratio\n1 to 10");
+        screen.message.show(parent, "Not a shape ratio\n1 to 10");
         return;
     }
 
@@ -1364,5 +1121,5 @@ void ShapeRatioWizard::done() {
     LOG_STATUS("Shape ratio threshold set to %.3f", input);
 
     const bool saved = save_persistence();
-    show_setting(parent, saved ? "Shape ratio set" : "Shape ratio\nnot saved");
+    screen.message.show(parent, saved ? "Shape ratio set" : "Shape ratio\nnot saved");
 }

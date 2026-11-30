@@ -196,8 +196,7 @@ void LoxoCalculationBase::calculateCourseOffset(bool verbose) {
 }
 
 
-void LoxoDestinationCalculation::display() {
-    keys.setListener(this);
+void LoxoDestinationCalculation::enter() {
     screen.clearScreen();
 
     calculateLoxoDest(true);
@@ -206,8 +205,7 @@ void LoxoDestinationCalculation::display() {
 }
 
 
-void LoxoDistanceCalculation::display() {
-    keys.setListener(this);
+void LoxoDistanceCalculation::enter() {
     screen.clearScreen();
 
     calculateLoxoCourseDist(true);
@@ -216,8 +214,7 @@ void LoxoDistanceCalculation::display() {
 }
 
 
-void CourseOffsetCalculation::display() {
-    keys.setListener(this);
+void CourseOffsetCalculation::enter() {
     screen.clearScreen();
 
     calculateLoxoCourseDist(false);
@@ -227,31 +224,21 @@ void CourseOffsetCalculation::display() {
 }
 
 
-void OffsetDistanceWizard::display() {
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    screen.clearScreen();
+void OffsetDistanceWizard::printQuestion() {
     screen.canvas->println("Enter Distance to");
     screen.canvas->println("pass Destination by");
-    screen.update();
 }
 
 
 void OffsetDistanceWizard::done() {
-    input = keys.getInputAsDouble();
-    keys.clearPrompt();
     CourseOffset.distance.value = input;
     CourseOffset.distance.provenance = PROVIDED;
 
-    parent->display();
+    leave();
 }
 
 
-void OffsetDirectionWizard::display() {
-    keys.setListener(this);
-    keys.clearPrompt();
-
+void OffsetDirectionWizard::enter() {
     screen.clearScreen();
     screen.canvas->println("Choose side");
     screen.canvas->println("0: Pass by Starboard");
@@ -265,13 +252,13 @@ bool OffsetDirectionWizard::notifyCharacter(const char c) {
         case '0':
             CourseOffset.direction.value = 1;
             CourseOffset.direction.provenance = PROVIDED;
-            parent->display();
+            leave();
             break;
 
         case '1':
             CourseOffset.direction.value = -1;
             CourseOffset.direction.provenance = PROVIDED;
-            parent->display();
+            leave();
             break;
     }
 
@@ -279,55 +266,82 @@ bool OffsetDirectionWizard::notifyCharacter(const char c) {
 }
 
 
-void OffsetDirectionWizard::notifyEsc() {}
-
-
-void OffsetDirectionWizard::notifyTab() {}
-
-
-void OffsetDirectionWizard::notifyDel() {}
-
-
-void OffsetDirectionWizard::notifyEnter() {}
-
-
-CourseOffsetCalculationWizard::CourseOffsetCalculationWizard(): WizardBase("Calculate Offset") {
-    CourseOffset = course_offset_t{};
+CourseOffsetCalculationWizard::CourseOffsetCalculationWizard()
+    : WizardBase("Calculate Offset"), originWizard(new OriginPointWizard()),
+      destinationWizard(new DestinationPointWizard()) {
 }
 
 
-void CourseOffsetCalculationWizard::display() {
-    KeyboardListener *wizard = nullptr;
+void CourseOffsetCalculationWizard::enter() {
+    // The offset only shapes one course
+    CourseOffset = course_offset_t{};
+    asked = NO_STEP;
 
+    askNext();
+}
+
+
+void CourseOffsetCalculationWizard::resume() {
+    askNext();
+}
+
+
+// The first value still missing, or the calculation when none is
+CourseOffsetCalculationWizard::step_t CourseOffsetCalculationWizard::missingStep() const {
     if (Persistence.getOrigin().provenance == NOT_SET) {
-        wizard = new OriginPointWizard();
-        wizard->setParent(this);
-        wizard->display();
-        return;
+        return ORIGIN;
     }
 
     if (Persistence.getDestination().provenance == NOT_SET) {
-        wizard = new DestinationPointWizard();
-        wizard->setParent(this);
-        wizard->display();
-        return;
+        return DESTINATION;
     }
 
     if (CourseOffset.distance.provenance == NOT_SET) {
-        wizard = new OffsetDistanceWizard();
-        wizard->setParent(this);
-        wizard->display();
-        return;
+        return OFFSET_DISTANCE;
     }
 
     if (CourseOffset.direction.provenance == NOT_SET) {
-        wizard = new OffsetDirectionWizard();
-        wizard->setParent(this);
-        wizard->display();
+        return OFFSET_DIRECTION;
+    }
+
+    return CALCULATION;
+}
+
+
+void CourseOffsetCalculationWizard::askNext() {
+    const step_t step = missingStep();
+
+    // The step just asked for came back without its value: Esc, or not a valid entry
+    if (step == asked) {
+        leave();
         return;
     }
 
-    wizard = new CourseOffsetCalculation();
-    wizard->setParent(this->parent);
-    wizard->display();
+    asked = step;
+
+    switch (step) {
+        case ORIGIN:
+            originWizard->open(this);
+            break;
+
+        case DESTINATION:
+            destinationWizard->open(this);
+            break;
+
+        case OFFSET_DISTANCE:
+            distanceWizard.open(this);
+            break;
+
+        case OFFSET_DIRECTION:
+            directionWizard.open(this);
+            break;
+
+        case CALCULATION:
+            // The result shows until a key is pressed, then back where the wizard was opened
+            calculation.open(parent);
+            break;
+
+        case NO_STEP:
+            break;
+    }
 }

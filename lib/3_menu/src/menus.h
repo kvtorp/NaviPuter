@@ -4,27 +4,24 @@
 #include <screen.h>
 
 
-
-class Welcome : public MenuBase {
+// The first page, and where Opt goes: any key opens the main menu
+class Welcome : public View {
 public:
-    explicit Welcome()
-        : MenuBase("") {
+    explicit Welcome(Page *main)
+        : View(""), mainMenu(main) {
     }
 
-    void setParent(KeyboardListener *p) override;
-    void display() override;
-    bool notifyCharacter(char c) override;
-    void notifyEsc() override;
-    void notifyTab() override;
-    void notifyDel() override;
-    void notifyEnter() override;
+protected:
+    void enter() override;
+
+    void notifyAnyKey() override;
 
 private:
-
-    void goToMain();
+    Page *const mainMenu;
 };
 
 
-KeyboardListener* getRootMenu();
+// Builds the menu tree, once, and returns its root
+Page *getRootMenu();
 
 #endif //NAVIPUTER_MENUS_H

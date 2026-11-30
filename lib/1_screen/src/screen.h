@@ -1,3 +1,7 @@
+//
+// The user interface: pages on the display, the keyboard, and the text that passes between them
+//
+
 #ifndef NAVIPUTER_SCREEN_H
 #define NAVIPUTER_SCREEN_H
 
@@ -6,47 +10,56 @@
 #include <basic_types.h>
 #include <logging.h>
 
-class KeyboardInput;
-class KeyboardListener;
+/*
+ * A page is opened with open(returnTo): it takes the keys, with an empty prompt, and starts afresh in enter(). When it
+ * is done, it leaves, and the page it returns to resumes. A page that opens pages of its own, as a wizard opens its
+ * inputs, is resumed when each of them leaves, and carries on from there.
+ *
+ * Pages are allocated once, and reused every time they are opened.
+ */
 
-class KeyboardListener {
+class Page {
 public:
-    KeyboardListener(const char* n);
+    explicit Page(const char *n) : name(n) { }
 
-    virtual ~KeyboardListener() = default;
+    virtual ~Page() = default;
 
-    virtual void setParent(KeyboardListener *p);
+    // The name in a menu
+    const char *const name;
 
-    virtual void display() = 0;
+    // Takes the keys and starts afresh; leaving returns to returnTo
+    void open(Page *returnTo);
 
-    virtual bool notifyCharacter(char c) = 0;
+    // A page opened from this one has left. Unless overridden, starts afresh
+    virtual void resume();
 
-    virtual void notifyEsc() = 0;
+    // The keys, while this page has them. Unless overridden, Esc leaves and the others are ignored.
+    // notifyCharacter returns whether the character goes into the prompt
+    virtual bool notifyCharacter(char c);
 
-    virtual void notifyTab() = 0;
+    virtual void notifyEsc();
 
-    virtual void notifyDel() = 0;
+    virtual void notifyTab();
 
-    virtual void notifyEnter() = 0;
+    virtual void notifyDel();
 
-    KeyboardListener *addSubMenu(KeyboardListener *kl);
-
-    const char* name;
+    virtual void notifyEnter();
 
 protected:
-    KeyboardListener *parent = nullptr;
-    KeyboardListener *subMenus[6] = {};
-    uint8_t menuEntries = 0;
+    Page *parent = nullptr;
 
+    // Shows the page from the start
+    virtual void enter() = 0;
+
+    // Back to the page this one was opened from, which resumes
+    void leave();
 };
 
-class MenuBase : public KeyboardListener {
-public:
-    explicit MenuBase(const char *n)
-        : KeyboardListener(n) {
-    }
 
-    void display() override;
+// Shows something until a key is pressed: any key leaves, unless overridden
+class View : public Page {
+public:
+    explicit View(const char *n) : Page(n) { }
 
     bool notifyCharacter(char c) override;
 
@@ -59,84 +72,79 @@ public:
     void notifyEnter() override;
 
 protected:
-    virtual void printPage();
+    // Every key not overridden on its own: leaves
+    virtual void notifyAnyKey();
 };
 
-class CalculationBase : public KeyboardListener {
-public:
-    explicit CalculationBase(const char * n) : KeyboardListener(n) { }
 
-    void display() override = 0;
+// Does its work when opened, and shows the outcome, on the screen or as a message
+class CalculationBase : public View {
+public:
+    explicit CalculationBase(const char *n) : View(n) { }
+};
+
+
+// The lines of the canvas, and so the most entries a menu can show
+constexpr uint8_t MENU_MAX_ENTRIES = 6;
+
+// The entries, numbered from 1; a number opens that entry
+class MenuBase : public Page {
+public:
+    explicit MenuBase(const char *n) : Page(n) { }
+
+    // Adds an entry, and returns it, for building the menu tree. An entry that does not fit stops the device: the
+    // menus are built at startup, so this shows on the first boot, with a backtrace on Serial
+    Page *add(Page *entry);
+
+    MenuBase *add(MenuBase *entry);
 
     bool notifyCharacter(char c) override;
 
-    void notifyEsc() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
-
-    void notifyEnter() override;
-
-};
-
-class Message : public KeyboardListener {
-public:
-    Message() : KeyboardListener("Message") { }
-
-    void setMessage(const char *msg);
-
-    // Copied, so it may be a temporary; nullptr shows none
-    void setPosition(const position_coords *pos);
-
-    // Copied, so it may be a temporary; nullptr shows none
-    void setScalar(const double *scalar);
-
-    void setDate(timepoint_t d);
-
-    void setTime(timepoint_t d);
-
-    void setParent(KeyboardListener *p) override;
-
-    void display() override;
-
-    bool notifyCharacter(char c) override;
-
-    void notifyEsc() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
-
-    void notifyEnter() override;
+protected:
+    void enter() override;
 
 private:
-    const char *message = nullptr;
-    position_coords positionToPrint{};
-    bool printPosition = false;
-    double scalarToPrint = 0;
-    bool printScalar = false;
-    timepoint_t timepoint{};
-    bool printTime = false;
-    bool printDate = false;
+    Page *entries[MENU_MAX_ENTRIES] = {};
+    uint8_t entryCount = 0;
+};
+
+
+// The longest message: six lines of 20 characters, and some to spare
+constexpr size_t MESSAGE_LENGTH = 192;
+
+// A message, until a key is pressed. The text is copied, so it may come from a temporary
+class Message : public View {
+public:
+    Message() : View("Message") { }
+
+    void show(Page *returnTo, const char *message);
+
+    // The message, then the position on two lines of its own
+    void show(Page *returnTo, const char *message, const position_coords &position);
+
+protected:
+    void enter() override;
+
+private:
+    char text[MESSAGE_LENGTH] = {};
 };
 
 
 class Screen {
 public:
-    Screen();
-
     M5Canvas *canvas = nullptr;
     Message message;
 
+    // Allocates the canvas, once: the size of the whole display
     void init(M5Canvas *c);
 
-    void printPosition(position_coords position);
+    void printPosition(const position_coords &position);
 
     void printScalar(double scalar);
 
     void printTime(int hours, int minutes);
 
+    // The usual layout: the canvas above the prompt, cleared, and shown by update()
     void clearScreen();
 
     void update();
@@ -144,203 +152,213 @@ public:
     // The whole display as canvas, the prompt area included, for graphics; restoreLayout goes back to the usual
     // canvas, frame and prompt area
     void clearFullScreen();
+
     void updateFullScreen();
+
     void restoreLayout();
+
+    // What is being typed, at the bottom of the display
+    void drawPrompt(const char *typed);
 
 private:
     void drawFrame();
-
-public:
-
-private:
 };
 
-// Returned by KeyboardInput::getInputAsAngle when the input does not parse
-constexpr double ANGLE_INVALID = -100000;
+
+// The longest text that can be typed
+constexpr uint8_t INPUT_MAX_LENGTH = 20;
 
 class KeyboardInput {
 public:
-    char buffer[50] = {};
-    uint8_t length = 0;
-
     void update();
+
+    void setListener(Page *page);
+
+    // Where Opt goes, from anywhere
+    void setRoot(Page *page);
+
+    // What has been typed
+    const char *text() const { return buffer; }
+
+    // Adds a character to what has been typed, if there is room: for a page that takes a key as another character,
+    // such as a hemisphere letter in upper case
+    void append(char c);
+
+    // Replaces what has been typed, such as by an autocompletion; cut to fit
+    void setText(const char *typed);
 
     void clearPrompt();
 
-    void setListener(KeyboardListener *kl);
-
-    void setRootListener(KeyboardListener *rl);
-
     void prompt();
-
-    int getInputAsInt();
-
-    double getInputAsAngle();
-
-    double getInputAsDouble();
-
-    bool getInputAs3Ints(uint32_t *i1, uint32_t *i2, uint32_t *i3);
 
     void lockCaps();
 
     void unlockCaps();
 
 private:
-    KeyboardListener *root = nullptr;
-    KeyboardListener *listener = nullptr;
-    boolean capsLocked = false;
+    char buffer[INPUT_MAX_LENGTH + 1] = {};
+    uint8_t length = 0;
+    Page *root = nullptr;
+    Page *listener = nullptr;
+    bool capsLocked = false;
 };
 
 
-class LatitudeInput : public KeyboardListener {
+/*
+ * Text as the navigator types it, in text_convert.cpp. Each parser takes the whole text: nothing may follow what it
+ * reads.
+ */
+
+/*
+ * A spherical coordinate, latitude or longitude, in degrees, negative to the south and west:
+ *   -dd.ddd                       decimal degrees, signed, no hemisphere letter
+ *   dd'mm'H  dd'mm.m'H            degrees and minutes, H the hemisphere: N, S, E or W
+ *   dd'mm'ss'H  dd'mm'ss.s'H      degrees, minutes and seconds
+ */
+bool parse_coordinate(const char *text, double *degrees);
+
+/*
+ * A sextant altitude, in degrees:
+ *   dd.ddddddd   decimal degrees (fraction optional)
+ *   dd'mm.m'     degrees and decimal minutes (fraction and trailing ' optional), minutes below 60
+ */
+bool parse_altitude(const char *text, double *degrees);
+
+// A number as far as it reads as one; 0 if it does not
+double parse_number(const char *text);
+
+// Three whole numbers separated by -, such as a date or a time: 2026-11-30, 14-05-00
+bool parse_triple(const char *text, uint32_t *first, uint32_t *second, uint32_t *third);
+
+// A position as two lines, dd'mm.m N and ddd'mm.m E, without a newline at the end
+void format_position(char *text, size_t size, const position_coords &position);
+
+
+// An input: asks for one value, then leaves, set telling whether it was given. Esc leaves without
+class InputBase : public Page {
 public:
-    LatitudeInput()
-        : KeyboardListener("") { }
-
-    void setParent(KeyboardListener *p) override;
-
-    void display() override;
-
-    bool notifyCharacter(char c) override;
+    InputBase() : Page("") { }
 
     void notifyEsc() override;
 
-    void notifyTab() override;
-
-    void notifyDel() override;
-
-    void notifyEnter() override;
-
-    double latitude = 0;
-    boolean set = false;
-};
-
-class LongitudeInput : public KeyboardListener {
-public:
-    LongitudeInput() : KeyboardListener("") { }
-
-    void setParent(KeyboardListener *p) override;
-
-    void display() override;
-
-    bool notifyCharacter(char c) override;
-
-    void notifyEsc() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
-
-    void notifyEnter() override;
-
-    double longitude = 0;
-    boolean set = false;
-};
-
-
-class TimeInput : public KeyboardListener {
-public:
-    TimeInput() : KeyboardListener("") { }
-
-    void display() override;
-
-    bool notifyCharacter(char c) override;
-
-    void notifyEsc() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
-
-    void notifyEnter() override;
-
-    uint32_t hours = 0;
-    uint32_t minutes = 0;
-    uint32_t seconds = 0;
-    boolean set = false;
-};
-
-class DateInput : public KeyboardListener {
-public:
-    DateInput() : KeyboardListener("") { }
-
-    void display() override;
-
-    bool notifyCharacter(char c) override;
-
-    void notifyEsc() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
-
-    void notifyEnter() override;
-
-    uint32_t year = 0;
-    uint32_t month = 0;
-    uint32_t day = 0;
-    boolean set = false;
-};
-
-
-// Wizards: a sequence of inputs, done() acts on them
-
-class WizardBase : public KeyboardListener {
-public:
-    explicit WizardBase(const char *n)
-        : KeyboardListener(n) {
-    }
-
-    void display() override = 0;
-    bool notifyCharacter(char c) override;
-    void notifyEsc() override;
-    void notifyTab() override;
-    void notifyDel() override;
-    void notifyEnter() override;
-};
-
-
-class PointWizard : public WizardBase {
-
-public:
-
-    explicit PointWizard(const char *n);
-
-    void display() override;
-    void setParent(KeyboardListener *p) override;
+    bool set = false;
 
 protected:
+    void enter() override;
 
+    // The question, on the cleared canvas
+    virtual void printQuestion() = 0;
+
+    // Clears the canvas and asks again
+    void draw();
+
+    // The value is given
+    void accept();
+
+    // The value is not given
+    void cancel();
+};
+
+
+// A latitude or a longitude, as parse_coordinate reads it; not a coordinate leaves without. The hemisphere letters
+// are taken in either case, and entered in upper case
+class CoordinateInput : public InputBase {
+public:
+    // positive and negative: the hemisphere letters, N and S or E and W
+    CoordinateInput(const char *question, char positive, char negative)
+        : question(question), positive(positive), negative(negative) { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+    double degrees = 0;
+
+protected:
+    void printQuestion() override;
+
+private:
+    const char *const question;
+    const char positive;
+    const char negative;
+};
+
+
+// Three whole numbers, as parse_triple reads them, such as a date or a time; not three numbers leaves without
+class TripleInput : public InputBase {
+public:
+    // format: a second line telling how to write it
+    TripleInput(const char *question, const char *format) : question(question), format(format) { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+    uint32_t first = 0;
+    uint32_t second = 0;
+    uint32_t third = 0;
+
+protected:
+    void printQuestion() override;
+
+private:
+    const char *const question;
+    const char *const format;
+};
+
+
+/*
+ * Wizards: pages driven by a state. A wizard opens its inputs one by one, and when each one leaves, resume() takes
+ * the state on from there. enter() starts from the first state.
+ */
+
+class WizardBase : public Page {
+public:
+    explicit WizardBase(const char *n) : Page(n) { }
+};
+
+
+// A latitude, then a longitude; done() acts on them
+class PointWizard : public WizardBase {
+public:
+    explicit PointWizard(const char *n) : WizardBase(n) { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+    virtual void done() = 0;
+
+    CoordinateInput latitudeInput{"Enter Latitude", 'N', 'S'};
+    CoordinateInput longitudeInput{"Enter Longitude", 'E', 'W'};
+
+private:
     enum {
         LATITUDE,
-        LONGITUDE,
-        DONE
-    } state;
-    LatitudeInput *latIn;
-    LongitudeInput *lonIn;
-
-    virtual void done() = 0;
+        LONGITUDE
+    } state = LATITUDE;
 };
 
 
+// A number, typed on the wizard's own page; done() stores it, and shows the outcome or leaves
 class ScalarWizard : public WizardBase {
-
 public:
-    explicit ScalarWizard(const char *n)
-        : WizardBase(n) {
-    }
+    explicit ScalarWizard(const char *n) : WizardBase(n) { }
 
-    void display() override = 0;
-    void setParent(KeyboardListener *p) override;
     bool notifyCharacter(char c) override;
-    void notifyTab() override;
-    void notifyDel() override;
+
     void notifyEnter() override;
 
 protected:
+    void enter() override;
+
+    // The question, on the cleared canvas
+    virtual void printQuestion() = 0;
+
+    virtual void done() = 0;
 
     double input = 0;
-    virtual void done() = 0;
 };
 
 

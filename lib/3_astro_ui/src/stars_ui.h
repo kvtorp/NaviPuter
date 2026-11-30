@@ -10,15 +10,15 @@
 #include <stars_types.h>
 #include <result_log.h>
 
-class AlmanacBase : public CalculationBase {
+// The almanac of one body, until a key is pressed
+class AlmanacBase : public View {
 public:
-    AlmanacBase() : CalculationBase("") {}
+    AlmanacBase() : View("") {}
 
     void setBody(uint8_t b);
 
-    void display() override;
-
 protected:
+    void enter() override;
 
     uint8_t body = 0;
 
@@ -27,17 +27,14 @@ protected:
 };
 
 
-class BodyChooser : public KeyboardListener {
+// Finds a body by name as it is typed; Tab completes as far as the names agree
+class BodyChooser : public Page {
 public:
     explicit BodyChooser()
-        : KeyboardListener("Choose Object") {
+        : Page("Choose Object") {
     }
 
-    void display() override;
-
     bool notifyCharacter(char c) override;
-
-    void notifyEsc() override;
 
     void notifyTab() override;
 
@@ -46,6 +43,7 @@ public:
     void notifyEnter() override;
 
 protected:
+    void enter() override;
 
     // Called on Enter with the first matching body; the default opens the almanac for it
     virtual void bodyChosen(uint8_t body);
@@ -63,91 +61,68 @@ private:
 // A BodyChooser for use in wizards: stores the choice and returns to the parent
 class BodyInput : public BodyChooser {
 public:
-    void display() override;
-
     void notifyEsc() override;
 
     uint8_t body = SOLAR_INVALID;
-    boolean set = false;
+    bool set = false;
 
 protected:
+    void enter() override;
+
     void bodyChosen(uint8_t b) override;
 };
 
 
 // Menu style limb chooser: 1 lower, 2 center, 3 upper
-class LimbInput : public KeyboardListener {
+class LimbInput : public InputBase {
 public:
-    LimbInput() : KeyboardListener("") { }
-
-    void display() override;
-
     bool notifyCharacter(char c) override;
 
-    void notifyEsc() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
-
-    void notifyEnter() override;
-
     limb_t limb = LIMB_CENTER;
-    boolean set = false;
+
+protected:
+    void printQuestion() override;
 };
 
 
-// Sextant altitude, as dd.ddddddd or dd'mm.m' (the trailing ' is optional)
-class AltitudeInput : public KeyboardListener {
+// Sextant altitude, as parse_altitude reads it. Not an altitude asks again
+class AltitudeInput : public InputBase {
 public:
-    AltitudeInput() : KeyboardListener("") { }
-
-    void display() override;
-
     bool notifyCharacter(char c) override;
-
-    void notifyEsc() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
 
     void notifyEnter() override;
 
     double altitude = 0; // Radians
-    boolean set = false;
+
+protected:
+    void enter() override;
+
+    void printQuestion() override;
 
 private:
-    void draw(bool invalid);
+    // Set when the last entry was not an altitude, and the question says so
+    bool invalid = false;
 };
 
 
-class ObservationWizard : public KeyboardListener {
+// The body, the limb for the Sun and the Moon, and the altitude; then reduces the sight and stores it
+class ObservationWizard : public WizardBase {
 public:
-    ObservationWizard() : KeyboardListener("New") { }
+    ObservationWizard() : WizardBase("New") { }
 
-    void setParent(KeyboardListener *p) override;
+    void resume() override;
 
-    void display() override;
-
-    bool notifyCharacter(char c) override;
-
-    void notifyEsc() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
-
-    void notifyEnter() override;
+protected:
+    void enter() override;
 
 private:
 
+    // The input opened last
     enum {
-        BODY,
-        BODY_ENTERED,
-        LIMB_ENTERED,
-        ALTITUDE_ENTERED
-    } state = BODY;
+        BODY_ASKED,
+        LIMB_ASKED,
+        ALTITUDE_ASKED
+    } state = BODY_ASKED;
 
     BodyInput bodyInput;
     LimbInput limbInput;
@@ -157,7 +132,6 @@ private:
     observation_t observation;
     char resultMessage[48] = {};
 
-    void abort();
     void askAltitude();
     void process();
 
@@ -168,18 +142,18 @@ private:
 
 // One stored observation: body, entered altitude, azimuth if known, and the verdict of the last calculation.
 // 1 or Esc goes back to the list, 0 deletes it: 0 sits at the far end of the keyboard from Esc and 1.
-class ObservationDetail : public CalculationBase {
+class ObservationDetail : public View {
 public:
-    ObservationDetail() : CalculationBase("Observation") { }
+    ObservationDetail() : View("Observation") { }
 
     // The observation is not copied: it must stay in place while shown
     void setObservation(uint32_t number, const observation_t *shown);
 
-    void display() override;
-
     bool notifyCharacter(char c) override;
 
 protected:
+    void enter() override;
+
     uint32_t number = 0;
 
     // The bottom line, and what 0 does: delete here
@@ -217,15 +191,16 @@ private:
 // Lists stored observations by body name, a window of LIST_WINDOW at a time, numbered 1 to LIST_WINDOW on screen.
 // ; moves the window up, . moves it down, a number opens that observation. Observations are read from SD as they are
 // shown, never all at once. The window stays where it was when coming back to the list.
-class ListObservations : public CalculationBase {
+class ListObservations : public View {
 public:
-    ListObservations() : CalculationBase("List") { }
-
-    void display() override;
+    ListObservations() : View("List") { }
 
     bool notifyCharacter(char c) override;
 
     static constexpr uint32_t LIST_WINDOW = 6;
+
+protected:
+    void enter() override;
 
 private:
 
@@ -248,7 +223,8 @@ class CalculateIntercepts : public CalculationBase {
 public:
     CalculateIntercepts() : CalculationBase("Calculate") { }
 
-    void display() override;
+protected:
+    void enter() override;
 
 private:
     char resultMessage[128] = {};
@@ -267,17 +243,18 @@ private:
 // the selected one's number shows in the lower left corner, and its intercepts in blue. Points off the screen are
 // arrowheads at the edge. Enter opens the selected observation, from which back and exclude return to the plot, or
 // with none selected shows the result as text. Any other key goes back to the menu.
-class PlotResult : public CalculationBase {
+class PlotResult : public View {
 public:
-    PlotResult() : CalculationBase("Plot") { }
-
-    void display() override;
+    PlotResult() : View("Plot") { }
 
     bool notifyCharacter(char c) override;
-    void notifyEsc() override;
-    void notifyTab() override;
-    void notifyDel() override;
     void notifyEnter() override;
+
+protected:
+    void enter() override;
+
+    // Back to the usual layout, and leaves
+    void notifyAnyKey() override;
 
 private:
     static constexpr int32_t NO_OBSERVATION = -1;
@@ -302,7 +279,6 @@ private:
     const char *readSelected();
     void drawLabels(int32_t width, int32_t height);
     void step(int32_t direction);
-    void leave();
     void showText();
     void openSelected();
     // Returns a message if the observation cannot be shown
@@ -314,7 +290,8 @@ class ClearObservations : public CalculationBase {
 public:
     ClearObservations() : CalculationBase("Clear") { }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -324,7 +301,8 @@ class ResetObservations : public CalculationBase {
 public:
     ResetObservations() : CalculationBase("Reset") { }
 
-    void display() override;
+protected:
+    void enter() override;
 
 private:
     // Kept here rather than on the stack, it holds a full almanac
@@ -344,9 +322,9 @@ public:
         : ScalarWizard("Height of eye") {
     }
 
-    void display() override;
-
 protected:
+    void printQuestion() override;
+
     void done() override;
 };
 
@@ -358,9 +336,9 @@ public:
         : ScalarWizard("Shape ratio") {
     }
 
-    void display() override;
-
 protected:
+    void printQuestion() override;
+
     void done() override;
 };
 

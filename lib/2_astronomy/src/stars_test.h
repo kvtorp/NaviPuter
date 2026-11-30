@@ -13,7 +13,8 @@ class AlmanacTest : public CalculationBase {
 public:
     explicit  AlmanacTest() : CalculationBase("Test almanac") {}
 
-    void display() override;
+protected:
+    void enter() override;
 
 private:
 
@@ -27,8 +28,8 @@ public:
         : CalculationBase("Check star files") {
     }
 
-    void display() override;
-
+protected:
+    void enter() override;
 };
 
 #endif //NAVIPUTER_STARS_TEST_H

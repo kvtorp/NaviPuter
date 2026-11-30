@@ -1,86 +1,173 @@
-#include <stdlib.h>
-#include <stdint.h>
 #include "screen.h"
 #include <Arduino.h>
-#include <Regexp.h>
 #include <M5Cardputer.h>
 
 
-int getSign(const char *buffer, const int len) {
-    if (len == 0)
-        return 1;
+/*
+ * The layout of the display, 240 by 135 pixels lying down: the canvas at the top, inside a margin, and the prompt at
+ * the bottom, under a green line
+ */
+static constexpr int32_t DISPLAY_WIDTH = 240;
+static constexpr int32_t DISPLAY_HEIGHT = 135;
 
-    switch (buffer[0]) {
-        case '-':
-        case 'S':
-        case 's':
-        case 'W':
-        case 'w':
-            return -1;
+static constexpr int32_t PROMPT_HEIGHT = 20;
+static constexpr int32_t PROMPT_TOP = DISPLAY_HEIGHT - PROMPT_HEIGHT;
+// The typed text, after the > sign
+static constexpr int32_t PROMPT_TEXT_LEFT = 12;
 
-        case 'N':
-        case 'n':
-        case 'E':
-        case 'e':
-            return 1;
+// The line above the prompt
+static constexpr int32_t FRAME_TOP = PROMPT_TOP - 3;
+
+static constexpr int32_t CANVAS_LEFT = 2;
+static constexpr int32_t CANVAS_TOP = 2;
+static constexpr int32_t CANVAS_WIDTH = DISPLAY_WIDTH - 2 * CANVAS_LEFT;
+// Ends 4 pixels above the line
+static constexpr int32_t CANVAS_HEIGHT = FRAME_TOP - 4 - CANVAS_TOP;
+
+
+Screen screen;
+KeyboardInput keys;
+
+
+// ************** Page
+
+void Page::open(Page *returnTo) {
+    parent = returnTo;
+    keys.setListener(this);
+    keys.clearPrompt();
+
+    enter();
+}
+
+void Page::resume() {
+    enter();
+}
+
+void Page::leave() {
+    keys.setListener(parent);
+    keys.clearPrompt();
+
+    parent->resume();
+}
+
+bool Page::notifyCharacter(const char c) {
+    return false;
+}
+
+void Page::notifyEsc() {
+    leave();
+}
+
+void Page::notifyTab() {
+}
+
+void Page::notifyDel() {
+}
+
+void Page::notifyEnter() {
+}
+
+
+// ************** View
+
+bool View::notifyCharacter(const char c) {
+    notifyAnyKey();
+    return false;
+}
+
+void View::notifyEsc() {
+    notifyAnyKey();
+}
+
+void View::notifyTab() {
+    notifyAnyKey();
+}
+
+void View::notifyDel() {
+    notifyAnyKey();
+}
+
+void View::notifyEnter() {
+    notifyAnyKey();
+}
+
+void View::notifyAnyKey() {
+    leave();
+}
+
+
+// ************** MenuBase
+
+Page *MenuBase::add(Page *entry) {
+    if (entryCount >= MENU_MAX_ENTRIES) {
+        LOG_ERROR("ER0603", "Menu %s is full: %s does not fit", name, entry->name);
+        Serial.flush();
+        abort();
     }
 
-    return 0;
+    entries[entryCount] = entry;
+    entryCount++;
+
+    return entry;
 }
 
-double getIntegerPart(const char *buffer, const int len) {
-    int result = 0;
+MenuBase *MenuBase::add(MenuBase *entry) {
+    add(static_cast<Page *>(entry));
 
-    for (int i = 0; i < len; i++) {
-        result = 10 * result + (buffer[i] - '0');
+    return entry;
+}
+
+void MenuBase::enter() {
+    screen.clearScreen();
+
+    for (uint32_t i = 0; i < entryCount; i++) {
+        screen.canvas->print(i + 1);
+        screen.canvas->print(": ");
+        screen.canvas->println(entries[i]->name);
     }
 
-    return (double) result;
+    screen.update();
 }
 
-uint32_t getInteger(const char *buffer, const int len) {
-    uint32_t result = 0;
+bool MenuBase::notifyCharacter(const char c) {
+    const int chosen = c - '1';
 
-    for (int i = 0; i < len; i++) {
-        result = 10 * result + (buffer[i] - '0');
+    if (chosen < 0 || chosen >= entryCount) {
+        // Not a menu entry
+        return false;
     }
 
-    return result;
-}
+    LOG_STATUS("Menu %s > %s", name, entries[chosen]->name);
+    entries[chosen]->open(this);
 
-double getFractionPart(const char *buffer, const int len) {
-    double result = 0;
-
-    for (int i = len - 1; i >= 0; i--) {
-        result = (result + (buffer[i] - '0')) / 10.0;
-    }
-
-    return result;
+    return false;
 }
 
 
-KeyboardListener::KeyboardListener(const char *n) {
-    name = n;
+// ************** Message
+
+void Message::show(Page *returnTo, const char *message) {
+    snprintf(text, sizeof(text), "%s", message);
+
+    open(returnTo);
 }
 
-void KeyboardListener::setParent(KeyboardListener *p) {
-    parent = p;
+void Message::show(Page *returnTo, const char *message, const position_coords &position) {
+    char positionText[32];
+    format_position(positionText, sizeof(positionText), position);
+    snprintf(text, sizeof(text), "%s\n%s", message, positionText);
+
+    open(returnTo);
 }
 
-KeyboardListener *KeyboardListener::addSubMenu(KeyboardListener *kl) {
-    if (menuEntries >= 6)
-        return kl;
-
-    kl->setParent(this);
-    subMenus[menuEntries] = kl;
-    menuEntries++;
-
-    return kl;
+void Message::enter() {
+    screen.clearScreen();
+    screen.canvas->println(text);
+    screen.update();
 }
 
 
-Screen::Screen() {
-}
+// ************** Screen
 
 void Screen::init(M5Canvas *c) {
     M5Cardputer.Display.setRotation(1);
@@ -88,78 +175,27 @@ void Screen::init(M5Canvas *c) {
     drawFrame();
     M5Cardputer.Display.setFont(&fonts::FreeMono9pt7b);
 
-    //  Serial.println(M5Cardputer.Display.width());
-    //  Serial.println(M5Cardputer.Display.height());
-
     canvas = c;
 
     canvas->setFont(&fonts::FreeMono9pt7b);
     canvas->setTextSize(1);
-    canvas->createSprite(M5Cardputer.Display.width() - 4,
-                         M5Cardputer.Display.height() - 29);
+
+    // Once, for good: allocating as the screens change could fail on a fragmented heap, and leave the screen blank
+    const void *allocated = canvas->createSprite(DISPLAY_WIDTH, DISPLAY_HEIGHT);
+
+    if (allocated == nullptr) {
+        LOG_ERROR("ER0604", "No memory for the canvas, %ld by %ld", (long) DISPLAY_WIDTH, (long) DISPLAY_HEIGHT);
+    }
+
     canvas->setTextScroll(true);
+    clearScreen();
 }
 
-void Screen::printPosition(const position_coords position) {
-    double angle = position.latitude;
-    int degreesPart = 0;
-    int minutesPart = 0;
-    int minutesFractionPart = 0;
-    char cardinalDirection = ' ';
+void Screen::printPosition(const position_coords &position) {
+    char text[32];
+    format_position(text, sizeof(text), position);
 
-    if (angle < 0) {
-        cardinalDirection = 'S';
-        angle = -angle;
-    } else {
-        cardinalDirection = 'N';
-    }
-
-    degreesPart = angle;
-    angle = 60.0 * (angle - degreesPart) + 0.05;
-
-    minutesPart = angle;
-    angle = 10.0 * (angle - minutesPart);
-
-    // Rounding might have pushed the minutes to a full degree
-    if (minutesPart > 59) {
-        degreesPart += 1;
-        minutesPart -= 60;
-    }
-
-    minutesFractionPart = angle;
-
-    canvas->printf("%02d'%02d.%01d %c", degreesPart, minutesPart, minutesFractionPart, cardinalDirection);
-    canvas->println();
-
-    angle = position.longitude;
-    degreesPart = 0;
-    minutesPart = 0;
-    minutesFractionPart = 0;
-    cardinalDirection = ' ';
-
-    if (angle < 0) {
-        cardinalDirection = 'W';
-        angle = -angle;
-    } else {
-        cardinalDirection = 'E';
-    }
-
-    degreesPart = angle;
-    angle = 60.0 * (angle - degreesPart) + 0.05;
-
-    minutesPart = angle;
-    angle = 10.0 * (angle - minutesPart);
-
-    // Rounding might have pushed the minutes to a full degree
-    if (minutesPart > 59) {
-        degreesPart += 1;
-        minutesPart -= 60;
-    }
-
-    minutesFractionPart = angle;
-
-    canvas->printf("%03d'%02d.%01d %c", degreesPart, minutesPart, minutesFractionPart, cardinalDirection);
-    canvas->println();
+    canvas->println(text);
 }
 
 void Screen::printScalar(const double scalar) {
@@ -172,26 +208,23 @@ void Screen::printTime(const int hours, const int minutes) {
     canvas->println();
 }
 
+// Text wraps and scrolls inside the scroll rectangle: the part of the canvas that update() shows
 void Screen::clearScreen() {
-    canvas->deleteSprite();
-    canvas->createSprite(
-        M5Cardputer.Display.width() - 4,
-        M5Cardputer.Display.height() - 29);
+    canvas->fillSprite(TFT_BLACK);
+    canvas->setScrollRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     canvas->setCursor(0, 0);
 }
 
+// Only the part above the prompt: the rest of the canvas is not used in this layout
 void Screen::update() {
-    canvas->pushSprite(2, 2);
-}
-
-void Screen::drawFrame() {
-    M5Cardputer.Display.drawRect(0, M5Cardputer.Display.height() - 23, M5Cardputer.Display.width(),
-                                 M5Cardputer.Display.height() - 24, GREEN);
+    M5Cardputer.Display.setClipRect(CANVAS_LEFT, CANVAS_TOP, CANVAS_WIDTH, CANVAS_HEIGHT);
+    canvas->pushSprite(CANVAS_LEFT, CANVAS_TOP);
+    M5Cardputer.Display.clearClipRect();
 }
 
 void Screen::clearFullScreen() {
-    canvas->deleteSprite();
-    canvas->createSprite(M5Cardputer.Display.width(), M5Cardputer.Display.height());
+    canvas->fillSprite(TFT_BLACK);
+    canvas->clearScrollRect();
     canvas->setCursor(0, 0);
 }
 
@@ -200,36 +233,41 @@ void Screen::updateFullScreen() {
 }
 
 void Screen::restoreLayout() {
-    M5Cardputer.Display.fillScreen(BLACK);
+    M5Cardputer.Display.fillScreen(TFT_BLACK);
     drawFrame();
     clearScreen();
 }
 
-
-void KeyboardInput::prompt() {
-    buffer[length] = 0;
-    buffer[length + 1] = '0';
-    M5Cardputer.Display.fillRect(
-        0, M5Cardputer.Display.height() - 20,
-        M5Cardputer.Display.width(), 20,
-        BLACK);
-    M5Cardputer.Display.drawString(">", 0, M5Cardputer.Display.height() - 20);
-    M5Cardputer.Display.drawString(buffer, 12, M5Cardputer.Display.height() - 20);
+void Screen::drawPrompt(const char *typed) {
+    M5Cardputer.Display.fillRect(0, PROMPT_TOP, DISPLAY_WIDTH, PROMPT_HEIGHT, TFT_BLACK);
+    M5Cardputer.Display.drawString(">", 0, PROMPT_TOP);
+    M5Cardputer.Display.drawString(typed, PROMPT_TEXT_LEFT, PROMPT_TOP);
 }
 
+// The line above the prompt, and the sides beside it down to the bottom edge; the prompt covers all of the sides
+// but the top 3 pixels
+void Screen::drawFrame() {
+    M5Cardputer.Display.drawFastHLine(0, FRAME_TOP, DISPLAY_WIDTH, TFT_GREEN);
+    M5Cardputer.Display.drawFastVLine(0, FRAME_TOP, DISPLAY_HEIGHT - FRAME_TOP, TFT_GREEN);
+    M5Cardputer.Display.drawFastVLine(DISPLAY_WIDTH - 1, FRAME_TOP, DISPLAY_HEIGHT - FRAME_TOP, TFT_GREEN);
+}
+
+
+// ************** KeyboardInput
+
 void KeyboardInput::update() {
-    boolean promptUpdated = false;
-
-    if (!M5Cardputer.Keyboard.isChange())
+    if (!M5Cardputer.Keyboard.isChange()) {
         return;
+    }
 
-    if (!M5Cardputer.Keyboard.isPressed())
+    if (!M5Cardputer.Keyboard.isPressed()) {
         return;
+    }
 
     Keyboard_Class::KeysState status = M5Cardputer.Keyboard.keysState();
 
     if (status.opt || !listener) {
-        root->display();
+        root->open(root);
         return;
     }
 
@@ -243,7 +281,7 @@ void KeyboardInput::update() {
         if (length > 0) {
             length--;
             buffer[length] = '\0';
-            promptUpdated = true;
+            prompt();
         }
     }
 
@@ -251,157 +289,66 @@ void KeyboardInput::update() {
         listener->notifyEnter();
     }
 
-    for (char i: status.word) {
-        if (capsLocked && i >= 'a' && i <= 'z') {
-            i = i - 'a' + 'A';
+    for (char c: status.word) {
+        if (capsLocked && c >= 'a' && c <= 'z') {
+            c = c - 'a' + 'A';
         }
 
-        switch (i) {
-            case '`':
-                listener->notifyEsc();
-                break;
+        // The Esc key
+        if (c == '`') {
+            listener->notifyEsc();
+            continue;
+        }
 
-            default:
+        if (length >= INPUT_MAX_LENGTH) {
+            continue;
+        }
 
-                if (length < 20 && listener->notifyCharacter(i)) {
-                    buffer[length] = i;
-                    length++;
-                    buffer[length] = '\0';
-                    promptUpdated = true;
-                }
+        const bool accepted = listener->notifyCharacter(c);
+
+        if (accepted) {
+            append(c);
         }
     }
+}
 
-    if (promptUpdated) {
-        prompt();
+void KeyboardInput::setListener(Page *page) {
+    listener = page;
+}
+
+void KeyboardInput::setRoot(Page *page) {
+    root = page;
+}
+
+void KeyboardInput::append(const char c) {
+    if (length >= INPUT_MAX_LENGTH) {
+        return;
     }
+
+    buffer[length] = c;
+    length++;
+    buffer[length] = '\0';
+
+    prompt();
+}
+
+void KeyboardInput::setText(const char *typed) {
+    strncpy(buffer, typed, INPUT_MAX_LENGTH);
+    buffer[INPUT_MAX_LENGTH] = '\0';
+    length = strlen(buffer);
+
+    prompt();
 }
 
 void KeyboardInput::clearPrompt() {
     length = 0;
+    buffer[0] = '\0';
+
     prompt();
 }
 
-int KeyboardInput::getInputAsInt() {
-    if (length == 0) return 0;
-
-    buffer[length] = '\0';
-
-    return atoi(buffer);
-}
-
-
-double KeyboardInput::getInputAsDouble() {
-    char *endpoint;
-
-    if (length == 0) return 0;
-
-    buffer[length] = '\0';
-
-    return strtod(buffer, &endpoint);
-}
-
-
-double KeyboardInput::getInputAsAngle() {
-    double result = ANGLE_INVALID;
-    MatchState ms;
-    char matchResult = 0;
-
-    buffer[length] = '\0';
-
-    ms.Target(buffer, length);
-
-    //  -66.666666 or 66.66666
-    matchResult = ms.Match("^(%-?)(%d+)%.(%d+)");
-    if (matchResult > 0) {
-        result = getIntegerPart(ms.capture[1].init, ms.capture[1].len);
-        result += getFractionPart(ms.capture[2].init, ms.capture[2].len);
-        result *= getSign(ms.capture[0].init, ms.capture[0].len);
-
-        return result;
-    }
-
-    //  66'40'S or 66'40'N
-    matchResult = ms.Match("^(%d+)%'(%d+)%'([NSEWnsew])");
-    if (matchResult > 0) {
-        result = getIntegerPart(ms.capture[1].init, ms.capture[1].len);
-        result = result / 60.0;
-        result += getIntegerPart(ms.capture[0].init, ms.capture[0].len);
-        result *= getSign(ms.capture[2].init, ms.capture[2].len);
-
-        return result;
-    }
-
-    //  66'40.0'S or 66'40.0'N
-    matchResult = ms.Match("^(%d+)%'(%d+)%.(%d+)%'([NSEWnsew])");
-    if (matchResult > 0) {
-        result = getFractionPart(ms.capture[2].init, ms.capture[2].len);
-        result += getIntegerPart(ms.capture[1].init, ms.capture[1].len);
-        result = result / 60.0;
-        result += getIntegerPart(ms.capture[0].init, ms.capture[0].len);
-        result *= getSign(ms.capture[3].init, ms.capture[3].len);
-
-        return result;
-    }
-
-    //  66'40'0'S or 66'40'0'N
-    matchResult = ms.Match("^(%d+)%'(%d+)%'(%d+)%'([NSEWnsew])");
-    if (matchResult > 0) {
-        result = getIntegerPart(ms.capture[2].init, ms.capture[2].len);
-        result = result / 60.0;
-        result += getIntegerPart(ms.capture[1].init, ms.capture[1].len);
-        result = result / 60.0;
-        result += getIntegerPart(ms.capture[0].init, ms.capture[0].len);
-        result *= getSign(ms.capture[3].init, ms.capture[3].len);
-
-        return result;
-    }
-
-    //  66'40'0.0'S or 66'40'0.0'N
-    matchResult = ms.Match("^(%d+)%'(%d+)%'(%d+)%.(%d+)%'([NSEWnsew])");
-    if (matchResult > 0) {
-        result = getFractionPart(ms.capture[3].init, ms.capture[3].len);
-        result += getIntegerPart(ms.capture[2].init, ms.capture[2].len);
-        result = result / 60.0;
-        result += getIntegerPart(ms.capture[1].init, ms.capture[1].len);
-        result = result / 60.0;
-        result += getIntegerPart(ms.capture[0].init, ms.capture[0].len);
-        result *= getSign(ms.capture[4].init, ms.capture[4].len);
-
-        return result;
-    }
-
-    return result;
-}
-
-bool KeyboardInput::getInputAs3Ints(uint32_t *i1, uint32_t *i2, uint32_t *i3) {
-    MatchState ms;
-    char matchResult = 0;
-
-    buffer[length] = '\0';
-
-    ms.Target(buffer, length);
-
-    //  12-34-56
-    matchResult = ms.Match("^(%d+)%-(%d+)%-(%d+)");
-    if (matchResult > 0) {
-        *i1 = getInteger(ms.capture[0].init, ms.capture[0].len);
-        *i2 = getInteger(ms.capture[1].init, ms.capture[1].len);
-        *i3 = getInteger(ms.capture[2].init, ms.capture[2].len);
-
-        return true;
-    }
-
-    return false;
-}
-
-
-void KeyboardInput::setListener(KeyboardListener *kl) {
-    listener = kl;
-}
-
-void KeyboardInput::setRootListener(KeyboardListener *rl) {
-    root = rl;
+void KeyboardInput::prompt() {
+    screen.drawPrompt(buffer);
 }
 
 void KeyboardInput::lockCaps() {
@@ -413,429 +360,131 @@ void KeyboardInput::unlockCaps() {
 }
 
 
-// ************** MenuBase
-void MenuBase::display() {
-    keys.setListener(this);
-    keys.clearPrompt();
+// ************** Inputs
 
+void InputBase::enter() {
+    set = false;
+
+    draw();
+}
+
+void InputBase::draw() {
     screen.clearScreen();
-    printPage();
+    printQuestion();
     screen.update();
 }
 
-void MenuBase::notifyEsc() {
-    parent->display();
+void InputBase::notifyEsc() {
+    cancel();
 }
 
-void MenuBase::notifyTab() {
+void InputBase::accept() {
+    set = true;
+    leave();
 }
 
-void MenuBase::notifyDel() {
+void InputBase::cancel() {
+    set = false;
+    leave();
 }
 
-void MenuBase::notifyEnter() {
-}
 
-void MenuBase::printPage() {
-    for (uint32_t i = 0; i < menuEntries; i++) {
-        screen.canvas->print((i + 1));
-        screen.canvas->print(": ");
-        screen.canvas->println(subMenus[i]->name);
-    }
-}
+bool CoordinateInput::notifyCharacter(const char c) {
+    const char upper = (char) toupper(c);
 
-bool MenuBase::notifyCharacter(const char c) {
-    const int sm = c - '1';
-
-    if (sm < 0 || sm >= menuEntries) {
-        // Not a menu entry
+    if (upper == positive || upper == negative) {
+        // Written in upper case, the way the hemisphere is shown
+        keys.append(upper);
         return false;
     }
 
-    LOG_STATUS("Menu %s > %s", name, subMenus[sm]->name);
-    subMenus[sm]->display();
-
-    return false;
+    return (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.';
 }
 
+void CoordinateInput::notifyEnter() {
+    const bool parsed = parse_coordinate(keys.text(), &degrees);
 
-void Message::setMessage(const char *msg) {
-    message = msg;
-}
-
-void Message::setPosition(const position_coords *pos) {
-    printPosition = pos != nullptr;
-    positionToPrint = printPosition ? *pos : position_coords{};
-}
-
-void Message::setScalar(const double *scalar) {
-    printScalar = scalar != nullptr;
-    scalarToPrint = printScalar ? *scalar : 0;
-}
-
-void Message::setDate(timepoint_t d) {
-    timepoint = d;
-    printDate = true;
-}
-
-void Message::setTime(timepoint_t t) {
-    timepoint = t;
-    printTime = true;
-}
-
-void Message::setParent(KeyboardListener *p) {
-    parent = p;
-}
-
-void Message::display() {
-    keys.setListener(this);
-
-    keys.clearPrompt();
-
-    screen.clearScreen();
-    screen.canvas->println(message);
-    if (printPosition) screen.printPosition(positionToPrint);
-    if (printScalar) screen.printScalar(scalarToPrint);
-    if (printDate) {
-        screen.canvas->print(timepoint.year);
-        screen.canvas->print("-");
-        if (timepoint.month < 10) {
-            screen.canvas->print("0");
-        }
-        screen.canvas->print(timepoint.month);
-        screen.canvas->print("-");
-        if (timepoint.day < 10) {
-            screen.canvas->print("0");
-        }
-        screen.canvas->println(timepoint.day);
-    }
-    if (printTime) {
-        if (timepoint.hour < 10) {
-            screen.canvas->print("0");
-        }
-        screen.canvas->print(timepoint.hour);
-        screen.canvas->print(":");
-        if (timepoint.minute < 10) {
-            screen.canvas->print("0");
-        }
-        screen.canvas->print(timepoint.minute);
-        screen.canvas->print(":");
-        if (timepoint.second < 10) {
-            screen.canvas->print("0");
-        }
-        screen.canvas->println(timepoint.second);
+    if (!parsed) {
+        // Not an angle: as for Esc, nothing is set
+        cancel();
+        return;
     }
 
-    screen.update();
-
-    printPosition = false;
-    printScalar = false;
-    printTime = false;
-    printDate = false;
+    accept();
 }
 
-bool Message::notifyCharacter(const char c) {
-    parent->display();
-    return false;
-}
-
-void Message::notifyEsc() {
-    parent->display();
-}
-
-void Message::notifyTab() {
-    parent->display();
-}
-
-void Message::notifyDel() {
-    parent->display();
-}
-
-void Message::notifyEnter() {
-    parent->display();
+void CoordinateInput::printQuestion() {
+    screen.canvas->println(question);
 }
 
 
-void LongitudeInput::setParent(KeyboardListener *p) {
-    parent = p;
-}
-
-void LongitudeInput::display() {
-    longitude = 0;
-    set = false;
-
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    screen.clearScreen();
-    screen.canvas->println("Enter Longitude");
-    screen.update();
-}
-
-bool LongitudeInput::notifyCharacter(const char c) {
-    return (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.' || c == 'E' || c == 'W' || c == 'e' || c == 'w';
-}
-
-void LongitudeInput::notifyEsc() {
-    parent->display();
-}
-
-void LongitudeInput::notifyTab() {
-}
-
-void LongitudeInput::notifyDel() {
-}
-
-
-void LongitudeInput::notifyEnter() {
-    longitude = keys.getInputAsAngle();
-    keys.clearPrompt();
-    set = (longitude != ANGLE_INVALID);
-
-    parent->display();
-}
-
-
-void LatitudeInput::setParent(KeyboardListener *p) {
-    parent = p;
-}
-
-void LatitudeInput::display() {
-    latitude = 0;
-    set = false;
-
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    screen.clearScreen();
-    screen.canvas->println("Enter Latitude");
-    screen.update();
-}
-
-bool LatitudeInput::notifyCharacter(const char c) {
-    return (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.' || c == 'N' || c == 'S' || c == 'n' || c == 's';
-}
-
-void LatitudeInput::notifyEsc() {
-    parent->display();
-}
-
-void LatitudeInput::notifyTab() {
-}
-
-void LatitudeInput::notifyDel() {
-}
-
-
-void LatitudeInput::notifyEnter() {
-    latitude = keys.getInputAsAngle();
-    keys.clearPrompt();
-    set = (latitude != ANGLE_INVALID);
-
-    parent->display();
-}
-
-
-bool CalculationBase::notifyCharacter(const char c) {
-    parent->display();
-
-    return false;
-}
-
-void CalculationBase::notifyEsc() {
-    parent->display();
-}
-
-void CalculationBase::notifyTab() {
-    parent->display();
-}
-
-void CalculationBase::notifyDel() {
-    parent->display();
-}
-
-void CalculationBase::notifyEnter() {
-    parent->display();
-}
-
-
-void TimeInput::display() {
-    hours = 0;
-    minutes = 0;
-    seconds = 0;
-    set = false;
-
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    screen.clearScreen();
-    screen.canvas->println("Enter UTC time");
-    screen.canvas->println("hh-mm-ss, 24h format");
-    screen.update();
-}
-
-bool TimeInput::notifyCharacter(const char c) {
+bool TripleInput::notifyCharacter(const char c) {
     return (c >= '0' && c <= '9') || c == '-';
 }
 
-void TimeInput::notifyEsc() {
-    parent->display();
+void TripleInput::notifyEnter() {
+    const bool parsed = parse_triple(keys.text(), &first, &second, &third);
+
+    if (!parsed) {
+        // Not three numbers: as for Esc, nothing is set
+        cancel();
+        return;
+    }
+
+    accept();
 }
 
-void TimeInput::notifyTab() {
-}
-
-void TimeInput::notifyDel() {
-}
-
-
-void TimeInput::notifyEnter() {
-    set = keys.getInputAs3Ints(&hours, &minutes, &seconds);
-    keys.clearPrompt();
-
-    parent->display();
-}
-
-void DateInput::display() {
-    year = 0;
-    month = 0;
-    day = 0;
-    set = false;
-
-    keys.setListener(this);
-    keys.clearPrompt();
-
-    screen.clearScreen();
-    screen.canvas->println("Enter date");
-    screen.canvas->println("yyyy-mm-dd");
-    screen.update();
-}
-
-bool DateInput::notifyCharacter(const char c) {
-    return (c >= '0' && c <= '9') || c == '-';
-}
-
-void DateInput::notifyEsc() {
-    parent->display();
-}
-
-void DateInput::notifyTab() {
-}
-
-void DateInput::notifyDel() {
+void TripleInput::printQuestion() {
+    screen.canvas->println(question);
+    screen.canvas->println(format);
 }
 
 
-void DateInput::notifyEnter() {
-    set = keys.getInputAs3Ints(&year, &month, &day);
-    keys.clearPrompt();
+// ************** Wizards
 
-    parent->display();
-}
-
-
-Screen screen;
-KeyboardInput keys;
-
-
-// Wizards
-
-bool WizardBase::notifyCharacter(const char c) {
-    parent->display();
-    return false;
-}
-
-
-void WizardBase::notifyEsc() {
-    parent->display();
-}
-
-
-void WizardBase::notifyTab() {
-    parent->display();
-}
-
-
-void WizardBase::notifyDel() {
-    parent->display();
-}
-
-
-void WizardBase::notifyEnter() {
-    parent->display();
-}
-
-
-PointWizard::PointWizard(const char *n) : WizardBase(n) {
-    latIn = new LatitudeInput();
-    lonIn = new LongitudeInput();
-
-    latIn->setParent(this);
-    lonIn->setParent(this);
-
+void PointWizard::enter() {
     state = LATITUDE;
+    latitudeInput.open(this);
 }
 
-
-void PointWizard::setParent(KeyboardListener *p) {
-    parent = p;
-    state = LATITUDE;
-}
-
-
-void PointWizard::display() {
+void PointWizard::resume() {
     switch (state) {
         case LATITUDE:
-            latIn->display();
-            state = LONGITUDE;
-            break;
-
-        case LONGITUDE:
-            // Esc, or not an angle: nothing is set, back where the wizard was chosen
-            if (!latIn->set) {
-                state = LATITUDE;
-                parent->display();
-                break;
+            // Esc, or not an angle: nothing is set, back where the wizard was opened
+            if (!latitudeInput.set) {
+                leave();
+                return;
             }
 
-            lonIn->display();
-            state = DONE;
-            break;
+            state = LONGITUDE;
+            longitudeInput.open(this);
+            return;
 
-        case DONE:
-            // Back to the start, so that the next time this wizard is chosen it asks again
-            state = LATITUDE;
-
-            if (!lonIn->set) {
-                parent->display();
-                break;
+        case LONGITUDE:
+            if (!longitudeInput.set) {
+                leave();
+                return;
             }
 
             done();
-            break;
+            return;
     }
 }
 
 
-void ScalarWizard::setParent(KeyboardListener *p) {
-    parent = p;
+void ScalarWizard::enter() {
+    screen.clearScreen();
+    printQuestion();
+    screen.update();
 }
-
 
 bool ScalarWizard::notifyCharacter(const char c) {
     return (c >= '0' && c <= '9') || c == '.';
 }
 
-
-void ScalarWizard::notifyTab() {
-}
-
-
-void ScalarWizard::notifyDel() {
-}
-
-
 void ScalarWizard::notifyEnter() {
-    input = keys.getInputAsDouble();
+    input = parse_number(keys.text());
+    keys.clearPrompt();
+
     done();
 }

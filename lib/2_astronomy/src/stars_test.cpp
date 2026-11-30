@@ -205,8 +205,7 @@ void serial_dump_observation(const almanac_t &observation) {
 }
 
 
-void AlmanacTest::display() {
-    keys.setListener(this);
+void AlmanacTest::enter() {
     screen.clearScreen();
 //    screen.canvas->println("Almanac test");
 //    screen.update();
@@ -400,8 +399,7 @@ static FixRecord fixRecord;
 // The planet ephemeris holds this many bodies, each for every day of its span
 constexpr uint32_t EPHEMERIS_BODIES = 8;
 
-void CheckStarFiles::display() {
-    keys.setListener(this);
+void CheckStarFiles::enter() {
     screen.clearScreen();
     screen.canvas->println("Checking files...");
     screen.update();

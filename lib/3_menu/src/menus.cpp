@@ -11,105 +11,71 @@
 
 // **************  Welcome
 
-void Welcome::setParent(KeyboardListener *p) {
-    parent = this;
-}
-
-void Welcome::display() {
-    keys.setListener(this);
-
+void Welcome::enter() {
     screen.clearScreen();
-    keys.clearPrompt();
-
     screen.canvas->println("Loxodromic");
     screen.canvas->println("Press any key");
-
     screen.update();
 }
 
-bool Welcome::notifyCharacter(const char c) {
-    goToMain();
-    return false;
-}
-
-void Welcome::notifyEsc() {
-    goToMain();
-}
-
-void Welcome::notifyTab() {
-    goToMain();
-}
-
-void Welcome::notifyDel() {
-    goToMain();
-}
-
-void Welcome::notifyEnter() {
-    goToMain();
-}
-
-void Welcome::goToMain() {
-    subMenus[0]->display();
+void Welcome::notifyAnyKey() {
+    mainMenu->open(this);
 }
 
 
+Page *getRootMenu() {
+    MenuBase *mainMenu = new MenuBase("Main");
 
-KeyboardListener* getRootMenu() {
-    KeyboardListener *result = new Welcome();
-    result->setParent(result);
+    MenuBase *positions = mainMenu->add(new MenuBase("Positions"));
 
-    KeyboardListener *mainMenu = result->addSubMenu(new MenuBase("Main"));
+    MenuBase *origin = positions->add(new MenuBase("Origin"));
+    origin->add(new OriginPointWizard());
+    origin->add(new DisplayOrigin());
+    origin->add(new ClearOrigin());
 
-    KeyboardListener *positions = mainMenu->addSubMenu(new MenuBase("Positions"));
+    MenuBase *destination = positions->add(new MenuBase("Destination"));
+    destination->add(new DestinationPointWizard());
+    destination->add(new DisplayDestination());
+    destination->add(new ClearDestination());
 
-    KeyboardListener *origin = positions->addSubMenu(new MenuBase("Origin"));
-    origin->addSubMenu(new OriginPointWizard());
-    origin->addSubMenu(new DisplayOrigin());
-    origin->addSubMenu(new ClearOrigin());
+    MenuBase *course = positions->add(new MenuBase("Course"));
 
-    KeyboardListener *destination = positions->addSubMenu(new MenuBase("Destination"));
-    destination->addSubMenu(new DestinationPointWizard());
-    destination->addSubMenu(new DisplayDestination());
-    destination->addSubMenu(new ClearDestination());
+    course->add(new CourseWizard());
+    course->add(new DisplayCourse());
+    course->add(new ClearCourse());
 
-    KeyboardListener *course = positions->addSubMenu(new MenuBase("Course"));
+    MenuBase *distance = positions->add(new MenuBase("Distance"));
+    distance->add(new DistanceWizard());
+    distance->add(new DisplayDistance());
+    distance->add(new ClearDistance());
 
-    course->addSubMenu(new CourseWizard());
-    course->addSubMenu(new DisplayCourse());
-    course->addSubMenu(new ClearCourse());
+    MenuBase *odometer = positions->add(new MenuBase("Odometer"));
 
-    KeyboardListener *distance = positions->addSubMenu(new MenuBase("Distance"));
-    distance->addSubMenu(new DistanceWizard());
-    distance->addSubMenu(new DisplayDistance());
-    distance->addSubMenu(new ClearDistance());
+    MenuBase *loxo = mainMenu->add(new MenuBase("Loxo Calcs"));
+    loxo->add(new LoxoDistanceCalculation());
+    loxo->add(new LoxoDestinationCalculation());
+    loxo->add(new CourseOffsetCalculationWizard());
 
-    KeyboardListener *odometer = positions->addSubMenu(new MenuBase("Odometer"));
+    MenuBase *ortho = mainMenu->add(new MenuBase("Ortho"));
+    MenuBase *almanacMenu = ortho->add(new MenuBase("Almanac"));
+    almanacMenu->add(new DateWizard());
+    almanacMenu->add(new TimeWizard());
+    almanacMenu->add(new DisplayDate());
+    almanacMenu->add(new DisplayTime());
+    almanacMenu->add(new BodyChooser());
+    MenuBase *observations = ortho->add(new MenuBase("Observations"));
+    observations->add(new ObservationWizard());
+    observations->add(new ListObservations());
+    observations->add(new CalculateIntercepts());
+    observations->add(new ClearObservations());
+    observations->add(new ResetObservations());
+    observations->add(new PlotResult());
+    MenuBase *settings = ortho->add(new MenuBase("Settings"));
+    settings->add(new HeightOfEyeWizard());
+    settings->add(new ShapeRatioWizard());
 
-    KeyboardListener *loxo = mainMenu->addSubMenu(new MenuBase("Loxo Calcs"));
-    loxo->addSubMenu(new LoxoDistanceCalculation());
-    loxo->addSubMenu(new LoxoDestinationCalculation());
-    loxo->addSubMenu(new CourseOffsetCalculationWizard());
+    MenuBase *device = mainMenu->add(new MenuBase("Device"));
+    device->add(new CheckStarFiles());
 
-    KeyboardListener *ortho = mainMenu->addSubMenu(new MenuBase("Ortho"));
-    KeyboardListener *almanacMenu = ortho->addSubMenu(new MenuBase("Almanac"));
-    almanacMenu->addSubMenu(new DateWizard());
-    almanacMenu->addSubMenu(new TimeWizard());
-    almanacMenu->addSubMenu(new DisplayDate());
-    almanacMenu->addSubMenu(new DisplayTime());
-    almanacMenu->addSubMenu(new BodyChooser());
-    KeyboardListener *observations = ortho->addSubMenu(new MenuBase("Observations"));
-    observations->addSubMenu(new ObservationWizard());
-    observations->addSubMenu(new ListObservations());
-    observations->addSubMenu(new CalculateIntercepts());
-    observations->addSubMenu(new ClearObservations());
-    observations->addSubMenu(new ResetObservations());
-    observations->addSubMenu(new PlotResult());
-    KeyboardListener *settings = ortho->addSubMenu(new MenuBase("Settings"));
-    settings->addSubMenu(new HeightOfEyeWizard());
-    settings->addSubMenu(new ShapeRatioWizard());
-
-    KeyboardListener *device = mainMenu->addSubMenu(new MenuBase("Device"));
-    device->addSubMenu(new CheckStarFiles());
-
-    return result;
+    return new Welcome(mainMenu);
 }

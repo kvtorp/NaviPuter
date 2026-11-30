@@ -21,7 +21,8 @@ public:
         : CalculationBase("Display Date") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -31,49 +32,36 @@ public:
         : CalculationBase("Display Time") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
 class DateWizard : public WizardBase {
-
 public:
+    DateWizard() : WizardBase("Set date") { }
 
-    DateWizard() : WizardBase("Set date") {}
-
-    void display() override;
-    void setParent(KeyboardListener *p) override;
+    void resume() override;
 
 protected:
+    void enter() override;
 
-    enum {
-        DATE,
-        DONE
-    } state = DATE;
-
-    DateInput dateInput = DateInput();
-
+private:
+    TripleInput dateInput{"Enter date", "yyyy-mm-dd"};
 };
 
 
 class TimeWizard : public WizardBase {
-
 public:
+    TimeWizard() : WizardBase("Set time") { }
 
-    TimeWizard() : WizardBase("Set time") {}
-
-    void display() override;
-    void setParent(KeyboardListener *p) override;
+    void resume() override;
 
 protected:
+    void enter() override;
 
-    enum {
-        TIME,
-        DONE
-    } state = TIME;
-
-    TimeInput timeInput = TimeInput();
-
+private:
+    TripleInput timeInput{"Enter UTC time", "hh-mm-ss, 24h format"};
 };
 
 #endif //NAVIPUTER_DEVICE_CLOCK_H

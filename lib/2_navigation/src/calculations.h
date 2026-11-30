@@ -32,7 +32,8 @@ class LoxoDistanceCalculation : public LoxoCalculationBase {
 public:
     explicit LoxoDistanceCalculation() : LoxoCalculationBase("Distance Ori/Dest") { }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -42,7 +43,8 @@ public:
         : LoxoCalculationBase("Destin. Ori/Crs") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -52,7 +54,8 @@ public:
         : LoxoCalculationBase("Course offset") {
     }
 
-    void display() override;
+protected:
+    void enter() override;
 };
 
 
@@ -64,35 +67,65 @@ public:
         : ScalarWizard("Offset Distance") {
     }
 
-    void display() override;
-
 protected:
+    void printQuestion() override;
+
     void done() override;
 };
 
 
-class OffsetDirectionWizard : public KeyboardListener {
+// 0 passes by starboard, 1 by port
+class OffsetDirectionWizard : public Page {
 public:
     explicit OffsetDirectionWizard()
-        : KeyboardListener("Offset Course") {
+        : Page("Offset Course") {
     }
 
-    void display() override;
     bool notifyCharacter(char c) override;
-    void notifyEsc() override;
-    void notifyTab() override;
-    void notifyDel() override;
-    void notifyEnter() override;
+
+protected:
+    void enter() override;
 };
 
 
+/*
+ * Asks for each value still missing: origin, destination, the distance to pass the destination by, and the side.
+ * Then calculates. A step left without its value, by Esc or an entry that is not valid, abandons the calculation.
+ * The distance and side are asked afresh each time, the origin and destination only if they are not set.
+ */
 class CourseOffsetCalculationWizard : public WizardBase {
-
 public:
-
     CourseOffsetCalculationWizard();
 
-    void display() override;
+    void resume() override;
+
+protected:
+    void enter() override;
+
+private:
+    enum step_t {
+        NO_STEP,
+        ORIGIN,
+        DESTINATION,
+        OFFSET_DISTANCE,
+        OFFSET_DIRECTION,
+        CALCULATION
+    };
+
+    // The step opened last
+    step_t asked = NO_STEP;
+
+    // The point wizards of navigation_values.h, which this header cannot include: allocated once, in the constructor
+    Page *const originWizard;
+    Page *const destinationWizard;
+
+    OffsetDistanceWizard distanceWizard;
+    OffsetDirectionWizard directionWizard;
+    CourseOffsetCalculation calculation;
+
+    step_t missingStep() const;
+
+    void askNext();
 };
 
 #endif //NAVIPUTER_CALCULATIONS_H
