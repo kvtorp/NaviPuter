@@ -826,7 +826,8 @@ const char *PlotResult::wrapPlot() {
 
     screen.clearFullScreen();
 
-    // The reference circle is a quarter of the height: CEP50, or the 1 nm circle if CEP50 is smaller
+    // The reference circle is a quarter of the height: CEP50, or the 1 nm circle if CEP50 is smaller. The scale is
+    // pixels per nm down the screen; across, it is PIXEL_ASPECT times that, so that circles are drawn round
     const int32_t width = screen.canvas->width();
     const int32_t height = screen.canvas->height();
     const double scale = 0.25 * height / std::max(result.fix.cep50, PLOT_FLOOR_RADIUS);
@@ -860,15 +861,21 @@ void PlotResult::drawRings(const int32_t centreX, const int32_t centreY, const d
     const uint16_t cep50_colour = fix.outcome == fix_result_t::CONVERGED ? PLOT_GOOD_COLOUR : PLOT_BAD_COLOUR;
     const uint16_t cep75_colour = fix.shape == fix_result_t::HEAVY_TAIL ? PLOT_BAD_COLOUR : PLOT_GOOD_COLOUR;
 
-    // Bold: three pixels wide
-    const int32_t floor = to_pixels(PLOT_FLOOR_RADIUS, scale);
+    // Ellipses in pixels, so that they are circles on the screen: the pixels are higher than they are wide
+    const double scaleAcross = scale * PIXEL_ASPECT;
 
-    for (int32_t r = floor - 1; r <= floor + 1; r++) {
-        screen.canvas->drawCircle(centreX, centreY, r, floor_colour);
+    // Bold: three pixels wide
+    const int32_t floorAcross = to_pixels(PLOT_FLOOR_RADIUS, scaleAcross);
+    const int32_t floorDown = to_pixels(PLOT_FLOOR_RADIUS, scale);
+
+    for (int32_t widening = -1; widening <= 1; widening++) {
+        screen.canvas->drawEllipse(centreX, centreY, floorAcross + widening, floorDown + widening, floor_colour);
     }
 
-    screen.canvas->drawCircle(centreX, centreY, to_pixels(fix.cep75, scale), cep75_colour);
-    screen.canvas->drawCircle(centreX, centreY, to_pixels(fix.cep50, scale), cep50_colour);
+    screen.canvas->drawEllipse(centreX, centreY, to_pixels(fix.cep75, scaleAcross), to_pixels(fix.cep75, scale),
+                               cep75_colour);
+    screen.canvas->drawEllipse(centreX, centreY, to_pixels(fix.cep50, scaleAcross), to_pixels(fix.cep50, scale),
+                               cep50_colour);
 }
 
 /*
@@ -906,8 +913,8 @@ const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t cent
             continue;
         }
 
-        // Pixels from the centre, y down the screen
-        const double x = dot(intercept.location, east) * NM_PER_RADIAN * scale;
+        // Pixels from the centre, y down the screen; across, the pixels are narrower
+        const double x = dot(intercept.location, east) * NM_PER_RADIAN * scale * PIXEL_ASPECT;
         const double y = -dot(intercept.location, north) * NM_PER_RADIAN * scale;
 
         drawPoint(centreX, centreY, x, y, colour);

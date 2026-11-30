@@ -4,6 +4,7 @@
 #include <calculations.h>
 #include <stars_ui.h>
 #include "menus.h"
+#include "splash.h"
 
 
 
@@ -11,14 +12,15 @@
 
 // **************  Welcome
 
+// The splash image, on the whole display
 void Welcome::enter() {
-    screen.clearScreen();
-    screen.canvas->println("Loxodromic");
-    screen.canvas->println("Press any key");
-    screen.update();
+    screen.clearFullScreen();
+    screen.canvas->pushImage(0, 0, SPLASH_WIDTH, SPLASH_HEIGHT, SPLASH_PIXELS);
+    screen.updateFullScreen();
 }
 
 void Welcome::notifyAnyKey() {
+    screen.restoreLayout();
     mainMenu->open(this);
 }
 

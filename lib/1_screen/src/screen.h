@@ -130,6 +130,14 @@ private:
 };
 
 
+/*
+ * The pixels are not square: 0.1038 mm across and 0.1101 mm down, the display lying down (the panel's datasheet,
+ * 24.912 x 14.864 mm for 240 x 135 pixels). A length across takes PIXEL_ASPECT times the pixels of the same length
+ * down; drawn pixel for pixel, a circle comes out 6% narrower than it is high
+ */
+constexpr double PIXEL_ASPECT = 0.1101 / 0.1038;
+
+
 class Screen {
 public:
     M5Canvas *canvas = nullptr;

@@ -4,7 +4,7 @@
 #include <screen.h>
 
 
-// The first page, and where Opt goes: any key opens the main menu
+// The first page, and where Opt goes: the splash image, full screen. Any key opens the main menu
 class Welcome : public View {
 public:
     explicit Welcome(Page *main)
