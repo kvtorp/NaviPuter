@@ -732,3 +732,91 @@ void DateInput::notifyEnter() {
 
 Screen screen;
 KeyboardInput keys;
+
+
+// Wizards
+
+bool WizardBase::notifyCharacter(const char c) {
+    parent->display();
+    return false;
+}
+
+
+void WizardBase::notifyEsc() {
+    parent->display();
+}
+
+
+void WizardBase::notifyTab() {
+    parent->display();
+}
+
+
+void WizardBase::notifyDel() {
+    parent->display();
+}
+
+
+void WizardBase::notifyEnter() {
+    parent->display();
+}
+
+
+PointWizard::PointWizard(const char *n) : WizardBase(n) {
+    latIn = new LatitudeInput();
+    lonIn = new LongitudeInput();
+
+    latIn->setParent(this);
+    lonIn->setParent(this);
+
+    state = LATITUDE;
+}
+
+
+void PointWizard::setParent(KeyboardListener *p) {
+    parent = p;
+    state = LATITUDE;
+}
+
+
+void PointWizard::display() {
+    switch (state) {
+        case LATITUDE:
+            latIn->display();
+            state = LONGITUDE;
+            break;
+
+        case LONGITUDE:
+            lonIn->display();
+            state = DONE;
+            break;
+
+        case DONE:
+            done();
+            break;
+    }
+}
+
+
+void ScalarWizard::setParent(KeyboardListener *p) {
+    parent = p;
+}
+
+
+bool ScalarWizard::notifyCharacter(const char c) {
+    return (c >= '0' && c <= '9') || c == '.';
+}
+
+
+void ScalarWizard::notifyTab() {
+}
+
+
+void ScalarWizard::notifyDel() {
+}
+
+
+void ScalarWizard::notifyEnter() {
+    input = keys.getInputAsDouble();
+    done();
+}

@@ -4,7 +4,6 @@
 #include <Arduino.h>
 #include <M5GFX.h>
 #include <basic_types.h>
-#include <geodesy.h>
 #include <logging.h>
 
 class KeyboardInput;
@@ -281,6 +280,67 @@ public:
     uint32_t month = 0;
     uint32_t day = 0;
     boolean set = false;
+};
+
+
+// Wizards: a sequence of inputs, done() acts on them
+
+class WizardBase : public KeyboardListener {
+public:
+    explicit WizardBase(const char *n)
+        : KeyboardListener(n) {
+    }
+
+    void display() override = 0;
+    bool notifyCharacter(char c) override;
+    void notifyEsc() override;
+    void notifyTab() override;
+    void notifyDel() override;
+    void notifyEnter() override;
+};
+
+
+class PointWizard : public WizardBase {
+
+public:
+
+    explicit PointWizard(const char *n);
+
+    void display() override;
+    void setParent(KeyboardListener *p) override;
+
+protected:
+
+    enum {
+        LATITUDE,
+        LONGITUDE,
+        DONE
+    } state;
+    LatitudeInput *latIn;
+    LongitudeInput *lonIn;
+
+    virtual void done() = 0;
+};
+
+
+class ScalarWizard : public WizardBase {
+
+public:
+    explicit ScalarWizard(const char *n)
+        : WizardBase(n) {
+    }
+
+    void display() override = 0;
+    void setParent(KeyboardListener *p) override;
+    bool notifyCharacter(char c) override;
+    void notifyTab() override;
+    void notifyDel() override;
+    void notifyEnter() override;
+
+protected:
+
+    double input = 0;
+    virtual void done() = 0;
 };
 
 

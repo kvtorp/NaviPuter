@@ -1,4 +1,6 @@
-#include <wizards.h>
+#include <navigation_values.h>
+#include <device_clock.h>
+#include <stars_test.h>
 #include <calculations.h>
 #include <stars_ui.h>
 #include "menus.h"

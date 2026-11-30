@@ -1,4 +1,5 @@
 #include "calculations.h"
+#include "navigation_values.h"
 #include <angles.h>
 #include <geodesy.h>
 #include <persistence.h>
@@ -226,94 +227,107 @@ void CourseOffsetCalculation::display() {
 }
 
 
-// Shows a position with its provenance, or that there is none
-static void show_position(KeyboardListener *parent, const position_p &place, const char *provided,
-                          const char *calculated, const char *none) {
-    switch (place.provenance) {
-        case PROVIDED:
-            screen.message.setMessage(provided);
-            screen.message.setPosition(&place.position);
+void OffsetDistanceWizard::display() {
+    keys.setListener(this);
+    keys.clearPrompt();
+
+    screen.clearScreen();
+    screen.canvas->println("Enter Distance to");
+    screen.canvas->println("pass Destination by");
+    screen.update();
+}
+
+
+void OffsetDistanceWizard::done() {
+    input = keys.getInputAsDouble();
+    keys.clearPrompt();
+    CourseOffset.distance.value = input;
+    CourseOffset.distance.provenance = PROVIDED;
+
+    parent->display();
+}
+
+
+void OffsetDirectionWizard::display() {
+    keys.setListener(this);
+    keys.clearPrompt();
+
+    screen.clearScreen();
+    screen.canvas->println("Choose side");
+    screen.canvas->println("0: Pass by Starboard");
+    screen.canvas->println("1: Pass by Port");
+    screen.update();
+}
+
+
+bool OffsetDirectionWizard::notifyCharacter(const char c) {
+    switch (c) {
+        case '0':
+            CourseOffset.direction.value = 1;
+            CourseOffset.direction.provenance = PROVIDED;
+            parent->display();
             break;
 
-        case CALCULATED:
-            screen.message.setMessage(calculated);
-            screen.message.setPosition(&place.position);
-            break;
-
-        case NOT_SET:
-            screen.message.setMessage(none);
+        case '1':
+            CourseOffset.direction.value = -1;
+            CourseOffset.direction.provenance = PROVIDED;
+            parent->display();
             break;
     }
 
-    screen.message.setParent(parent);
-    screen.message.display();
+    return false;
 }
 
-// Shows a scalar with its provenance, or that there is none
-static void show_scalar(KeyboardListener *parent, const scalar_p &scalar, const char *provided,
-                        const char *calculated, const char *none) {
-    switch (scalar.provenance) {
-        case PROVIDED:
-            screen.message.setMessage(provided);
-            screen.message.setScalar(&scalar.value);
-            break;
 
-        case CALCULATED:
-            screen.message.setMessage(calculated);
-            screen.message.setScalar(&scalar.value);
-            break;
+void OffsetDirectionWizard::notifyEsc() {}
 
-        case NOT_SET:
-            screen.message.setMessage(none);
-            break;
+
+void OffsetDirectionWizard::notifyTab() {}
+
+
+void OffsetDirectionWizard::notifyDel() {}
+
+
+void OffsetDirectionWizard::notifyEnter() {}
+
+
+CourseOffsetCalculationWizard::CourseOffsetCalculationWizard(): WizardBase("Calculate Offset") {
+    CourseOffset = course_offset_t{};
+}
+
+
+void CourseOffsetCalculationWizard::display() {
+    KeyboardListener *wizard = nullptr;
+
+    if (Persistence.getOrigin().provenance == NOT_SET) {
+        wizard = new OriginPointWizard();
+        wizard->setParent(this);
+        wizard->display();
+        return;
     }
 
-    screen.message.setParent(parent);
-    screen.message.display();
-}
+    if (Persistence.getDestination().provenance == NOT_SET) {
+        wizard = new DestinationPointWizard();
+        wizard->setParent(this);
+        wizard->display();
+        return;
+    }
 
-// Saves a value cleared in the record, and says so
-static void show_cleared(KeyboardListener *parent, const char *cleared, const char *notSaved) {
-    const bool saved = save_persistence();
+    if (CourseOffset.distance.provenance == NOT_SET) {
+        wizard = new OffsetDistanceWizard();
+        wizard->setParent(this);
+        wizard->display();
+        return;
+    }
 
-    screen.message.setMessage(saved ? cleared : notSaved);
-    screen.message.setParent(parent);
-    screen.message.display();
-}
+    if (CourseOffset.direction.provenance == NOT_SET) {
+        wizard = new OffsetDirectionWizard();
+        wizard->setParent(this);
+        wizard->display();
+        return;
+    }
 
-
-void DisplayOrigin::display() {
-    show_position(parent, Persistence.getOrigin(), "Origin", "Calculated Origin", "No Origin");
-}
-
-void ClearOrigin::display() {
-    Persistence.clearOrigin();
-    show_cleared(parent, "Cleared origin", "Cleared origin\nnot saved");
-}
-
-void DisplayDestination::display() {
-    show_position(parent, Persistence.getDestination(), "Destination", "Calculated Destination", "No Destination");
-}
-
-void ClearDestination::display() {
-    Persistence.clearDestination();
-    show_cleared(parent, "Cleared destination", "Cleared destination\nnot saved");
-}
-
-void DisplayCourse::display() {
-    show_scalar(parent, Persistence.getCourse(), "Course", "Calculated Course", "No Course");
-}
-
-void ClearCourse::display() {
-    Persistence.clearCourse();
-    show_cleared(parent, "Cleared course", "Cleared course\nnot saved");
-}
-
-void DisplayDistance::display() {
-    show_scalar(parent, Persistence.getDistance(), "Distance", "Calculated Distance", "No Distance");
-}
-
-void ClearDistance::display() {
-    Persistence.clearDistance();
-    show_cleared(parent, "Cleared distance", "Cleared distance\nnot saved");
+    wizard = new CourseOffsetCalculation();
+    wizard->setParent(this->parent);
+    wizard->display();
 }

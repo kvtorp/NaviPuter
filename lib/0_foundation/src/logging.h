@@ -18,7 +18,7 @@
  *     03 astro persistence  (ephemeris_files, observation_files, result_log, body_index)
  *     04 astro calculations (stars_calc.cpp)
  *     05 astro UI           (stars_ui.cpp)
- *     06 screen and menus   (screen.cpp, wizards.cpp)
+ *     06 screen and menus   (screen.cpp, menus.cpp, navigation_values.cpp, calculations.cpp, device_clock.cpp)
  *     07 startup            (main.cpp)
  *
  * Codes are never reused; a deleted message leaves a hole in the sequence.

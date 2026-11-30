@@ -13,6 +13,9 @@ A definitions header is named *_types.h, at most one per library. It includes lo
 compiles away: #define, constexpr (values and functions), typedef (function signatures too), plain struct and enum
 data, static_assert. No classes, templates, extern variables, function prototypes, or other function bodies.
 
+Test sources (*_test.cpp) live with the code they test, and may include anything, higher layers too. Test headers
+(*_test.h) keep to the rules: a source cannot close an include cycle, a header can.
+
 Vendored libraries are not checked inside, their headers count in their layer for the others.
 """
 
@@ -25,6 +28,7 @@ VENDORED = {"0_erfa"}
 HEADER_EXTENSIONS = (".h", ".hpp")
 SOURCE_EXTENSIONS = (".c", ".cpp")
 DEFINITIONS_SUFFIX = "_types.h"
+TEST_SOURCE_SUFFIXES = ("_test.c", "_test.cpp")
 
 LIBRARY_NAME = re.compile(r"^(\d+)_\w+$")
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*([<"])([^>"]+)[>"]', re.MULTILINE)
@@ -50,6 +54,10 @@ class Library:
 
 def is_definitions(path):
     return os.path.basename(path).endswith(DEFINITIONS_SUFFIX)
+
+
+def is_test_source(path):
+    return os.path.basename(path).endswith(TEST_SOURCE_SUFFIXES)
 
 
 def keep_lines(match):
@@ -198,8 +206,8 @@ def check(project_dir):
                 continue  # External
             include_count += 1
 
-            if library is None:
-                continue  # src/ may include anything
+            if library is None or is_test_source(path):
+                continue  # src/ and test sources may include anything
 
             if quoted and owner is not library:
                 report(path, line, "'%s' is in %s: include it with <>, quotes are for the own library" %

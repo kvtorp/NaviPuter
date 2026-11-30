@@ -1,5 +1,5 @@
 #include "body_index.h"
-#include "ephemeris_files.h"
+#include <ephemeris_files.h>
 
 BodyIndexFile BodyIndex = BodyIndexFile(INDEX_HEAVENLY_BODY);
 

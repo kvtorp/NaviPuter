@@ -10,6 +10,7 @@
 #include <menus.h>
 
 #include <persistence.h>
+#include <device_clock.h>
 #include <index.h>
 #include <body_index.h>
 

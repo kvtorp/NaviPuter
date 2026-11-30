@@ -7,41 +7,6 @@
 
 PersistenceRecord Persistence = PersistenceRecord();
 
-static timepoint_t now;
-
-static void save_now() {
-    Persistence.setYear(now.year);
-    Persistence.setMonth(now.month);
-    Persistence.setDay(now.day);
-    Persistence.setHour(now.hour);
-    Persistence.setMinute(now.minute);
-    Persistence.setSecond(now.second);
-
-    Persistence.saveRecord();
-}
-
-void set_now(timepoint_t n) {
-    now = n;
-    save_now();
-}
-
-timepoint_t get_now() {
-    return now;
-}
-
-void load_now() {
-    if (Persistence.getState() != RecordState::Synced) {
-        return;
-    }
-
-    now.year = Persistence.getYear();
-    now.month = Persistence.getMonth();
-    now.day = Persistence.getDay();
-    now.hour = Persistence.getHour();
-    now.minute = Persistence.getMinute();
-    now.second = Persistence.getSecond();
-}
-
 // A new record with the defaults, not yet saved. All zero is the rest: no positions, nothing set
 static void set_defaults() {
     Persistence.reset();

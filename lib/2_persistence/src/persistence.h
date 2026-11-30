@@ -264,11 +264,6 @@ bool save_persistence();
 
 extern PersistenceRecord Persistence;
 
-// The device clock: the time the navigator set, kept in the record. Not a running clock
-void load_now();
-void set_now(timepoint_t n);
-timepoint_t get_now();
-
 
 
 

@@ -10,6 +10,7 @@ Status: built 2026-11-30, enforced by `tools/check_layers.py` before every build
 - `src/` is above every layer.
 - External code is below layer 0: the Arduino core, M5, the standard library and Regexp. Any layer may include it. ERFA is vendored as `0_erfa`; its insides are not checked.
 - Quotes are for a header of the same library, angle brackets for every other.
+- Test sources (`*_test.cpp`) are exempt from the include rules, see [Test code](#test-code).
 
 ### Definitions headers
 
@@ -26,6 +27,19 @@ A header includes only lower layers, or a definitions header that itself include
 
 In the diagrams below, arrows run from the header that is used to the file that uses it.
 
+## Wide and low
+
+A good grouping makes the layer cake wide and low, not high and thin. A library sits at the layer of its most demanding member, so one member with a deep dependency lifts all its siblings. A deep pile of libraries with one thing each is the "one big file" cut into slices. Many concerns side by side in the same layer is what decoupling looks like.
+
+The yardstick is the exploded layering. Give every module (a header with its source) a library of its own, and compute the lowest layer it could sit in. A library that holds a module above that layer is lifting it: the module is grouped there because it looks like its neighbours, or was written at the same time, rather than because it belongs.
+
+The first layout was 5 layers high, while the exploded ideal was 3. The second pass closed that gap:
+- `body_index` was the only astronomy module that needed the index, and it lifted all of astronomy, and everything above it, by one layer. It is now a library of its own.
+- `screen.h` still included `geodesy.h`, but used nothing from it after the position types moved to `basic_types.h`.
+- The wizards were grouped by kind. Navigation wizards, astronomy settings, the clock and generic bases shared `wizards.h`, next to the menu tree that needs everything. Grouped by concern, they sit at layer 2, and the menu library is the menu tree alone.
+
+The layers are now as low as the exploded ideal: 3 high, with widths of 3, 2, 4 and 3.
+
 ## The layers
 
 ```mermaid
@@ -37,52 +51,52 @@ flowchart TD
             ang[angles.h]
             log[logging.h]
         end
+        subgraph l0g[0_geodesy]
+            geo[geodesy.h]
+        end
         subgraph l0e[0_erfa]
             erfa[erfa.h]
         end
     end
-    subgraph L1[layer 1: earth and files]
-        subgraph l1g[1_geodesy]
-            geo[geodesy.h]
-        end
+    subgraph L1[layer 1: files and screen]
         subgraph l1r[1_records]
             rec["records.h<br/>FileRecord, HeaderRecord, LineRecord,<br/>UbxChecksum, file types"]
         end
+        subgraph l1s[1_screen]
+            scr["screen.h<br/>screen, keyboard, inputs,<br/>wizard bases"]
+        end
     end
-    subgraph L2[layer 2: stores and screen]
+    subgraph L2[layer 2: stores and calculation]
         subgraph l2p[2_persistence]
-            pers["persistence.h<br/>PersistenceRecord, save_persistence,<br/>get_now / set_now / load_now"]
+            pers["persistence.h<br/>PersistenceRecord, save_persistence"]
+            clock["device_clock.h<br/>get_now / set_now / load_now,<br/>date and time screens"]
         end
         subgraph l2i[2_index]
             idx[index.h]
         end
-        subgraph l2s[2_screen]
-            scr[screen.h]
-        end
-    end
-    subgraph L3[layer 3: calculation]
-        subgraph l3a[3_astronomy]
+        subgraph l2a[2_astronomy]
             st["stars_types.h (definitions)<br/>body ids, almanac_t, observation_t, fix_result_t"]
             eph["ephemeris_files.h<br/>made by the PC scripts"]
             obs["observation_files.h<br/>observations, intercepts, fixes"]
             res[result_log.h]
-            bidx[body_index.h]
             scalc[stars_calc.h]
             sfix[stars_fix.h]
+            stest["stars_test.h<br/>almanac test, file check"]
         end
-        subgraph l3n[3_navigation]
-            calc[calculations.h]
-        end
-    end
-    subgraph L4[layer 4: astronomy screens]
-        subgraph l4u[4_astro_ui]
-            sui[stars_ui.h]
+        subgraph l2n[2_navigation]
+            calc["calculations.h<br/>guided calculations"]
+            nval["navigation_values.h<br/>set, display, clear"]
         end
     end
-    subgraph L5[layer 5: menus]
-        subgraph l5m[5_menu]
-            wiz[wizards.h]
-            men[menus.h]
+    subgraph L3[layer 3: body index and screens]
+        subgraph l3b[3_body_index]
+            bidx[body_index.h]
+        end
+        subgraph l3u[3_astro_ui]
+            sui["stars_ui.h<br/>with the sight reduction settings"]
+        end
+        subgraph l3m[3_menu]
+            men["menus.h<br/>the menu tree"]
         end
     end
     main([src/main.cpp])
@@ -91,11 +105,11 @@ flowchart TD
     bt --> geo
     bt --> rec
     log --> rec
-    rec --> pers
-    geo --> pers
-    rec --> idx
-    geo --> scr
+    bt --> scr
     log --> scr
+    rec --> pers
+    scr --> clock
+    rec --> idx
     bt --> st
     st --> eph
     rec --> eph
@@ -103,19 +117,30 @@ flowchart TD
     rec --> obs
     st --> res
     rec --> res
-    idx --> bidx
     st --> scalc
     st --> sfix
+    scr --> stest
     scr --> calc
+    scr --> nval
+    idx --> bidx
     scr --> sui
     idx --> sui
     res --> sui
-    scr --> wiz
     scr --> men
-    L5 --> main
+    L3 --> main
 ```
 
-Within a layer, only definitions headers are included by headers: `vector.h` includes `basic_types.h`, and the astronomy headers include `stars_types.h`. Beyond that, only source files use their siblings: `stars_fix.cpp` uses `stars_calc.h` and the three file headers, `stars_calc.cpp` uses `ephemeris_files.h`, and `body_index.cpp` uses `ephemeris_files.h` for the catalogues.
+Within a layer, only definitions headers are included by headers: `vector.h` includes `basic_types.h`, and the astronomy headers include `stars_types.h`. Beyond that, only source files use their siblings:
+- `stars_fix.cpp` uses `stars_calc.h` and the three file headers;
+- `stars_calc.cpp` uses `ephemeris_files.h`;
+- `body_index.cpp` uses `ephemeris_files.h` for the catalogues;
+- `device_clock.cpp` uses `persistence.h`;
+- `calculations.cpp` uses `navigation_values.h`: the course offset asks for a missing origin or destination;
+- `menus.cpp` uses `stars_ui.h`.
+
+### Test code
+
+Test code lives with the code it tests. Always putting it a layer above would be confusing. Test sources (`*_test.cpp`) are exempt from the include rules: `stars_test.cpp` sits in astronomy and checks every file, the body index (layer 3) included. Test headers (`*_test.h`) keep to the rules, because a header can close an include cycle and a source cannot.
 
 ### What moved, and why
 
@@ -125,24 +150,30 @@ Within a layer, only definitions headers are included by headers: `vector.h` inc
 | `angles.h/.cpp` | `posang` | `0_foundation` | Depends on nothing; used by astronomy |
 | `Vector3D` (the struct) | `vector.h` | `basic_types.h` | A basic type. Its arithmetic is code, and stays in `vector.h` |
 | `position_coords`, `position_p` | stay in `basic_types.h` | | Plain data, now that `Vector3D` is defined there |
-| `geodesy.h/.cpp` | `basic_types` | `1_geodesy` | |
+| `geodesy.h/.cpp` | `basic_types` | `0_geodesy` | Its header only needs `basic_types.h` |
 | `FileRecord`, `HeaderRecord`, `LineRecord`, `UbxChecksum`, `FILE_TYPE_*`, `checksum.cpp` | `persistence.h` | `1_records/records.h` | The index, the persistence record and the astronomy files all build on it; it needs no geodesy |
+| `screen.h/.cpp` | `screen` | `1_screen` | Needs only foundation |
+| `WizardBase`, `PointWizard`, `ScalarWizard` | `menu/wizards` | `1_screen` | UI framework, next to the inputs they are built from |
 | `PersistenceRecord`, `save_persistence` | `persistence` | `2_persistence` | |
-| `get_now`, `set_now`, `load_now`, `save_now` | `stars_calc` | `2_persistence` | The clock is a value in the record. The wizards no longer need astronomy |
+| `get_now`, `set_now`, `load_now`, the date and time screens and wizards | `stars_calc`, `stars_ui`, `menu/wizards` | `2_persistence/device_clock` | The clock is part of the persistent state of the device |
 | `index.h/.cpp` | `indexing` | `2_index` (with a `src/` folder) | |
-| `screen.h/.cpp` | `screen` | `2_screen` | |
-| `stars_base.h` | `basic_types` | `3_astronomy/stars_types.h` | Astronomy's definitions header |
+| `stars_base.h` | `basic_types` | `2_astronomy/stars_types.h` | Astronomy's definitions header |
 | `fix_result_t` | `stars_fix.h` | `stars_types.h` | So that the result log can store it without including a sibling |
-| `stars_calc`, `stars_fix`, `stars_persistence` | `astronomy` | `3_astronomy` | |
-| `stars_persistence.h/.cpp` | `3_astronomy` | `ephemeris_files`, `observation_files`, `result_log`, `body_index` | One header and source per file family, each with its own paths. `ephemeris_files` holds exactly the files the PC scripts make, ready to be generated from a shared definition |
-| `calculations.h/.cpp` | `posang` | `3_navigation` | Dead reckoning screens and the course offset |
-| `stars_ui.h/.cpp`, `stars_test.cpp` | `astronomy` | `4_astro_ui` | |
-| `wizards`, `menus` | `menu` | `5_menu` | The composition root of the menu tree |
+| `stars_persistence.h/.cpp` | astronomy | `ephemeris_files`, `observation_files`, `result_log` | One header and source per file family, each with its own paths. `ephemeris_files` holds exactly the files the PC scripts make, ready to be generated from a shared definition |
+| `stars_test.cpp`, `AlmanacTest`, `CheckStarFiles` | astronomy UI | `2_astronomy/stars_test` | Test code lives with what it tests |
+| `calculations.h/.cpp` | `posang` | `2_navigation` | Dead reckoning screens and the course offset |
+| Origin, destination, course and distance wizards | `menu/wizards` | `2_navigation/navigation_values` | Step 1 of each value's menu, with the screens that show and clear it |
+| Display and clear screens of the navigation values | `2_navigation/calculations` | `2_navigation/navigation_values` | Same |
+| Course offset distance, direction and calculation wizards | `menu/wizards` | `2_navigation/calculations` | Steps of the course offset calculation, next to it |
+| `body_index.h/.cpp` | astronomy | `3_body_index` | The only astronomy module that needs the index; it lifted all of astronomy |
+| `stars_ui.h/.cpp` | `astronomy` | `3_astro_ui` | |
+| Height of eye and shape ratio wizards | `menu/wizards` | `3_astro_ui` | Settings of the sight reduction |
+| `menus` | `menu` | `3_menu` | The composition root of the menu tree, and nothing else |
 
 Some things stayed where they were:
 - `compute_julian_date` stays in astronomy, because only the almanac uses it.
 - `DEFAULT_SHAPE_RATIO_THRESHOLD` stays with the persistence record, as the default of a stored setting.
-- The `constexpr` body id functions (`SOLAR()`, `IS_STAR()` and so on) stay in `stars_types.h`. They define the encoding of a body id. Moving them out would take the body constants built from them along, and would need a library of its own in layer 2.
+- The `constexpr` body id functions (`SOLAR()`, `IS_STAR()` and so on) stay in `stars_types.h`. They define the encoding of a body id. Moving them out would take the body constants built from them along, and would need a library of its own.
 
 ## Enforcement
 
@@ -153,6 +184,7 @@ Some things stayed where they were:
 - each library has at most one definitions header;
 - every `#include` in `lib/` and `src/` against the rule above, ignoring external headers and includes in comments;
 - quotes are used only for headers of the same library;
+- with test sources exempt from the include rules;
 - what a definitions header holds. This is a text-pattern check rather than a parser, so a deliberately odd line can get past it.
 
 It cannot see a file relying on a header that comes in indirectly. Before `stars_base.h` moved, `stars_calc.cpp`, `stars_fix.cpp` and `stars_ui.cpp` got geodesy and the vector arithmetic that way. They now include what they use.

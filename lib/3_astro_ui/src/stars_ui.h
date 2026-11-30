@@ -10,18 +10,6 @@
 #include <stars_types.h>
 #include <result_log.h>
 
-class AlmanacTest : public CalculationBase {
-public:
-    explicit  AlmanacTest() : CalculationBase("Test almanac") {}
-
-    void display() override;
-
-private:
-
-    void compute_body(uint8_t body);
-};
-
-
 class AlmanacBase : public CalculationBase {
 public:
     AlmanacBase() : CalculationBase("") {}
@@ -36,36 +24,6 @@ protected:
 
     void computeBody();
 
-};
-
-
-class CheckStarFiles : public CalculationBase {
-public:
-    explicit CheckStarFiles()
-        : CalculationBase("Check star files") {
-    }
-
-    void display() override;
-
-};
-
-
-class DisplayDate : public CalculationBase {
-public:
-    explicit DisplayDate()
-        : CalculationBase("Display Date") {
-    }
-
-    void display() override;
-};
-
-class DisplayTime : public CalculationBase {
-public:
-    explicit DisplayTime()
-        : CalculationBase("Display Time") {
-    }
-
-    void display() override;
 };
 
 
@@ -374,6 +332,36 @@ private:
 
     // Returns whether the observation could be reduced and saved again
     bool reset(uint32_t number);
+};
+
+
+// Settings of the sight reduction, kept in the persistence record
+
+// Height of eye in meters, taken into each new observation
+class HeightOfEyeWizard : public ScalarWizard {
+public:
+    explicit HeightOfEyeWizard()
+        : ScalarWizard("Height of eye") {
+    }
+
+    void display() override;
+
+protected:
+    void done() override;
+};
+
+
+// CEP75 / CEP50 above which a fix has a heavy tail; to be calibrated
+class ShapeRatioWizard : public ScalarWizard {
+public:
+    explicit ShapeRatioWizard()
+        : ScalarWizard("Shape ratio") {
+    }
+
+    void display() override;
+
+protected:
+    void done() override;
 };
 
 

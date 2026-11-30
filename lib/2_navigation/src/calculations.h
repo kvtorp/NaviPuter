@@ -55,76 +55,44 @@ public:
     void display() override;
 };
 
-class DisplayOrigin : public CalculationBase {
+
+// The course offset, a guided calculation: asks for what is missing, then calculates
+
+class OffsetDistanceWizard : public ScalarWizard {
 public:
-    explicit DisplayOrigin()
-        : CalculationBase("Display Origin") {
+    explicit OffsetDistanceWizard()
+        : ScalarWizard("Offset Distance") {
     }
+
+    void display() override;
+
+protected:
+    void done() override;
+};
+
+
+class OffsetDirectionWizard : public KeyboardListener {
+public:
+    explicit OffsetDirectionWizard()
+        : KeyboardListener("Offset Course") {
+    }
+
+    void display() override;
+    bool notifyCharacter(char c) override;
+    void notifyEsc() override;
+    void notifyTab() override;
+    void notifyDel() override;
+    void notifyEnter() override;
+};
+
+
+class CourseOffsetCalculationWizard : public WizardBase {
+
+public:
+
+    CourseOffsetCalculationWizard();
 
     void display() override;
 };
 
-class ClearOrigin : public CalculationBase {
-public:
-    explicit ClearOrigin()
-        : CalculationBase("Clear Origin") {
-    }
-
-    void display() override;
-};
-
-
-class DisplayDestination : public CalculationBase {
-public:
-    explicit DisplayDestination()
-        : CalculationBase("Display Destination") {
-    }
-
-    void display() override;
-};
-
-class ClearDestination : public CalculationBase {
-public:
-    explicit ClearDestination()
-        : CalculationBase("Clear Destination") {
-    }
-
-    void display() override;
-};
-
-class DisplayCourse : public CalculationBase {
-public:
-    explicit DisplayCourse()
-        : CalculationBase("Display Destination") {
-    }
-
-    void display() override;
-};
-
-class ClearCourse : public CalculationBase {
-public:
-    explicit ClearCourse()
-        : CalculationBase("Clear Destination") {
-    }
-
-    void display() override;
-};
-
-class DisplayDistance : public CalculationBase {
-public:
-    explicit DisplayDistance()
-        : CalculationBase("Display Destination") {
-    }
-
-    void display() override;
-};
-
-class ClearDistance : public CalculationBase {
-public:
-    explicit ClearDistance()
-        : CalculationBase("Clear Destination") {
-    }
-
-    void display() override;
-};
 #endif //NAVIPUTER_CALCULATIONS_H
