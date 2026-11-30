@@ -27,13 +27,13 @@ typedef struct index_result_t {
 class IndexHeader : public HeaderRecord<7> {
 public:
 
-    uint8_t getFileType() {
+    uint8_t getFileType() const {
         return getByte(0);
     }
 
     void setFileType();
 
-    uint32_t getVertexCount() {
+    uint32_t getVertexCount() const {
         return getInteger(1);
     }
 
@@ -51,40 +51,40 @@ public:
         save();
     }
 
-    uint32_t getVertexIndex() {
+    uint32_t getVertexIndex() const {
         return getInteger(0);
     }
     void setVertexIndex(uint32_t index);
 
-    uint32_t getParent() {
+    uint32_t getParent() const {
         return getInteger(4);
     }
     void setParent(uint32_t parent) {
         updateInteger(4, parent);
     }
 
-    uint8_t getFlags() {
+    uint8_t getFlags() const {
         return getByte(8);
     }
     void setFlags(uint8_t flags) {
         updateByte(8, flags);
     }
-    bool isResult() {
+    bool isResult() const {
         return ( getFlags() & 1 ) > 0;
     }
 
-    uint32_t getValue() {
+    uint32_t getValue() const {
         return getInteger(9);
     }
     void setValue(uint32_t value);
 
-    uint8_t getEdgeCount();
+    uint8_t getEdgeCount() const;
 
-    uint32_t getNext(uint8_t edge);
+    uint32_t getNext(uint8_t edge) const;
     void setNext(uint8_t edge, uint32_t vertex);
 
 protected:
-    uint32_t getIndex() override {
+    uint32_t getIndex() const override {
         return getVertexIndex();
     }
 };

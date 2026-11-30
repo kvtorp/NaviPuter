@@ -119,7 +119,7 @@ public:
 
 protected:
 
-    uint32_t getIndex() override { return getLineIndex(); }
+    uint32_t getIndex() const override { return getLineIndex(); }
 };
 
 /***
@@ -153,7 +153,7 @@ public:
 
 protected:
 
-    uint32_t getIndex() override { return getLineIndex(); }
+    uint32_t getIndex() const override { return getLineIndex(); }
 };
 
 /***
@@ -185,7 +185,7 @@ public:
 
 protected:
 
-    uint32_t getIndex() override { return getLineIndex(); }
+    uint32_t getIndex() const override { return getLineIndex(); }
 };
 
 

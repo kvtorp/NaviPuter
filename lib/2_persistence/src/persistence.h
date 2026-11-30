@@ -228,7 +228,7 @@ public:
 
 protected:
 
-    uint32_t getIndex() override { return 0; }
+    uint32_t getIndex() const override { return 0; }
 
 private:
 

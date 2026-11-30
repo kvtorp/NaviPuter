@@ -194,7 +194,7 @@ protected:
 
         return getByte(index) + (getByte(index + 1) << 8) + (getByte(index + 2) << 16);
     }
-    file_string getString(const size_t index) {
+    file_string getString(const size_t index) const {
         file_string result;
 
         memset(&result, 0, FILE_STRING_LENGTH + 1);
@@ -267,13 +267,13 @@ protected:
         state = ( state == RecordState::New ? RecordState::New : RecordState::Updated );
     }
 
-    off_t getFilePosition() {
+    off_t getFilePosition() const {
         const size_t position = getIndex() * bufferLength + headerLength;
 
         return position;
     }
 
-    virtual uint32_t getIndex() = 0;
+    virtual uint32_t getIndex() const = 0;
 
     // flush false leaves the flush to the caller: for many lines appended in a row, synced once before the header
     void save(const bool flush = true) {
@@ -354,14 +354,14 @@ public:
     }
 
 protected:
-    uint32_t getIndex() override { return 0; }
+    uint32_t getIndex() const override { return 0; }
 };
 
 template<size_t SIZE, size_t HEADER_SIZE>
 class LineRecord : public FileRecord<SIZE, HEADER_SIZE> {
 
 protected:
-    uint32_t getIndex() override = 0;
+    uint32_t getIndex() const override = 0;
 };
 
 #endif //NAVIPUTER_RECORDS_H

@@ -72,7 +72,7 @@ public:
 protected:
     static constexpr size_t OBSERVATION_OFFSET = 4;
 
-    uint32_t getIndex() override { return getObservationNumber(); }
+    uint32_t getIndex() const override { return getObservationNumber(); }
 };
 
 
@@ -156,7 +156,7 @@ public:
 
 protected:
 
-    uint32_t getIndex() override { return getInterceptIndex(); }
+    uint32_t getIndex() const override { return getInterceptIndex(); }
 };
 
 
@@ -262,7 +262,7 @@ public:
 
 protected:
 
-    uint32_t getIndex() override { return getFixIndex(); }
+    uint32_t getIndex() const override { return getFixIndex(); }
 };
 
 

@@ -534,7 +534,7 @@ void IndexVertex::setValue(uint32_t value) {
 }
 
 
-uint8_t IndexVertex::getEdgeCount() {
+uint8_t IndexVertex::getEdgeCount() const {
     uint8_t result = 0;
 
     for (int i = 0; i < INDEX_MAX_EDGES; i++) {
@@ -545,7 +545,7 @@ uint8_t IndexVertex::getEdgeCount() {
 }
 
 
-uint32_t IndexVertex::getNext(uint8_t edge) {
+uint32_t IndexVertex::getNext(uint8_t edge) const {
     if (edge >= INDEX_MAX_EDGES) {
         LOG_ERROR("ER0211", "Reading edge out of bounds");
         return 0;

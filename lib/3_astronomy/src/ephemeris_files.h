@@ -29,17 +29,17 @@ public:
 class StarCatalogueRecord : public LineRecord<19, StarCatalogueHeader::bufferLength> {
 public:
 
-    uint8_t getStarIndex() {
+    uint8_t getStarIndex() const {
         return getByte(0);
     }
 
-    file_string getStarName() {
+    file_string getStarName() const {
         return getString(1);
     }
 
 protected:
 
-    uint32_t getIndex() override { return getStarIndex(); }
+    uint32_t getIndex() const override { return getStarIndex(); }
 };
 
 class StarPositionsHeader : public HeaderRecord<9> {
@@ -53,7 +53,7 @@ public:
         return getByte(1);
     }
 
-    uint32_t getStartYear() {
+    uint32_t getStartYear() const {
         return getInteger(2);
     }
 
@@ -70,27 +70,27 @@ public:
 
     void readRecord(uint8_t star, uint8_t yearIndex);
 
-    uint8_t getStarIndex() {
+    uint8_t getStarIndex() const {
         return getByte(0);
     }
 
-    uint8_t getYearIndex() {
+    uint8_t getYearIndex() const {
         return getByte(1);
     }
 
-    float getX() {
+    float getX() const {
         return getFloat(2);
     }
 
-    float getY() {
+    float getY() const {
         return getFloat(6);
     }
 
-    float getZ() {
+    float getZ() const {
         return getFloat(10);
     }
 
-    float getDistance() {
+    float getDistance() const {
         return getFloat(14);
     }
 
@@ -98,17 +98,17 @@ protected:
 
     StarPositionsHeader *header;
 
-    uint32_t getIndex() override { return getStarIndex() * header->getNumYears() + getYearIndex(); }
+    uint32_t getIndex() const override { return getStarIndex() * header->getNumYears() + getYearIndex(); }
 };
 
 
 class SolarCatalogHeader : public  HeaderRecord<4> {
 public:
-    uint8_t getFileType() {
+    uint8_t getFileType() const {
         return getByte(0);
     }
 
-    uint16_t getNumObjects() {
+    uint16_t getNumObjects() const {
         return getByte(1);
     }
 };
@@ -116,22 +116,22 @@ public:
 class SolarCatalogBody : public  LineRecord<20, SolarCatalogHeader::bufferLength> {
 public:
 
-    uint8_t getBodyIndex() {
+    uint8_t getBodyIndex() const {
         return getIndex();
     }
 
-    uint8_t getUsed() {
+    uint8_t getUsed() const {
         return getByte(1);
     }
 
-    file_string getName() {
+    file_string getName() const {
         return getString(2);
     }
 
 
 protected:
 
-    uint32_t getIndex() override {
+    uint32_t getIndex() const override {
         return getByte(0);
     }
 
@@ -141,15 +141,15 @@ protected:
 class PlanetsHeader : public HeaderRecord<9> {
 public:
 
-    uint8_t getFileType() {
+    uint8_t getFileType() const {
         return getByte(0);
     }
 
-    uint32_t getJulianStart() {
+    uint32_t getJulianStart() const {
         return getInteger(1);
     }
 
-    uint16_t getNumDays() {
+    uint16_t getNumDays() const {
         return getShort(5);
     }
 };
@@ -181,7 +181,7 @@ protected:
 
     PlanetsHeader *header;
 
-    uint32_t getIndex() override {
+    uint32_t getIndex() const override {
         return getBodyIndex() * header->getNumDays() + getDayOffset();
     }
 };
