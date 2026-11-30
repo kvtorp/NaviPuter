@@ -10,11 +10,8 @@
 #include <menus.h>
 
 #include <persistence.h>
-
-#include <stars_calc.h>
 #include <index.h>
-
-#include "stars_persistence.h"
+#include <stars_persistence.h>
 
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39

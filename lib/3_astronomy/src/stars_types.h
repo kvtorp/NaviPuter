@@ -1,0 +1,266 @@
+//
+// Created by kvtor on 01/11/2026.
+//
+
+#ifndef NAVIPUTER_STARS_TYPES_H
+#define NAVIPUTER_STARS_TYPES_H
+#include <Arduino.h>
+#include <basic_types.h>
+
+// The definitions header of astronomy: constants, types and constexpr only, see info/layering.md
+
+constexpr uint8_t STAR_BIT = 128;
+constexpr uint8_t STAR_INVALID = 255;
+constexpr uint8_t SOLAR_INVALID = 255;
+
+constexpr uint8_t SOLAR(const uint8_t n) { return ((n) < 8 ? (n) : SOLAR_INVALID ); }
+constexpr uint8_t STAR(const uint8_t n) { return ((n) < STAR_BIT - 1 ? (n) + STAR_BIT : STAR_INVALID); }
+
+
+constexpr uint8_t SOLAR_SUN = SOLAR(0);
+constexpr uint8_t SOLAR_VENUS = SOLAR(1);
+constexpr uint8_t SOLAR_BEAM = SOLAR(2);
+constexpr uint8_t SOLAR_EARTH = SOLAR(3);
+constexpr uint8_t SOLAR_MOON = SOLAR(4);
+constexpr uint8_t SOLAR_MARS = SOLAR(5);
+constexpr uint8_t SOLAR_JUPITER = SOLAR(6);
+constexpr uint8_t SOLAR_SATURN = SOLAR(7);
+
+constexpr bool IS_STAR(const uint8_t id) { return id >= STAR_BIT && id < STAR_INVALID; }
+constexpr bool IS_SOLAR(const uint8_t id) { return id <= SOLAR_SATURN; }
+constexpr bool NEEDS_BEAM(const uint8_t id) { return id == SOLAR_MOON || id == SOLAR_EARTH; }
+constexpr uint8_t STAR_INDEX(const uint8_t id) { return IS_STAR(id) ? id - STAR_BIT : STAR_INVALID; }
+constexpr uint8_t SOLAR_INDEX(const uint8_t id) { return IS_SOLAR(id) ? id : SOLAR_INVALID; }
+
+static constexpr uint32_t J2000 = 2451545; // Julian days until 2000-01-01 12:00:00 UTC
+constexpr double LIGHTSPEED = 299792.458; // km/s
+constexpr int CHEBYSHEV_DEGREE = 7; // Remember that a degree-N polynomial needs N+1 coefficients
+constexpr double EARTH_ROTATION_RATE = 7.292115146706979e-5; // rad/s, rate of the Earth Rotation Angle (IERS 2010)
+constexpr double STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT = 0.17;
+
+// Bennett's formula is in degrees: R = cot(h + 7.31 / (h + 4.4)) minutes of arc, h and the fraction in degrees. The
+// fraction cannot be taken in radians by scaling these two alone, as it is not linear in h
+constexpr double REFRACTION_BENNETT_NOMINATOR = 7.31; // Degrees squared
+constexpr double REFRACTION_BENNETT_DENOMINATOR = 4.4; // Degrees
+constexpr double REFRACTION_BENNETT_PRESSURE_REFERENCE = 101000; // Pascal
+constexpr double REFRACTION_BENNETT_TEMPERATURE_REFERENCE = 283.15; // Kelvin
+constexpr double REFRACTION_DEFAULT_PRESSURE = 101325; // Pascal
+constexpr double REFRACTION_DEFAULT_TEMPERATURE = 297.15; // Kelvin
+
+
+constexpr double SUN_RADIUS = 695700; // km
+constexpr double MOON_RADIUS = 1737.4; // km
+
+
+constexpr double TIME_TT_UTC_DIFFERENCE_JD = 69.184 / 86400.0;
+constexpr double TIME_UT1_UTC_DIFFERENCE = 0;
+
+constexpr double ARCSECONDS_TO_RADIANS = 4.84813681109536e-6;
+
+
+typedef struct coefficient_set_t {
+    float xCoefficients[CHEBYSHEV_DEGREE + 1] = {};
+    float yCoefficients[CHEBYSHEV_DEGREE + 1] = {};
+    float zCoefficients[CHEBYSHEV_DEGREE + 1] = {};
+} coefficient_set_t;
+
+
+typedef struct almanac_t {
+    enum {
+        NEW,
+        TIME_BODY_SET,
+        BODY_IS_SOLAR,
+        TRIAL_DISTANCE_KNOWN,
+        LIGHT_TIME_ESTIMATED,
+        LIGHT_TIME_COEFFICIENTS_LOADED,
+        BODY_IS_STAR,
+        BODY_LOCATED, // Observer-independent work done; rewind here to iterate on a new observer position
+        OBSERVER_POSITION_SET,
+        OBSERVED_DIRECTION_KNOWN,
+        ABERRATION_APPLIED,
+        PRECESSION_NUTATION_APPLIED,
+        COMPLETE, ERROR
+    } state = NEW;
+    enum : uint8_t { NONE, BAD_BODY, FILE_ERROR  } reason = NONE;
+    struct {
+        uint8_t body = SOLAR_INVALID;
+        timepoint_t timepoint;
+
+        // True-of-date axes in ICRS
+        Vector3D equinoxXAxis = {};
+        Vector3D equatorYAxis = {};
+        Vector3D celestialPoleZAxis = {};
+        double angleGAST = 0;
+        Vector3D observerPosition = {}; // km, ICRS, relative to earth's center
+        double trueAzimuth = 0; // Radians, clockwise from true north, measured around the geodetic location
+        Vector3D geodeticLocation = {}; // Ellipsoid normal (local plumb vertical) at the observer, earth-fixed
+        double verticalDeflection = 0; // Angle between geodetic and geocentric location, radians
+    } step0;
+    struct {
+        coefficient_set_t beam = {};
+        coefficient_set_t earth = {};
+        Vector3D earthPosition = { 0, 0, 0}; // km, ICRS, barycentric position of earth's center
+        Vector3D earthVelocity = { 0, 0, 0};
+    } step1;
+    struct {
+        coefficient_set_t body = {};
+        Vector3D preLightPosition = { 0, 0, 0};
+        double distance = 0;
+    } step2;
+    struct {
+        timepoint_t timepoint;
+    } step3;
+    struct {
+        coefficient_set_t beam = {};
+        coefficient_set_t body = {};
+    } step4;
+    struct {
+        Vector3D position = { 0, 0, 0}; // km, ICRS, barycentric, light-time corrected
+    } step5;
+    struct {
+        Vector3D direction = { 0, 0, 0};
+        double distance = 0;
+    } step6;
+    struct {
+        Vector3D observerPosition = { 0, 0, 0}; // km, ICRS, barycentric
+        Vector3D observerVelocity = { 0, 0, 0}; // km/s, ICRS, barycentric: orbital plus diurnal
+    } step7;
+    struct {
+        Vector3D direction = { 0, 0, 0}; // ICRS, from the observer
+        double distance = 0;
+        double angularRadius = 0; // radians
+    } step8;
+    struct {
+        Vector3D directionIcrs = { 0, 0, 0};
+    } step9;
+    struct {
+        Vector3D directionOfDate = { 0, 0, 0};
+    } step10;
+    struct {
+        // The body's geographic position: earth-fixed geocentric location of the point that has the body in zenith
+        Vector3D groundLocation = { 0, 0, 0};
+    } step11;
+} almanac_t;
+
+typedef void (*almanac_edge)(almanac_t *o);
+
+typedef enum : int8_t { LIMB_CENTER = 0, LIMB_LOWER = -1, LIMB_UPPER = 1 } limb_t;
+
+typedef struct observation_t {
+    enum {
+        NEW,
+        MEASUREMENTS_SET,
+        ALMANAC_COMPUTED,
+        INSTRUMENT_CORRECTION_APPLIED,
+        ASTRONOMICAL_HORIZON_CONVERSION_APPLIED,
+        REFRACTION_APPLIED,
+        BODY_RADIUS_APPLIED,
+        CONVERTED_TO_GEOCENTRIC,
+        COMPLETE,
+        ERROR,
+        // Complete, but no inlier intercept was made from it: the sight is off, or the body misidentified.
+        // Excluded from later calculations. Last, so stored states keep their values
+        INACCURATE,
+        // Complete, and in the pool, but in no intercept averaged into the fix: the sight is off by tens to hundreds
+        // of nm. Still used, so that it shows in the spread of the fix. Last, so stored states keep their values
+        SUSPECT,
+        // Left out by the navigator. Kept for inspection, and out of every calculation until a reset reduces it
+        // again. Last, so stored states keep their values
+        EXCLUDED
+    } state = NEW;
+
+    struct {
+        timepoint_t timepoint;
+        uint8_t body = SOLAR_INVALID;
+        double rawSight = 0;
+        limb_t limb = LIMB_CENTER;
+        double indexCompensation = 0;
+        double heightOfEye = 0;  // Meters
+        Vector3D observerLocation = {};
+        double terrestrialRefractionCoefficient = 0;
+    } step0;
+
+    struct {
+        almanac_t almanac;
+    } step1;
+
+    struct {
+        double instrumentErrorCorrectedSight = 0;
+    } step2;
+
+    struct {
+        double dip = 0;
+        double astronomicalHorizonAltitude = 0;
+    } step3;
+
+    struct {
+        double refraction = 0;
+        double unrefractedAltitude = 0;
+    } step4;
+
+    struct {
+        double bodyCenterAltitude = 0;
+    } step5;
+
+    struct {
+        double geocentricAltitude = 0;
+    } step6;
+
+    struct {
+        double zenithAngle = 0;
+    } step7;
+
+} observation_t;
+
+
+typedef struct almanac_magazine_t {
+    const int length;
+    const almanac_edge bullets[12];
+} almanac_magazine_t;
+
+typedef struct coefficient_result {
+    coefficient_set_t coefficients = {};
+    RecordState state = RecordState::Empty;
+} coefficient_result;
+
+typedef struct position_result {
+    Vector3D direction = {};
+    double distance = 0;
+    RecordState state = RecordState::Empty;
+} position_result;
+
+typedef void (*observation_edge)(observation_t *o);
+
+typedef struct observation_magazine_t {
+    const int length;
+    const observation_edge bullets[10];
+} observation_magazine_t;
+
+// The outcome of a fix calculation, see calculate_fix in stars_fix.h. Here, so that the result log can store it
+typedef struct fix_result_t {
+    enum { NO_FIX, CONVERGED, DIVERGED } outcome = NO_FIX;
+    // Of a converged fix only. CONSISTENT and HEAVY_TAIL compare CEP75 / CEP50 with the shape ratio threshold
+    enum { NOT_JUDGED, TOO_FEW_TO_JUDGE, CONSISTENT, HEAVY_TAIL } shape = NOT_JUDGED;
+    bool legendary = false;         // Consistent, tight, and from enough sights: a job done thoroughly and well
+    uint32_t sightCount = 0;        // Complete observations taken into the calculation
+    uint32_t inaccurateCount = 0;   // Of those, the ones in no pool intercept, now marked INACCURATE
+    uint32_t suspectCount = 0;      // Of those, the ones in no averaged intercept, now marked SUSPECT
+    uint32_t usedCount = 0;         // Of those, the ones neither inaccurate nor suspect
+    uint32_t interceptCount = 0;    // Intercepts of all accepted pairs, both of each pair
+    uint32_t poolCount = 0;         // Intercepts within the coarse radius of the densest one, one of each pair
+    uint32_t selectedCount = 0;     // Pool intercepts averaged into the final estimate
+    uint32_t iterations = 0;
+    // nm, nearest rank over all pool intercepts, from the final position. The scatter of the intercepts, not the
+    // uncertainty of the position; never to be divided by the square root of the count, the intercepts are correlated
+    double cep50 = 0;
+    double cep75 = 0;
+    double shapeRatio = 0;          // CEP75 / CEP50; 0 if CEP50 is 0
+    double shapeRatioThreshold = 0; // The setting the shape was judged with
+    position_coords position;       // Geodetic latitude and longitude, and the location; zero location without a fix
+    bool logged = false;            // Written to the result log
+} fix_result_t;
+
+
+
+
+#endif //NAVIPUTER_STARS_TYPES_H
