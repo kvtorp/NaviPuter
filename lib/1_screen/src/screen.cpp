@@ -13,11 +13,15 @@ int getSign(const char *buffer, const int len) {
     switch (buffer[0]) {
         case '-':
         case 'S':
+        case 's':
         case 'W':
+        case 'w':
             return -1;
 
         case 'N':
+        case 'n':
         case 'E':
+        case 'e':
             return 1;
     }
 
@@ -318,7 +322,7 @@ double KeyboardInput::getInputAsAngle() {
     }
 
     //  66'40'S or 66'40'N
-    matchResult = ms.Match("^(%d+)%'(%d+)%'([NSEW])");
+    matchResult = ms.Match("^(%d+)%'(%d+)%'([NSEWnsew])");
     if (matchResult > 0) {
         result = getIntegerPart(ms.capture[1].init, ms.capture[1].len);
         result = result / 60.0;
@@ -329,7 +333,7 @@ double KeyboardInput::getInputAsAngle() {
     }
 
     //  66'40.0'S or 66'40.0'N
-    matchResult = ms.Match("^(%d+)%'(%d+)%.(%d+)%'([NSEW])");
+    matchResult = ms.Match("^(%d+)%'(%d+)%.(%d+)%'([NSEWnsew])");
     if (matchResult > 0) {
         result = getFractionPart(ms.capture[2].init, ms.capture[2].len);
         result += getIntegerPart(ms.capture[1].init, ms.capture[1].len);
@@ -341,7 +345,7 @@ double KeyboardInput::getInputAsAngle() {
     }
 
     //  66'40'0'S or 66'40'0'N
-    matchResult = ms.Match("^(%d+)%'(%d+)%'(%d+)%'([NSEW])");
+    matchResult = ms.Match("^(%d+)%'(%d+)%'(%d+)%'([NSEWnsew])");
     if (matchResult > 0) {
         result = getIntegerPart(ms.capture[2].init, ms.capture[2].len);
         result = result / 60.0;
@@ -354,7 +358,7 @@ double KeyboardInput::getInputAsAngle() {
     }
 
     //  66'40'0.0'S or 66'40'0.0'N
-    matchResult = ms.Match("^(%d+)%'(%d+)%'(%d+)%.(%d+)%'([NSEW])");
+    matchResult = ms.Match("^(%d+)%'(%d+)%'(%d+)%.(%d+)%'([NSEWnsew])");
     if (matchResult > 0) {
         result = getFractionPart(ms.capture[3].init, ms.capture[3].len);
         result += getIntegerPart(ms.capture[2].init, ms.capture[2].len);
@@ -569,7 +573,7 @@ void LongitudeInput::display() {
 }
 
 bool LongitudeInput::notifyCharacter(const char c) {
-    return (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.' || c == 'E' || c == 'W';
+    return (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.' || c == 'E' || c == 'W' || c == 'e' || c == 'w';
 }
 
 void LongitudeInput::notifyEsc() {
@@ -609,7 +613,7 @@ void LatitudeInput::display() {
 }
 
 bool LatitudeInput::notifyCharacter(const char c) {
-    return (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.' || c == 'N' || c == 'S';
+    return (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.' || c == 'N' || c == 'S' || c == 'n' || c == 's';
 }
 
 void LatitudeInput::notifyEsc() {
@@ -787,11 +791,26 @@ void PointWizard::display() {
             break;
 
         case LONGITUDE:
+            // Esc, or not an angle: nothing is set, back where the wizard was chosen
+            if (!latIn->set) {
+                state = LATITUDE;
+                parent->display();
+                break;
+            }
+
             lonIn->display();
             state = DONE;
             break;
 
         case DONE:
+            // Back to the start, so that the next time this wizard is chosen it asks again
+            state = LATITUDE;
+
+            if (!lonIn->set) {
+                parent->display();
+                break;
+            }
+
             done();
             break;
     }
