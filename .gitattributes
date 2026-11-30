@@ -1,0 +1,7 @@
+# Line endings: LF in the repository and in the working copy, whatever core.autocrlf says
+* text=auto eol=lf
+
+# Data files made by the PC scripts and the device
+*.bin binary
+*.idx binary
+*.dat binary
