@@ -64,5 +64,5 @@ void format_dms(char *text, const size_t size, const double degrees) {
     long hundredths = 0;
     split_hundredths(degrees, &sign, &units, &minutes, &seconds, &hundredths);
 
-    snprintf(text, size, "%s%ldd %02ld' %02ld.%02ld\"", sign, units, minutes, seconds, hundredths);
+    snprintf(text, size, "%s%ld° %02ld' %02ld.%02ld\"", sign, units, minutes, seconds, hundredths);
 }

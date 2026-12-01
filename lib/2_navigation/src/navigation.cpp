@@ -2,7 +2,6 @@
 #include <angles.h>
 #include <geodesy.h>
 #include <persistence.h>
-#include <vector.h>
 
 
 course_distance_t calculate_course_distance() {
@@ -75,12 +74,17 @@ destination_t calculate_destination() {
     }
 
     const double travelled = distanceSet ? distance.value : speed.value * duration.value;
+    const bool reached = loxodrome_destination(origin.position, course.value, travelled, &result.destination);
+    result.poleReached = !reached;
+
+    if (result.poleReached) {
+        return result;
+    }
 
     if (!distanceSet) {
         Persistence.setDistance(travelled, CALCULATED);
     }
 
-    result.destination = loxodrome_destination(origin.position, course.value, travelled);
     result.calculated = true;
     Persistence.setDestinationLatLon(result.destination.latitude, result.destination.longitude, CALCULATED);
 
@@ -131,10 +135,9 @@ travel_t travel_to_destination() {
         return result;
     }
 
-    // Straight through: the chord between the two locations on the unit sphere, in nm. Shorter than the great circle
-    // by a part in 24 of the square of the angle, 3 m in 100 nm
-    const Vector3D chord = unit(destination.position.location) - unit(origin.position.location);
-    result.leg = norm(chord) * NM_PER_RADIAN;
+    // The rhumb line, as sailed on a course; the course is not needed
+    double course = 0;
+    loxodrome_course_distance(origin.position, destination.position, &course, &result.leg);
     result.odometer = Persistence.getOdometer() + result.leg;
     result.travelled = true;
 

@@ -165,6 +165,7 @@ typedef struct observation_t {
         REFRACTION_APPLIED,
         BODY_RADIUS_APPLIED,
         CONVERTED_TO_GEOCENTRIC,
+        ZENITH_ANGLE_KNOWN,
         COMPLETE,
         ERROR,
         // Complete, but no inlier intercept was made from it: the sight is off, or the body misidentified.
@@ -187,6 +188,9 @@ typedef struct observation_t {
         double heightOfEye = 0;  // Meters
         Vector3D observerLocation = {};
         double terrestrialRefractionCoefficient = 0;
+        // The run from the sight to the time of the fix, set by the fix calculation. Distance 0: stationary
+        double runCourse = 0;   // Radians, true
+        double runDistance = 0; // nm
     } step0;
 
     struct {
@@ -219,6 +223,12 @@ typedef struct observation_t {
         double zenithAngle = 0;
     } step7;
 
+    struct {
+        // The ground position moved on with the observer over the run, to the time of the fix: the centre of the
+        // circle of position the fix uses. The ground position itself without a run
+        Vector3D groundLocation = {};
+    } step8;
+
 } observation_t;
 
 
@@ -247,7 +257,8 @@ typedef struct observation_magazine_t {
 
 // The outcome of a fix calculation, see calculate_fix in stars_fix.h. Here, so that the result log can store it
 typedef struct fix_result_t {
-    enum { NO_FIX, CONVERGED, DIVERGED } outcome = NO_FIX;
+    // RUN_TOO_LONG: the run from the earliest sight to the latest is beyond FIX_MAX_RUN, no fix is calculated
+    enum { NO_FIX, CONVERGED, DIVERGED, RUN_TOO_LONG } outcome = NO_FIX;
     // Of a converged fix only. CONSISTENT and HEAVY_TAIL compare CEP75 / CEP50 with the shape ratio threshold
     enum { NOT_JUDGED, TOO_FEW_TO_JUDGE, CONSISTENT, HEAVY_TAIL } shape = NOT_JUDGED;
     bool legendary = false;         // Consistent, tight, and from enough sights: a job done thoroughly and well
@@ -267,6 +278,12 @@ typedef struct fix_result_t {
     double shapeRatioThreshold = 0; // The setting the shape was judged with
     position_coords position;       // Geodetic latitude and longitude, and the location; zero location without a fix
     bool logged = false;            // Written to the result log
+    // A running fix: the observer sailed a course at a speed while the sights were taken. Speed 0: a stationary fix.
+    // The fix is for the time of the latest sight
+    double runCourse = 0;           // Degrees, true
+    double runSpeed = 0;            // Knots
+    double runDistance = 0;         // nm, from the earliest sight to the latest
+    timepoint_t fixTime;            // Of the latest sight; set with two sights or more
 } fix_result_t;
 
 

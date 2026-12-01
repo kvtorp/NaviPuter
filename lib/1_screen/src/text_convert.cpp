@@ -280,7 +280,7 @@ void format_position(char *text, const size_t size, const position_coords &posit
     split_angle(fabs(position.latitude), &latitudeDegrees, &latitudeMinutes, &latitudeTenths);
     split_angle(fabs(position.longitude), &longitudeDegrees, &longitudeMinutes, &longitudeTenths);
 
-    snprintf(text, size, "%02d'%02d.%01d %c\n%03d'%02d.%01d %c",
+    snprintf(text, size, "%02d°%02d.%01d' %c\n%03d°%02d.%01d' %c",
              latitudeDegrees, latitudeMinutes, latitudeTenths, latitudeHemisphere,
              longitudeDegrees, longitudeMinutes, longitudeTenths, longitudeHemisphere);
 }

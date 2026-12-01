@@ -76,12 +76,24 @@ void PlotResult::step(const int32_t direction) {
     draw();
 }
 
-// The result as text, with its position; from there any key goes back to the menu
+// The result as text, with its position; from there any key shows the run, and from that back to the menu
 void PlotResult::showText() {
     describe_fix(result.fix, text, sizeof(text));
+    fixShown = true;
 
     screen.restoreLayout();
-    screen.message.show(parent, text, result.fix.position);
+    screen.message.show(this, text, result.fix.position);
+}
+
+void PlotResult::resume() {
+    if (!fixShown) {
+        enter();
+        return;
+    }
+
+    fixShown = false;
+    describe_run(result.fix, text, sizeof(text));
+    screen.message.show(parent, text);
 }
 
 void PlotResult::notifyEnter() {
@@ -169,7 +181,7 @@ const char *PlotResult::wrapPlot() {
         return "Last result\ncould not be read";
     }
 
-    if (result.fix.outcome == fix_result_t::NO_FIX) {
+    if (result.fix.outcome == fix_result_t::NO_FIX || result.fix.outcome == fix_result_t::RUN_TOO_LONG) {
         resultLog.end();
         return "Last result:\nno fix";
     }
@@ -354,5 +366,5 @@ void PlotResult::drawLabels(const int32_t width, const int32_t height) {
 
     // Back to how the rest of the program writes
     screen.canvas->setTextDatum(textdatum_t::top_left);
-    screen.canvas->setTextColor(TFT_WHITE);
+    screen.canvas->setTextColor(TFT_WHITE, TFT_BLACK);
 }

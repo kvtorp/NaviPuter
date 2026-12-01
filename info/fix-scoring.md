@@ -428,8 +428,21 @@ the whole selection by hand.
 
 ## Assumptions and known limits
 
-- **Stationary observer** (the navigator heaves to for sights). Movement
-  between sights (a running fix) is not handled. **[open]**
+- **Running fix** **[built]**. With a course and a speed set, the fix is
+  for the time of the latest sight, and each sight is moved on to it:
+  step 8 of the reduction rotates the body's ground position by the
+  rotation that carries the observer's location at the sight onto the one
+  at the fix, and keeps the zenith angle. That is exact: the circle of
+  position moves rigidly with the observer. The location at the sight is
+  found back from the current estimate along the rhumb line of the run, and
+  the sight is reduced there (parallax, vertical); the iteration refines
+  both together. One course and one speed for the whole series: a series
+  is taken on a steady platform. The run from the earliest sight to the
+  latest is limited to `FIX_MAX_RUN`, 20 nm: the course and speed are
+  known to a few percent, so beyond that the run is less certain than a
+  sight. Without a course or a speed, or at speed 0, the fix is stationary,
+  as before. Set and drift, and magnetic courses, belong with the
+  loxodromic calculations and are not applied here.
 - **Clock error and Moon pairs.** A clock error displaces star–Moon pairs
   in both latitude and longitude, in a pair-specific direction (see
   `timekeeping.md`). With position as the only unknown, step 1 or 2 may

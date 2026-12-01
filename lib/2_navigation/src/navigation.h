@@ -34,7 +34,8 @@ typedef struct destination_t {
     bool originMissing = false;
     bool courseMissing = false;
     bool distanceMissing = false;   // No distance, and no speed and duration to make one
-    bool calculated = false;        // None is missing: the values below are set and stored
+    bool poleReached = false;       // The rhumb line winds into a pole before the distance is run: no destination
+    bool calculated = false;        // Nothing missing, and a destination: the values below are set and stored
     position_coords destination = {};
     bool saved = false;
 } destination_t;
@@ -65,7 +66,7 @@ typedef struct course_offset_result_t {
 course_offset_result_t calculate_course_offset(const course_offset_t &offset);
 
 
-// The leg from the origin to the destination is travelled: its distance, straight through, onto the odometer. The
+// The leg from the origin to the destination is travelled: its distance along the rhumb line, onto the odometer. The
 // destination becomes the origin, and is cleared
 typedef struct travel_t {
     bool originMissing = false;

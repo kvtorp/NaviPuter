@@ -38,7 +38,7 @@ void LoxoDistanceCalculation::enter() {
         return;
     }
 
-    screen.canvas->printf("Course: %.1f deg\n", result.course);
+    screen.canvas->printf("Course: %.1f°\n", result.course);
     screen.canvas->printf("Distance: %.1f nm\n", result.distance);
 
     if (result.durationCalculated) {
@@ -63,6 +63,7 @@ void LoxoDestinationCalculation::enter() {
     print_missing(result.originMissing, "No Origin set");
     print_missing(result.courseMissing, "No Course set");
     print_missing(result.distanceMissing, "No Distance set");
+    print_missing(result.poleReached, "Course reaches pole");
 
     if (!result.calculated) {
         screen.update();
@@ -99,9 +100,9 @@ void CourseOffsetCalculation::enter() {
         return;
     }
 
-    screen.canvas->printf("Base course: %.1f\n", result.toDestination.course);
-    screen.canvas->printf("Course offset: %.1f\n", result.offset);
-    screen.canvas->printf("New course: %.1f\n", result.course);
+    screen.canvas->printf("Base course: %.1f°\n", result.toDestination.course);
+    screen.canvas->printf("Course offset: %.1f°\n", result.offset);
+    screen.canvas->printf("New course: %.1f°\n", result.course);
     print_not_saved(result.saved);
     screen.update();
 }

@@ -18,13 +18,23 @@ constexpr uint32_t FIX_MAX_SIGHTS = 50;
 constexpr double FINE_FLOOR_RADIUS = 10.0;
 
 /*
+ * nm. The longest run from the earliest sight to the latest of a running fix. The course and speed are known to a few
+ * percent at best, so the run is too: at 20 nm, that is already as much as the error of a sight
+ */
+constexpr double FIX_MAX_RUN = 20.0;
+
+/*
  * Calculates a fix from the observation list, see info/fix-scoring.md. Run by Calculate.
  * shapeRatioThreshold: CEP75 / CEP50 above which the fix has a heavy tail, a setting.
+ * runCourse, runSpeed: the course sailed while the sights were taken, degrees true, and the speed, knots. A running
+ * fix, for the time of the latest sight: each sight is moved on along the course by the run from its time. Speed 0
+ * gives a stationary fix.
  *
  * Return value: false if the calculation could not be done: too many sights (sightCount then exceeds
  * FIX_MAX_SIGHTS), not enough memory, or a file or reduction error; position is then not set. True with outcome
- * NO_FIX if there were no intercepts to work with.
+ * NO_FIX if there were no intercepts to work with, and with RUN_TOO_LONG if the run from the earliest sight to the
+ * latest is beyond FIX_MAX_RUN.
  */
-bool calculate_fix(double shapeRatioThreshold, fix_result_t *result);
+bool calculate_fix(double shapeRatioThreshold, double runCourse, double runSpeed, fix_result_t *result);
 
 #endif //NAVIPUTER_STARS_FIX_H

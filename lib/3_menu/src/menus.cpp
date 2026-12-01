@@ -35,18 +35,20 @@ Page *getRootMenu() {
     destination->add(new DisplayDestination());
     destination->add(new ClearDestination());
 
-    MenuBase *course = positions->add(new MenuBase("Course"));
+    MenuBase *course = positions->add(new MenuBase("Course/Speed"));
     course->add(new CourseWizard());
     course->add(new DisplayCourse());
     course->add(new ClearCourse());
+    course->add(new SpeedWizard());
+    course->add(new DisplaySpeed());
+    course->add(new ClearSpeed());
 
     MenuBase *distance = positions->add(new MenuBase("Distance"));
     distance->add(new DistanceWizard());
     distance->add(new DisplayDistance());
     distance->add(new ClearDistance());
 
-    // Speed and duration have their screens, and wait for their menu: SpeedWizard, DisplaySpeed, ClearSpeed,
-    // DurationWizard, DisplayDuration, ClearDuration
+    // Duration has its screens, and waits for its menu: DurationWizard, DisplayDuration, ClearDuration
 
     MenuBase *odometer = positions->add(new MenuBase("Odometer"));
     odometer->add(new DisplayOdometer());

@@ -89,7 +89,7 @@ void AlmanacView::computeBody() {
     char azimuth[24] = "undefined";
 
     if (!isnan(horizon.azimuth)) {
-        snprintf(azimuth, sizeof(azimuth), "%.1f deg", fmod(round(rad2deg(horizon.azimuth) * 10), 3600) / 10);
+        snprintf(azimuth, sizeof(azimuth), "%.1f°", fmod(round(rad2deg(horizon.azimuth) * 10), 3600) / 10);
     }
 
     // The sextant altitude: what the eye sees above the sea horizon, at the height of eye

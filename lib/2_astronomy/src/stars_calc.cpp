@@ -135,8 +135,9 @@ static void intersect_circles(
     Vector3D *planeNormal,
     double *zSquared) {
 
-    const Vector3D leftDirection = leftBody->step1.almanac.step11.groundLocation;
-    const Vector3D rightDirection = rightBody->step1.almanac.step11.groundLocation;
+    // The circles of position at the time of the fix
+    const Vector3D leftDirection = leftBody->step8.groundLocation;
+    const Vector3D rightDirection = rightBody->step8.groundLocation;
 
     const double axis_dot = dot(leftDirection, rightDirection);
     const double separation_angle_sine = norm(cross(leftDirection, rightDirection));
@@ -219,8 +220,8 @@ bool compute_intercepts(
      * plane. The inverse intercept is the mirror image across the plane of the two bodies, so it has the same angle.
      * Written as a negated range check, so that a NaN (a body in the zenith) is rejected too.
      */
-    const Vector3D &leftDirection = leftBody->step1.almanac.step11.groundLocation;
-    const Vector3D &rightDirection = rightBody->step1.almanac.step11.groundLocation;
+    const Vector3D &leftDirection = leftBody->step8.groundLocation;
+    const Vector3D &rightDirection = rightBody->step8.groundLocation;
     const Vector3D left_tangent = unit(leftDirection - dot(leftDirection, candidate) * candidate);
     const Vector3D right_tangent = unit(rightDirection - dot(rightDirection, candidate) * candidate);
     check->azimuthDifference = acos(clamp_unit(dot(left_tangent, right_tangent)));
@@ -362,8 +363,9 @@ bool reduce_at_location(observation_t *observation, const Vector3D &observerLoca
  * 1. compute_observer_position sets the observer position, geodetic location, vertical deflection and true azimuth
  * in the almanac. The azimuth comes from the previous reduction's direction; iterating takes care of that
  * 2. The almanac is rewound to BODY_LOCATED, and the observer-dependent steps 7 to 11 are run again: no files read
- * 3. The observation is rewound to ALMANAC_COMPUTED, and steps 2 to 7 are run again. Steps 2 to 4 give the same
- * result as before; step 5 depends on the observer through the body's angular radius, step 6 through the location
+ * 3. The observation is rewound to ALMANAC_COMPUTED, and steps 2 to 8 are run again. Steps 2 to 4 give the same
+ * result as before; step 5 depends on the observer through the body's angular radius, step 6 through the location,
+ * step 8 through the run from the location
  * 4. The location is recorded in step0.observerLocation
  *
  * Return value: false if the observation was not complete, or the reduction failed; the observation is then in
@@ -411,6 +413,35 @@ bool reduce_at_location(observation_t *observation, const Vector3D &observerLoca
     }
 
     return true;
+}
+
+
+bool reduce_for_fix(observation_t *observation, const Vector3D &fixLocation) {
+
+/*
+ * Reduces a complete observation for a fix at fixLocation. With a run, the observer was elsewhere at the sight: back
+ * from the fix along the rhumb line of the run. The sight is reduced there, where its parallax and vertical are, and
+ * step 8 moves its circle of position on to the fix. Without a run, it is reduced at the fix.
+ *
+ * Return value: as reduce_at_location. Also false if the rhumb line back from the fix reaches a pole; the
+ * observation is then in state ERROR.
+ */
+    position_coords atSight = position_at_location(fixLocation);
+
+    if (observation->step0.runDistance != 0) {
+        const double backwards = normalise_course(rad2deg(observation->step0.runCourse) + 180);
+        const bool found =
+            loxodrome_destination(position_at_location(fixLocation), backwards, observation->step0.runDistance,
+                                  &atSight);
+
+        if (!found) {
+            LOG_ERROR("ER0465", "The run back from the fix to the sight reaches a pole");
+            observation->state = observation_t::ERROR;
+            return false;
+        }
+    }
+
+    return reduce_at_location(observation, atSight.location);
 }
 
 
@@ -856,6 +887,10 @@ void step0_set_measurements(
     observation->step0.heightOfEye = height_of_eye;
     observation->step0.terrestrialRefractionCoefficient = STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT;
 
+    // Stationary, until a fix calculation gives it a run
+    observation->step0.runCourse = 0;
+    observation->step0.runDistance = 0;
+
     // Starting geocentrically
     observation->step0.observerLocation = { .x = 0, .y = 0, .z = 0 };
 
@@ -997,6 +1032,47 @@ void step7_compute_zenith_angle(observation_t *observation) {
 
     // Zenith distance: the radius, on the unit sphere, of the circle of equal altitude around the body's direction
     observation->step7.zenithAngle = M_PI / 2 - observation->step6.geocentricAltitude;
+
+    observation->state = observation_t::ZENITH_ANGLE_KNOWN;
+}
+
+void step8_advance_to_fix(observation_t *observation) {
+    if (observation->state != observation_t::ZENITH_ANGLE_KNOWN) {
+        return;
+    }
+
+/*
+ * A running fix: the observer sailed on from where the sight was taken, along the rhumb line of the run, to where the
+ * fix is. The circle of position moves with the observer. The rotation that carries the observer's location at the
+ * sight onto the one at the fix carries the circle along: it carries the ground position, and the zenith angle stays.
+ * The rotation is the shortest one, about the normal of the two locations. Its twist against the rhumb line turns the
+ * circle about the fix itself, which does not move the line of position there.
+ *
+ * Without a run, and on the geocentric pass, where there is no location to sail from, the ground position stays.
+ */
+    const Vector3D &ground = observation->step1.almanac.step11.groundLocation;
+    const Vector3D &atSight = observation->step0.observerLocation;
+    const bool stationary = observation->step0.runDistance == 0 || norm(atSight) == 0;
+
+    observation->step8.groundLocation = ground;
+
+    if (stationary) {
+        observation->state = observation_t::COMPLETE;
+        return;
+    }
+
+    position_coords atFix;
+    const bool reached = loxodrome_destination(position_at_location(atSight),
+                                               rad2deg(observation->step0.runCourse),
+                                               observation->step0.runDistance, &atFix);
+
+    if (!reached) {
+        LOG_ERROR("ER0464", "The run from the sight to the fix reaches a pole");
+        observation->state = observation_t::ERROR;
+        return;
+    }
+
+    observation->step8.groundLocation = rotate_onto(ground, unit(atSight), atFix.location);
 
     observation->state = observation_t::COMPLETE;
 }

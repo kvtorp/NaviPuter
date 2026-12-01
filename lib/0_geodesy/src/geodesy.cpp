@@ -87,26 +87,113 @@ double normalise_course(const double course) {
     return wrapped < 0 ? wrapped + 360.0 : wrapped;
 }
 
+/*
+ * Along a rhumb line of course C and length s, the meridian arc M grows by s cos C, and the longitude by tan C times
+ * the growth of the isometric latitude psi. Equally, s sin C is the longitude difference over q, the growth of psi per
+ * km of meridian arc over the run. Along a parallel q is at its limit, d psi / d M = 1 / (N cos phi).
+ * The meridian arc and its inverse are Krueger's series in the third flattening n, to n^4: well under a millimetre.
+ */
+static constexpr double THIRD_FLATTENING = WGS84_FLATTENING / (2 - WGS84_FLATTENING);
+static constexpr double ECCENTRICITY_SQUARED = WGS84_FLATTENING * (2 - WGS84_FLATTENING);
+
+// km, the radius of the circle as long as a meridian
+static constexpr double RECTIFYING_RADIUS = WGS84_EQUATORIAL_RADIUS / (1 + THIRD_FLATTENING) *
+    (1 + THIRD_FLATTENING * THIRD_FLATTENING / 4 +
+     THIRD_FLATTENING * THIRD_FLATTENING * THIRD_FLATTENING * THIRD_FLATTENING / 64);
+
+// km, from the equator to a pole
+static constexpr double QUARTER_MERIDIAN = RECTIFYING_RADIUS * M_PI / 2;
+
+// km of meridian arc below which a run counts as along a parallel, where q is taken at its limit. A metre: q from the
+// difference of psi is then still good to a part in a billion
+static constexpr double PARALLEL_ARC = 0.001;
+
+// km from the equator along the meridian, to a geodetic latitude in radians
+static double meridian_arc(const double latitude) {
+    const double n = THIRD_FLATTENING;
+    const double n2 = n * n;
+    const double n3 = n2 * n;
+    const double n4 = n3 * n;
+
+    return RECTIFYING_RADIUS * (latitude
+                                - (3 * n / 2 - 9 * n3 / 16) * sin(2 * latitude)
+                                + (15 * n2 / 16 - 15 * n4 / 32) * sin(4 * latitude)
+                                - (35 * n3 / 48) * sin(6 * latitude)
+                                + (315 * n4 / 512) * sin(8 * latitude));
+}
+
+// The geodetic latitude, radians, at a meridian arc in km
+static double latitude_at_arc(const double arc) {
+    const double n = THIRD_FLATTENING;
+    const double n2 = n * n;
+    const double n3 = n2 * n;
+    const double n4 = n3 * n;
+    const double mu = arc / RECTIFYING_RADIUS;
+
+    return mu
+           + (3 * n / 2 - 27 * n3 / 32) * sin(2 * mu)
+           + (21 * n2 / 16 - 55 * n4 / 32) * sin(4 * mu)
+           + (151 * n3 / 96) * sin(6 * mu)
+           + (1097 * n4 / 512) * sin(8 * mu);
+}
+
+// The isometric latitude: the Mercator projection's northing on the ellipsoid, unbounded at the poles
+static double isometric_latitude(const double latitude) {
+    const double eccentricity = sqrt(ECCENTRICITY_SQUARED);
+
+    return atanh(sin(latitude)) - eccentricity * atanh(eccentricity * sin(latitude));
+}
+
+// q, the growth of the isometric latitude per km of meridian arc, over a run between two latitudes in radians
+static double parallel_scale(const double fromLatitude, const double toLatitude, const double fromArc,
+                             const double toArc) {
+    const double arc = toArc - fromArc;
+
+    if (fabs(arc) < PARALLEL_ARC) {
+        const double latitude = (fromLatitude + toLatitude) / 2;
+        const double sine = sin(latitude);
+        const double normal_radius = WGS84_EQUATORIAL_RADIUS / sqrt(1 - ECCENTRICITY_SQUARED * sine * sine);
+        return 1 / (normal_radius * cos(latitude));
+    }
+
+    return (isometric_latitude(toLatitude) - isometric_latitude(fromLatitude)) / arc;
+}
+
 void loxodrome_course_distance(const position_coords &from, const position_coords &to, double *course,
                                double *distance) {
-    const double average_latitude_cosine = cos((from.latitude + to.latitude) / 2 / DEGREES_PER_RADIAN);
-    const double longitude_difference = remainder(to.longitude - from.longitude, 360.0);
+    const double from_latitude = from.latitude / DEGREES_PER_RADIAN;
+    const double to_latitude = to.latitude / DEGREES_PER_RADIAN;
+    const double from_arc = meridian_arc(from_latitude);
+    const double to_arc = meridian_arc(to_latitude);
+    const double longitude_difference = remainder(to.longitude - from.longitude, 360.0) / DEGREES_PER_RADIAN;
 
-    // nm north and east
-    const double northing = 60.0 * (to.latitude - from.latitude);
-    const double easting = 60.0 * average_latitude_cosine * longitude_difference;
+    // km north and east, the east on the scale of the meridian. To or from a pole q is unbounded, and east is 0
+    const double northing = to_arc - from_arc;
+    const double easting = longitude_difference / parallel_scale(from_latitude, to_latitude, from_arc, to_arc);
 
-    *distance = sqrt(northing * northing + easting * easting);
+    *distance = hypot(northing, easting) / KM_PER_NM;
     *course = normalise_course(atan2(easting, northing) * DEGREES_PER_RADIAN);
 }
 
-position_coords loxodrome_destination(const position_coords &from, const double course, const double distance) {
+bool loxodrome_destination(const position_coords &from, const double course, const double distance,
+                           position_coords *destination) {
     const double course_radians = course / DEGREES_PER_RADIAN;
-    const double latitude = from.latitude + distance * cos(course_radians) / 60.0;
-    const double average_latitude_cosine = cos((from.latitude + latitude) / 2 / DEGREES_PER_RADIAN);
-    const double longitude = from.longitude + distance * sin(course_radians) / (60.0 * average_latitude_cosine);
+    const double from_latitude = from.latitude / DEGREES_PER_RADIAN;
+    const double run = distance * KM_PER_NM;
+    const double from_arc = meridian_arc(from_latitude);
+    const double to_arc = from_arc + run * cos(course_radians);
+
+    if (fabs(from.latitude) >= 90 || fabs(to_arc) >= QUARTER_MERIDIAN) {
+        return false;
+    }
+
+    const double to_latitude = latitude_at_arc(to_arc);
+    const double longitude_difference =
+        run * sin(course_radians) * parallel_scale(from_latitude, to_latitude, from_arc, to_arc);
+    const double longitude = from.longitude + longitude_difference * DEGREES_PER_RADIAN;
     // remainder gives [-180, 180]; -180 is the same meridian as 180
     const double wrapped = remainder(longitude, 360.0);
 
-    return position_at_lat_lon(latitude, wrapped == -180.0 ? 180.0 : wrapped);
+    *destination = position_at_lat_lon(to_latitude * DEGREES_PER_RADIAN, wrapped == -180.0 ? 180.0 : wrapped);
+    return true;
 }

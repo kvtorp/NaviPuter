@@ -114,6 +114,10 @@ void serial_dump_observation(const observation_t &observation) {
     dump_angle("Geocentric altitude", observation.step6.geocentricAltitude);
     Serial.println("Step 7");
     dump_angle("Zenith angle", observation.step7.zenithAngle);
+    Serial.println("Step 8");
+    Serial.printf("Run to the fix %.3f nm, course %.1f\n", observation.step0.runDistance,
+                  rad2deg(observation.step0.runCourse));
+    dump_location("Ground position moved on to the fix", observation.step8.groundLocation);
 }
 
 

@@ -97,19 +97,20 @@ static void show_position(Page *parent, const position_p &place, const char *pro
 }
 
 
-// Shows a scalar and its unit with its provenance, or that there is none
+// Shows a scalar and its unit with its provenance, or that there is none. The unit is written as it follows the
+// number: " nm" with a space, "°" without
 static void show_scalar(Page *parent, const scalar_p &scalar, const char *unit, const char *provided,
                         const char *calculated, const char *none) {
     char text[MESSAGE_LENGTH];
 
     switch (scalar.provenance) {
         case PROVIDED:
-            snprintf(text, sizeof(text), "%s\n%.1f %s", provided, scalar.value, unit);
+            snprintf(text, sizeof(text), "%s\n%.1f%s", provided, scalar.value, unit);
             screen.message.show(parent, text);
             break;
 
         case CALCULATED:
-            snprintf(text, sizeof(text), "%s\n%.1f %s", calculated, scalar.value, unit);
+            snprintf(text, sizeof(text), "%s\n%.1f%s", calculated, scalar.value, unit);
             screen.message.show(parent, text);
             break;
 
@@ -151,7 +152,7 @@ void ClearDestination::enter() {
 
 
 void DisplayCourse::enter() {
-    show_scalar(parent, Persistence.getCourse(), "deg", "Course", "Calculated Course", "No Course");
+    show_scalar(parent, Persistence.getCourse(), "°", "Course", "Calculated Course", "No Course");
 }
 
 
@@ -162,7 +163,7 @@ void ClearCourse::enter() {
 
 
 void DisplayDistance::enter() {
-    show_scalar(parent, Persistence.getDistance(), "nm", "Distance", "Calculated Distance", "No Distance");
+    show_scalar(parent, Persistence.getDistance(), " nm", "Distance", "Calculated Distance", "No Distance");
 }
 
 
@@ -173,7 +174,7 @@ void ClearDistance::enter() {
 
 
 void DisplaySpeed::enter() {
-    show_scalar(parent, Persistence.getSpeed(), "kn", "Speed", "Calculated Speed", "No Speed");
+    show_scalar(parent, Persistence.getSpeed(), " kn", "Speed", "Calculated Speed", "No Speed");
 }
 
 
@@ -184,7 +185,7 @@ void ClearSpeed::enter() {
 
 
 void DisplayDuration::enter() {
-    show_scalar(parent, Persistence.getDuration(), "h", "Duration", "Calculated Duration", "No Duration");
+    show_scalar(parent, Persistence.getDuration(), " h", "Duration", "Calculated Duration", "No Duration");
 }
 
 

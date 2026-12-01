@@ -17,3 +17,16 @@ void describe_fix(const fix_result_t &fix, char *text, const size_t size) {
              (unsigned long) fix.iterations, (unsigned long) fix.usedCount, (unsigned long) fix.sightCount,
              fix.cep50, fix.cep75, label);
 }
+
+void describe_run(const fix_result_t &fix, char *text, const size_t size) {
+    if (fix.runSpeed == 0) {
+        snprintf(text, size, "Stationary fix\nNo course and speed\nset, no run");
+        return;
+    }
+
+    const timepoint_t &time = fix.fixTime;
+    snprintf(text, size, "Running fix, for\n%04lu-%02lu-%02lu %02lu:%02lu:%02lu\nCourse %.1f°\nSpeed %.1f kn\n"
+             "Run %.1f nm", (unsigned long) time.year, (unsigned long) time.month, (unsigned long) time.day,
+             (unsigned long) time.hour, (unsigned long) time.minute, (unsigned long) time.second, fix.runCourse,
+             fix.runSpeed, fix.runDistance);
+}

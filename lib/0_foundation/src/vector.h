@@ -53,5 +53,24 @@ inline Vector3D cross(const Vector3D& a, const Vector3D& b) {
     };
 }
 
+/*
+ * v turned by the shortest rotation that carries the unit vector from onto the unit vector to: about their common
+ * normal, by the angle between them, by Rodrigues' formula. v as it is if from and to are the same; undefined if they
+ * are opposite.
+ */
+inline Vector3D rotate_onto(const Vector3D& v, const Vector3D& from, const Vector3D& to) {
+    const Vector3D axis = cross(from, to);
+    const double sine = norm(axis);
+    const double cosine = dot(from, to);
+
+    if (sine == 0) {
+        return v;
+    }
+
+    const Vector3D k = axis / sine;
+
+    return v * cosine + cross(k, v) * sine + k * (dot(k, v) * (1 - cosine));
+}
+
 
 #endif //NAVIPUTER_VECTOR_H

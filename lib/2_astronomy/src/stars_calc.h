@@ -50,6 +50,7 @@ void step4_compensate_refraction(observation_t *observation);
 void step5_apply_limb(observation_t *observation);
 void step6_convert_to_geocentric_altitude(observation_t *observation);
 void step7_compute_zenith_angle(observation_t *observation);
+void step8_advance_to_fix(observation_t *observation);
 
 // How a pair of observations fared in compute_intercepts, and the values the checks were made on
 typedef struct pair_check_t {
@@ -70,6 +71,7 @@ bool compute_left_intercept(const observation_t *leftBody, const observation_t *
 
 bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocation);
 bool reduce_at_location(observation_t *observation, const Vector3D &observerLocation);
+bool reduce_for_fix(observation_t *observation, const Vector3D &fixLocation);
 
 
 constexpr almanac_magazine_t calculate_sky_position = {
@@ -131,7 +133,7 @@ constexpr almanac_magazine_t iterate_sky_position = {
 };
 
 constexpr observation_magazine_t reduce_sight = {
-    .length = 7,
+    .length = 8,
     .bullets = {
         step1_compute_almanac,
         step2_correct_instrument_error,
@@ -139,7 +141,8 @@ constexpr observation_magazine_t reduce_sight = {
         step4_compensate_refraction,
         step5_apply_limb,
         step6_convert_to_geocentric_altitude,
-        step7_compute_zenith_angle
+        step7_compute_zenith_angle,
+        step8_advance_to_fix
     }
 };
 

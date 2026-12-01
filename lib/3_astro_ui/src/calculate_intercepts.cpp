@@ -17,16 +17,25 @@ void CalculateIntercepts::enter() {
     }
 
     const position_p origin = Persistence.getOrigin();
-    screen.message.show(parent, resultMessage, origin.position);
+    screen.message.show(this, resultMessage, origin.position);
+}
+
+void CalculateIntercepts::resume() {
+    describe_run(result, resultMessage, sizeof(resultMessage));
+    screen.message.show(parent, resultMessage);
 }
 
 
 void CalculateIntercepts::wrapCalculate() {
-    fix_result_t result;
-
     originSet = false;
 
-    const bool calculated = calculate_fix(Persistence.getShapeRatioThreshold(), &result);
+    // A running fix needs both the course and a speed; without either, the fix is stationary
+    const scalar_p course = Persistence.getCourse();
+    const scalar_p speed = Persistence.getSpeed();
+    const bool running = course.provenance != NOT_SET && speed.provenance != NOT_SET && speed.value > 0;
+
+    const bool calculated = calculate_fix(Persistence.getShapeRatioThreshold(), running ? course.value : 0,
+                                          running ? speed.value : 0, &result);
 
     if (!calculated && result.sightCount > FIX_MAX_SIGHTS) {
         snprintf(resultMessage, sizeof(resultMessage), "Too many sights\n%lu, at most %lu",
@@ -37,6 +46,12 @@ void CalculateIntercepts::wrapCalculate() {
     if (!calculated) {
         LOG_ERROR("ER0517", "Fix could not be calculated");
         snprintf(resultMessage, sizeof(resultMessage), "Calculation failed\nDetails on Serial");
+        return;
+    }
+
+    if (result.outcome == fix_result_t::RUN_TOO_LONG) {
+        snprintf(resultMessage, sizeof(resultMessage), "Running fix\nRun %.1f nm, over\nthe %.0f nm limit\nNo fix\n"
+                 "Origin not set", result.runDistance, FIX_MAX_RUN);
         return;
     }
 

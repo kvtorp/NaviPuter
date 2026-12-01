@@ -5,11 +5,11 @@
 #include <observation_files.h>
 
 
-// Prints an angle in degrees as d'mm.m, rounded to a tenth of a minute
+// Prints an angle in degrees as d°mm.m', rounded to a tenth of a minute
 static void print_angle(const char *label, const double degrees) {
     const long tenths = lround(fabs(degrees) * 600.0);
 
-    screen.canvas->printf("%s%s%ld'%02ld.%ld\n", label, degrees < 0 ? "-" : "", tenths / 600, (tenths / 10) % 60,
+    screen.canvas->printf("%s%s%ld°%02ld.%ld'\n", label, degrees < 0 ? "-" : "", tenths / 600, (tenths / 10) % 60,
                           tenths % 10);
 }
 

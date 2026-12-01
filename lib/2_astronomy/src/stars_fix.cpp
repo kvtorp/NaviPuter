@@ -25,6 +25,11 @@
  * in the previous iteration. Observations in no intercept averaged in the last iteration are marked SUSPECT; their
  * intercepts stay in the pool, so the spread of the fix shows them
  *
+ * A running fix: before step 0, each sight gets its run from its own time to the latest sight, the time of the fix.
+ * Each reduction is then made where the observer was at the sight, and step 8 of the reduction moves the circle of
+ * position on to the fix. The stored reductions of the step 0 intercepts were made elsewhere, so their circles are
+ * moved from there: off by up to the run, well within the coarse radius, and the iteration puts that right.
+ *
  * Everything runs in memory. The working memory is allocated for the calculation and freed after it, in three
  * blocks: the observations, the intercepts and the distances.
  * The observation list is written back at the end, with the reductions at the final estimate and the verdicts.
@@ -222,6 +227,65 @@ static bool save_sights() {
     observationList.end();
 
     return saved;
+}
+
+
+/*
+ * The runs of a running fix
+ */
+
+// Hours from one time to another, by their Julian dates; the day and its fraction apart, to keep the precision
+static double hours_between(const timepoint_t &from, const timepoint_t &to) {
+    return (((double) to.julianDay - (double) from.julianDay) + (to.julianDateFraction - from.julianDateFraction)) * 24;
+}
+
+// The time of a sight, with its Julian date, as the almanac has it
+static const timepoint_t &sight_time(const uint32_t s) {
+    return sights[s].observation.step1.almanac.step0.timepoint;
+}
+
+/*
+ * The time of the fix, the latest sight, and the run from the earliest sight to it. Each sight gets its run to the
+ * fix: the course, and the speed times its time before the fix. Sights need not have been entered in order.
+ */
+static void set_runs(fix_result_t *result) {
+    uint32_t earliest = 0;
+    uint32_t latest = 0;
+
+    for (uint32_t s = 1; s < sightCount; s++) {
+        earliest = hours_between(sight_time(s), sight_time(earliest)) > 0 ? s : earliest;
+        latest = hours_between(sight_time(latest), sight_time(s)) > 0 ? s : latest;
+    }
+
+    result->fixTime = sight_time(latest);
+    result->runDistance = result->runSpeed * hours_between(sight_time(earliest), sight_time(latest));
+
+    for (uint32_t s = 0; s < sightCount; s++) {
+        observation_t *observation = &sights[s].observation;
+        observation->step0.runCourse = deg2rad(result->runCourse);
+        observation->step0.runDistance = result->runSpeed * hours_between(sight_time(s), result->fixTime);
+    }
+
+    LOG_STATUS("Fix for %02lu:%02lu:%02lu, course %.1f, speed %.1f kn, run %.2f nm from the earliest sight",
+               (unsigned long) result->fixTime.hour, (unsigned long) result->fixTime.minute,
+               (unsigned long) result->fixTime.second, result->runCourse, result->runSpeed, result->runDistance);
+}
+
+// Moves the circle of each sight on by its run, from where it was last reduced, for the step 0 intercepts
+static bool advance_sights() {
+    for (uint32_t s = 0; s < sightCount; s++) {
+        observation_t *observation = &sights[s].observation;
+        observation->state = observation_t::ZENITH_ANGLE_KNOWN;
+        step8_advance_to_fix(observation);
+
+        if (observation->state != observation_t::COMPLETE) {
+            LOG_ERROR("ER0466", "Observation %lu could not be moved on to the fix",
+                      (unsigned long) (sights[s].number + 1));
+            return false;
+        }
+    }
+
+    return true;
 }
 
 
@@ -490,7 +554,7 @@ static bool reduce_contributing_sights(const Vector3D &estimate) {
             continue;
         }
 
-        const bool reduced = reduce_at_location(&sights[s].observation, estimate);
+        const bool reduced = reduce_for_fix(&sights[s].observation, estimate);
 
         if (!reduced) {
             LOG_ERROR("ER0454", "Observation %lu could not be reduced at the estimate",
@@ -809,6 +873,21 @@ static bool wrap_calculate_fix(const double shapeRatioThreshold, fix_result_t *r
         return save_sights();
     }
 
+    set_runs(result);
+
+    if (result->runDistance > FIX_MAX_RUN) {
+        LOG_STATUS("Run of %.2f nm from the earliest sight to the latest, beyond %.0f nm: no fix", result->runDistance,
+                   FIX_MAX_RUN);
+        result->outcome = fix_result_t::RUN_TOO_LONG;
+        return save_sights();
+    }
+
+    const bool advanced = advance_sights();
+
+    if (!advanced) {
+        return false;
+    }
+
     // Both intercepts of every pair, the most there can be
     const uint32_t maximumIntercepts = sightCount * (sightCount - 1);
 
@@ -894,14 +973,16 @@ static result_observation_t describe_observation(const uint32_t number, observat
         entry.state == observation_t::INACCURATE ? "inaccurate" :
         entry.state == observation_t::EXCLUDED ? "excluded" : "not complete";
 
-    if (result.outcome == fix_result_t::NO_FIX || !is_in_scope(*observation)) {
+    const bool positioned = result.outcome == fix_result_t::CONVERGED || result.outcome == fix_result_t::DIVERGED;
+
+    if (!positioned || !is_in_scope(*observation)) {
         LOG_STATUS("Observation %lu, %s, %s: not reduced at the fix", (unsigned long) (number + 1), name, verdict);
         return entry;
     }
 
     // Inaccurate sights were left at the earlier location; all are reduced at the fix itself
     observation->state = observation_t::COMPLETE;
-    const bool reduced = reduce_at_location(observation, result.position.location);
+    const bool reduced = reduce_for_fix(observation, result.position.location);
 
     if (!reduced) {
         LOG_ERROR("ER0458", "Observation %lu could not be reduced at the fix for the result log",
@@ -912,7 +993,10 @@ static result_observation_t describe_observation(const uint32_t number, observat
     const almanac_t &almanac = observation->step1.almanac;
     const Vector3D &ofDate = almanac.step10.directionOfDate;
     const Vector3D &ground = almanac.step11.groundLocation;
-    const double computed_zenith_angle = atan2(norm(cross(result.position.location, ground)), dot(result.position.location, ground));
+    // Against the circle of position at the time of the fix
+    const Vector3D &advanced = observation->step8.groundLocation;
+    const double computed_zenith_angle =
+        atan2(norm(cross(result.position.location, advanced)), dot(result.position.location, advanced));
 
     entry.observedAltitude = observation->step6.geocentricAltitude;
     entry.azimuth = almanac.step0.trueAzimuth;
@@ -1044,9 +1128,12 @@ static bool log_result(const fix_result_t &result) {
 }
 
 
-bool calculate_fix(const double shapeRatioThreshold, fix_result_t *result) {
+bool calculate_fix(const double shapeRatioThreshold, const double runCourse, const double runSpeed,
+                   fix_result_t *result) {
     *result = fix_result_t();
     result->shapeRatioThreshold = shapeRatioThreshold;
+    result->runCourse = runCourse;
+    result->runSpeed = runSpeed;
 
     const uint32_t started = micros();
     const bool calculated = wrap_calculate_fix(shapeRatioThreshold, result);

@@ -237,6 +237,10 @@ private:
  */
 void describe_fix(const fix_result_t &fix, char *text, size_t size);
 
+// The text of the run: a running fix with its time, course, speed and run, or a stationary one. Shown by Plot after
+// the fix, so that a running fix is never silent
+void describe_run(const fix_result_t &fix, char *text, size_t size);
+
 
 // Computes the intercepts of all observation pairs into a new intercept list, filters the inliers, and sets their
 // mean as the calculated origin
@@ -244,10 +248,14 @@ class CalculateIntercepts : public CalculationBase {
 public:
     CalculateIntercepts() : CalculationBase("Calculate") { }
 
+    // Only the result with a fix returns here: its run is shown next, as Plot shows it, and from that the menu
+    void resume() override;
+
 protected:
     void enter() override;
 
 private:
+    fix_result_t result;
     char resultMessage[128] = {};
     bool originSet = false;
 
@@ -271,6 +279,9 @@ public:
     bool notifyCharacter(char c) override;
     void notifyEnter() override;
 
+    // After the text of the fix, the text of the run; after the detail, the plot
+    void resume() override;
+
 protected:
     void enter() override;
 
@@ -282,6 +293,8 @@ private:
 
     result_entry_t result;
     char text[128] = {};
+    // The text of the fix is shown: the text of the run comes next
+    bool fixShown = false;
     int32_t selected = NO_OBSERVATION;  // Number in the observation list at the time of the result
     result_observation_t selectedObservation;
     // Set when the detail is opened, so that coming back to the plot keeps the selection
