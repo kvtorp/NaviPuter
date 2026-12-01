@@ -34,6 +34,12 @@ static void split_hundredths(const double angle, const char **sign, long *units,
 }
 
 void format_hms(char *text, const size_t size, const double hours) {
+    // Such as the azimuth at a pole
+    if (!isfinite(hours)) {
+        snprintf(text, size, "undefined");
+        return;
+    }
+
     const char *sign = "";
     long units = 0;
     long minutes = 0;
@@ -45,6 +51,12 @@ void format_hms(char *text, const size_t size, const double hours) {
 }
 
 void format_dms(char *text, const size_t size, const double degrees) {
+    // Such as the azimuth at a pole
+    if (!isfinite(degrees)) {
+        snprintf(text, size, "undefined");
+        return;
+    }
+
     const char *sign = "";
     long units = 0;
     long minutes = 0;

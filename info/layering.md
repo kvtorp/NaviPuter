@@ -83,6 +83,7 @@ flowchart TD
             res[result_log.h]
             scalc[stars_calc.h]
             sfix[stars_fix.h]
+            shor["stars_horizon.h<br/>azimuth and altitude from a place"]
             stest["stars_test.h<br/>almanac test, file check"]
         end
         subgraph l2l[2_astro_logging]
@@ -131,6 +132,7 @@ flowchart TD
     rec --> res
     st --> scalc
     st --> sfix
+    st --> shor
     bt --> stest
     st --> alog
     bt --> nav
@@ -149,6 +151,7 @@ flowchart TD
 Within a layer, only definitions headers are included by headers: `vector.h` and `angles.h` include `basic_types.h`, and the astronomy headers, `astro_logging.h` among them, include `stars_types.h`. Beyond that, only source files use their siblings:
 - `stars_fix.cpp` uses `stars_calc.h` and the three file headers;
 - `stars_calc.cpp` uses `ephemeris_files.h`;
+- `stars_horizon.cpp` uses `stars_calc.h`;
 - `body_index.cpp` uses `ephemeris_files.h` for the catalogues;
 - `device_clock.cpp` and `navigation.cpp` use `persistence.h`;
 - the `3_astro_ui` sources use `body_index.h`;

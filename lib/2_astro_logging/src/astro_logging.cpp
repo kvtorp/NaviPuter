@@ -115,3 +115,20 @@ void serial_dump_observation(const observation_t &observation) {
     Serial.println("Step 7");
     dump_angle("Zenith angle", observation.step7.zenithAngle);
 }
+
+
+void serial_dump_horizon(const horizon_position_t &position) {
+    Serial.println("Horizon position, of the centre");
+    dump_angle("True azimuth", position.azimuth);
+    dump_angle("Geometric altitude", position.geometricAltitude);
+
+    if (!position.observable) {
+        Serial.println("Not observable, more than a degree below the horizon");
+        return;
+    }
+
+    dump_angle("Refraction", position.refraction);
+    dump_angle("Apparent altitude", position.apparentAltitude);
+    dump_angle("Dip", position.dip);
+    dump_angle("Sextant altitude", position.sextantAltitude);
+}

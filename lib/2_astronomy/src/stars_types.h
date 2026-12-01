@@ -138,6 +138,19 @@ typedef struct almanac_t {
     } step11;
 } almanac_t;
 
+// Where a body is seen from a place on earth, the sight reduction run in reverse: see stars_horizon.h. Of the centre
+// of the body, radians. Of a body more than a degree below the horizon, only the azimuth and the geometric altitude
+// are set: it cannot be seen, and its refraction is not known
+typedef struct horizon_position_t {
+    double azimuth = 0;             // Clockwise from true north, around the local plumb vertical; NAN at a pole
+    double geometricAltitude = 0;   // Above the geodetic horizon, no refraction
+    bool observable = false;        // No more than a degree below the horizon; the altitudes below are only set if so
+    double refraction = 0;
+    double apparentAltitude = 0;    // Above the astronomical horizon: where the eye sees it
+    double dip = 0;                 // Of the sea horizon, for the height of eye
+    double sextantAltitude = 0;     // Above the sea horizon: what a sextant without index error reads for the centre
+} horizon_position_t;
+
 typedef void (*almanac_edge)(almanac_t *o);
 
 typedef enum : int8_t { LIMB_CENTER = 0, LIMB_LOWER = -1, LIMB_UPPER = 1 } limb_t;

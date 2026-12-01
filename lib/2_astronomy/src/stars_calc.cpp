@@ -788,6 +788,26 @@ void step11_apply_earth_rotation(almanac_t *almanac) {
 }
 
 
+double horizon_dip(const double heightOfEye, const double terrestrialRefractionCoefficient) {
+    const double effective_earth_radius = AVERAGE_EARTH_RADIUS / (1 - terrestrialRefractionCoefficient);
+
+    return atan2(sqrt(2 * effective_earth_radius * heightOfEye + heightOfEye * heightOfEye), effective_earth_radius);
+}
+
+double refraction_at_apparent_altitude(const double apparentAltitude) {
+    const double h = rad2deg(apparentAltitude);
+
+    // Degrees throughout, as Bennett gives it
+    const double RInMinutes = 1 / tan(deg2rad(h + REFRACTION_BENNETT_NOMINATOR / (h + REFRACTION_BENNETT_DENOMINATOR)));
+    const double RinRadians = deg2rad(RInMinutes / 60);
+    const double temperatureAndPressureScaling =
+        (REFRACTION_DEFAULT_PRESSURE / REFRACTION_BENNETT_PRESSURE_REFERENCE) *
+        (REFRACTION_BENNETT_TEMPERATURE_REFERENCE / REFRACTION_DEFAULT_TEMPERATURE);
+
+    return RinRadians * temperatureAndPressureScaling;
+}
+
+
 void step0_set_measurements(
     observation_t *observation,
     const uint8_t body, const timepoint_t timepoint, const double sight, const limb_t limb,
@@ -885,13 +905,8 @@ void step3_convert_to_astronomical_horizon(observation_t *observation) {
         return;
     }
 
-    const double height_of_eye = observation->step0.heightOfEye;
-    const double effective_earth_radius = AVERAGE_EARTH_RADIUS / (1 - observation->step0.terrestrialRefractionCoefficient);
-
     observation->step3.dip =
-        atan2(
-            sqrt( 2 * effective_earth_radius * height_of_eye + height_of_eye * height_of_eye),
-            effective_earth_radius);
+        horizon_dip(observation->step0.heightOfEye, observation->step0.terrestrialRefractionCoefficient);
 
     observation->step3.astronomicalHorizonAltitude =
         observation->step2.instrumentErrorCorrectedSight - observation->step3.dip;
@@ -910,16 +925,7 @@ void step4_compensate_refraction(observation_t *observation) {
         return;
     }
 
-    const double h = rad2deg(observation->step3.astronomicalHorizonAltitude);
-
-    // Degrees throughout, as Bennett gives it
-    const double RInMinutes = 1 / tan(deg2rad(h + REFRACTION_BENNETT_NOMINATOR / (h + REFRACTION_BENNETT_DENOMINATOR)));
-    const double RinRadians = deg2rad(RInMinutes / 60);
-    const double temperatureAndPressureScaling =
-        (REFRACTION_DEFAULT_PRESSURE / REFRACTION_BENNETT_PRESSURE_REFERENCE) *
-        (REFRACTION_BENNETT_TEMPERATURE_REFERENCE / REFRACTION_DEFAULT_TEMPERATURE);
-
-    observation->step4.refraction = RinRadians * temperatureAndPressureScaling;
+    observation->step4.refraction = refraction_at_apparent_altitude(observation->step3.astronomicalHorizonAltitude);
     observation->step4.unrefractedAltitude = observation->step3.astronomicalHorizonAltitude - observation->step4.refraction;
 
     observation->state = observation_t::REFRACTION_APPLIED;

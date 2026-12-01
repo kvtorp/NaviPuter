@@ -32,6 +32,13 @@ void get_solar_location_and_speed(uint8_t body, uint32_t julianDay, double julia
 bool get_star_vector(uint8_t star, timepoint_t timepoint, Vector3D *direction, double *distance);
 
 
+// The dip of the sea horizon below the astronomical horizon, radians, for a height of eye in meters
+double horizon_dip(double heightOfEye, double terrestrialRefractionCoefficient);
+
+// The refraction of a body seen at an apparent altitude, radians, by Bennett at the default pressure and temperature.
+// Good down to about a degree below the horizon; it breaks down at 4.4 degrees below
+double refraction_at_apparent_altitude(double apparentAltitude);
+
 void step0_set_measurements(
     observation_t *observation,
     uint8_t body, timepoint_t timepoint, double sight, limb_t limb,

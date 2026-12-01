@@ -14,4 +14,7 @@ void serial_dump_almanac(const almanac_t &almanac);
 // a dump of its own
 void serial_dump_observation(const observation_t &observation);
 
+// Where a body is seen from a place on earth, from the geometric altitude to the sextant reading
+void serial_dump_horizon(const horizon_position_t &position);
+
 #endif //NAVIPUTER_ASTRO_LOGGING_H
