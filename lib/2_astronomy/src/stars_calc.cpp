@@ -94,23 +94,58 @@ bool load_solar_system_coefficients(uint8_t body, timepoint_t timepoint, coeffic
 }
 
 
+// How far a time is from the star sample of a year to the next, as a fraction: the samples are at noon UTC on the 1st
+// of January, as the PC script makes them. Negative before the year's sample
+static double fraction_of_star_year(const timepoint_t &time, const uint32_t year) {
+    timepoint_t start;
+    start.year = year;
+    start.month = 1;
+    start.day = 1;
+    start.hour = 12;
+    compute_julian_date(&start);
+
+    timepoint_t end = start;
+    end.year = year + 1;
+    compute_julian_date(&end);
+
+    // The day and its fraction apart, to keep the precision
+    const double sinceStart = ((double) time.julianDay - (double) start.julianDay) +
+                              (time.julianDateFraction - start.julianDateFraction);
+    const double yearLength = ((double) end.julianDay - (double) start.julianDay) +
+                              (end.julianDateFraction - start.julianDateFraction);
+
+    return sinceStart / yearLength;
+}
+
+/*
+ * The barycentric direction and distance of a star at a time, between the two yearly samples around it. Interpolated
+ * linearly in space, as the catalogue's space motion is linear: exact for it, where interpolating the directions alone
+ * is not. The time must have its Julian date computed.
+ */
 bool get_star_vector(const uint8_t star, timepoint_t timepoint, Vector3D *direction, double *distance) {
-    position_result first = {};
-    position_result last = {};
+    uint32_t year = timepoint.year;
+    double fraction = fraction_of_star_year(timepoint, year);
+
+    // Before noon on the 1st of January: between last year's sample and this year's
+    if (fraction < 0) {
+        year--;
+        fraction = fraction_of_star_year(timepoint, year);
+    }
 
     starPositions.begin();
-
-    first = starPositions.getPosition(star, timepoint.year);
-    last = starPositions.getPosition(star, timepoint.year + 1);
-
+    const position_result first = starPositions.getPosition(star, year);
+    const position_result last = starPositions.getPosition(star, year + 1);
     starPositions.end();
 
     if (first.state != RecordState::Synced || last.state != RecordState::Synced) {
         return false;
     }
 
-    *distance = first.distance;
-    *direction = unit((13 - timepoint.month) * first.direction + (timepoint.month - 1) * last.direction);
+    const Vector3D position = first.direction * (first.distance * (1 - fraction)) +
+                              last.direction * (last.distance * fraction);
+
+    *distance = norm(position);
+    *direction = position / *distance;
 
     return true;
 }
@@ -664,18 +699,21 @@ void step5_compute_ls_corrected_position(almanac_t *almanac) {
 
     Vector3D A = {.x = 0, .y = 0, .z = 0};
     Vector3D B = {.x = 0, .y = 0, .z = 0};
-    Vector3D V = {.x = 0, .y = 0, .z = 0};
+    Vector3D VA = {.x = 0, .y = 0, .z = 0};
+    Vector3D VB = {.x = 0, .y = 0, .z = 0};
 
     get_solar_vectors(
         almanac->step3.timepoint.chebyshevTime,
         almanac->step4.beam,
-        &A, &V);
+        &A, &VA);
     get_solar_vectors(
         almanac->step3.timepoint.chebyshevTime,
         almanac->step4.body,
-        &B, &V);
+        &B, &VB);
 
     almanac->step5.position = A + B;
+    // A beam left out is all zero, its velocity too
+    almanac->step5.velocity = VA + VB;
 
     almanac->state = almanac_t::BODY_LOCATED;
 }
@@ -729,16 +767,29 @@ void step8_compute_observed_direction(almanac_t *almanac) {
     }
 
     if (IS_STAR(almanac->step0.body)) {
-        // Stellar parallax from the observer's position is negligible
-        almanac->step8.direction = almanac->step6.direction;
-        almanac->step8.distance = almanac->step6.distance;
+        // The star's barycentric position less the observer's: the annual parallax, up to 0.75" for Rigil Kentaurus.
+        // The diurnal parallax comes along, far below anything measurable
+        const Vector3D line_of_sight =
+            almanac->step6.direction * almanac->step6.distance - almanac->step7.observerPosition;
+
+        almanac->step8.distance = norm(line_of_sight);
+        almanac->step8.direction = line_of_sight / almanac->step8.distance;
         almanac->step8.angularRadius = 0;
 
         almanac->state = almanac_t::OBSERVED_DIRECTION_KNOWN;
         return;
     }
 
-    const Vector3D line_of_sight = almanac->step5.position - almanac->step7.observerPosition;
+    /*
+     * The light time of step 3 is from the earth's centre, at the distance of the moment of observation. The light time
+     * from the observer differs: up to an earth radius, 21 ms, in which the moon moves some 0.6 km with the earth's
+     * orbit, 0.35" at its distance. The body is moved along its barycentric velocity by the difference, which also
+     * finishes the light time iteration of step 3: what is left is the radial velocity times the difference over c
+     */
+    const double centreLightTime = almanac->step2.distance / LIGHTSPEED;
+    const double observerLightTime = norm(almanac->step5.position - almanac->step7.observerPosition) / LIGHTSPEED;
+    const Vector3D seen = almanac->step5.position + almanac->step5.velocity * (centreLightTime - observerLightTime);
+    const Vector3D line_of_sight = seen - almanac->step7.observerPosition;
 
     almanac->step8.distance = norm(line_of_sight);
     almanac->step8.direction = line_of_sight / almanac->step8.distance;

@@ -55,9 +55,9 @@ void test_describe(char *text, const size_t size, const uint8_t body, const refe
 
 // ************** Almanac
 
-// Arcseconds. The ephemeris coefficients are floats and the stars are sampled once a year; the whole chain from the
-// files to the apparent place is expected well inside this
-static constexpr double ALMANAC_TOLERANCE = 1.0;
+// Arcseconds, the precision budget. Every body agrees within 0.03" on the copy of the card: the ephemeris coefficients
+// are floats, and the stars are sampled once a year and interpolated in space
+static constexpr double ALMANAC_TOLERANCE = 0.1;
 
 almanac_t testAlmanac;
 observation_t testObservation;

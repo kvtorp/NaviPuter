@@ -41,6 +41,8 @@ constexpr double REFRACTION_BENNETT_DENOMINATOR = 4.4; // Degrees
 constexpr double REFRACTION_BENNETT_PRESSURE_REFERENCE = 101000; // Pascal
 constexpr double REFRACTION_BENNETT_TEMPERATURE_REFERENCE = 283.15; // Kelvin
 constexpr double REFRACTION_DEFAULT_PRESSURE = 101325; // Pascal
+// Deliberately 24 C, a July night in the Mediterranean, not Bennett's 10 C: refraction some 5% below the Nautical
+// Almanac's standard table, which is for 10 C and 1010 hPa
 constexpr double REFRACTION_DEFAULT_TEMPERATURE = 297.15; // Kelvin
 
 
@@ -112,6 +114,7 @@ typedef struct almanac_t {
     } step4;
     struct {
         Vector3D position = { 0, 0, 0}; // km, ICRS, barycentric, light-time corrected
+        Vector3D velocity = { 0, 0, 0}; // km/s, ICRS, barycentric, at the same time
     } step5;
     struct {
         Vector3D direction = { 0, 0, 0};

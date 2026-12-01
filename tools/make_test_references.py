@@ -16,6 +16,8 @@ It needs skyfield and mpmath (pip install skyfield mpmath), which the Python of 
 The device takes UT1 as UTC (info/timekeeping.md), so the timescale here does too: delta T is set to TT - UTC,
 69.184 s, which makes UT1 equal UTC. Skyfield ignores polar motion, as the device does. The planets are the system
 barycentres, as in the device's ephemeris; for Jupiter and Saturn that differs from the planet by under 0.1".
+Rigil Kentaurus, alpha Centauri A, follows its orbit around the A-B barycentre, from tools/alpha_centauri.py, as the
+pipeline's stars.py makes it for the card.
 """
 
 import csv
@@ -25,6 +27,10 @@ import sys
 import mpmath
 from skyfield.api import Loader, Star, wgs84
 from skyfield.data import hipparcos
+
+# From this folder, however Python was started
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from alpha_centauri import rigil_kentaurus  # noqa: E402
 
 STARS_OUTPUT = os.path.join("lib", "2_astronomy", "src", "stars_references_test.cpp")
 GEODESY_OUTPUT = os.path.join("lib", "0_geodesy", "src", "geodesy_references_test.cpp")
@@ -183,9 +189,12 @@ def stars(folder):
 
     names = [name for name, _ in star_list]
 
-    def body(number_):
+    # Alpha Centauri A with its orbit, as the pipeline makes it for the card: it differs for every time
+    def body(number_, t):
         if number_ < STAR_BIT:
             return eph[SOLAR[number_]]
+        if star_list[number_ - STAR_BIT][0] == "Rigil Kentaurus":
+            return rigil_kentaurus(Star, ts, t.J)
         return Star.from_dataframe(catalogue.loc[star_list[number_ - STAR_BIT][1]])
 
     def star_number(name):
@@ -213,7 +222,7 @@ def stars(folder):
     for when in TIMES:
         t = ts.utc(*when)
         for b in almanac_bodies:
-            ra, dec, _ = earth.at(t).observe(body(b)).apparent().radec()
+            ra, dec, _ = earth.at(t).observe(body(b, t)).apparent().radec()
             lines.append(f"    {{ {{ {', '.join(str(v) for v in when)} }}, {b}, "
                          f"{float(ra.hours)!r}, {float(dec.degrees)!r} }},")
 
@@ -229,7 +238,7 @@ def stars(folder):
         for place, lat, lon in OBSERVERS:
             observer = earth + wgs84.latlon(lat, lon, elevation_m=0)
             for b in horizon_bodies:
-                alt, az, _ = observer.at(t).observe(body(b)).apparent().altaz()
+                alt, az, _ = observer.at(t).observe(body(b, t)).apparent().altaz()
                 lines.append(f'    {{ {{ {", ".join(str(v) for v in when)} }}, {b}, "{place}", {lat!r}, {lon!r}, '
                              f"{float(az.degrees)!r}, {float(alt.degrees)!r} }},")
 

@@ -8,7 +8,8 @@
 #include <string.h>
 
 // Arcseconds, as the almanac: the earth's rotation and the observer's place add nothing that should show
-static constexpr double HORIZON_TOLERANCE = 1.0;
+// The moon included: its light time is from the observer, see step 8, which takes it from 0.23" to 0.005"
+static constexpr double HORIZON_TOLERANCE = 0.1;
 
 // nm. A sight made for a place and reduced there again: the inverse refraction is iterated to well below this
 static constexpr double ROUND_TRIP_TOLERANCE = 0.002;
