@@ -1,5 +1,5 @@
 //
-// Created by kvtor on 26/09/2026.
+// The persistence record: the state of the device kept on the card, the navigation values and settings
 //
 
 #ifndef NAVIPUTER_PERSISTENCE_H
@@ -147,6 +147,10 @@ public:
     }
     void setOriginLatLon(const double latitude, const double longitude, const provenance_option provenance);
     void setOriginLocation(const Vector3D &location, const provenance_option provenance);
+    // A copy of another place, both ways as they are
+    void setOrigin(const position_p &place) {
+        setPlace(ORIGIN, place.position, place.provenance);
+    }
     void clearOrigin() {
         setPlace(ORIGIN, position_coords{}, NOT_SET);
     }

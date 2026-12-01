@@ -148,8 +148,6 @@ public:
 
     void printPosition(const position_coords &position);
 
-    void printScalar(double scalar);
-
     void printTime(int hours, int minutes);
 
     // The usual layout: the canvas above the prompt, cleared, and shown by update()

@@ -1,5 +1,5 @@
 //
-// Created by kvtor on 28/11/2026.
+// The fix from the observation list: intercepts, the pool, the iteration and its verdict
 //
 
 #ifndef NAVIPUTER_STARS_FIX_H

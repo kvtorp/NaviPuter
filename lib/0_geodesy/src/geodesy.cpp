@@ -1,7 +1,3 @@
-//
-// Created by kvtor on 30/11/2026.
-//
-
 #include "geodesy.h"
 #include <vector.h>
 

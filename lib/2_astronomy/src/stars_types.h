@@ -1,7 +1,3 @@
-//
-// Created by kvtor on 01/11/2026.
-//
-
 #ifndef NAVIPUTER_STARS_TYPES_H
 #define NAVIPUTER_STARS_TYPES_H
 #include <Arduino.h>

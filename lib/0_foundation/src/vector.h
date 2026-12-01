@@ -1,5 +1,5 @@
 //
-// Created by kvtor on 13/09/2026.
+// The arithmetic on Vector3D
 //
 
 #ifndef NAVIPUTER_VECTOR_H

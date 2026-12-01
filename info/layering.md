@@ -1,6 +1,6 @@
 # Header layering
 
-Status: built 2026-11-30, enforced by `tools/check_layers.py` before every build.
+Status: built 2026-11-30, third pass 2026-12-01, enforced by `tools/check_layers.py` before every build.
 
 ## The rule
 
@@ -38,7 +38,9 @@ The first layout was 5 layers high, while the exploded ideal was 3. The second p
 - `screen.h` still included `geodesy.h`, but used nothing from it after the position types moved to `basic_types.h`.
 - The wizards were grouped by kind. Navigation wizards, astronomy settings, the clock and generic bases shared `wizards.h`, next to the menu tree that needs everything. Grouped by concern, they sit at layer 2, and the menu library is the menu tree alone.
 
-The layers are now as low as the exploded ideal: 3 high, with widths of 3, 2, 4 and 3.
+The layers are now as low as the exploded ideal: 3 high, with widths of 3, 2, 5 and 5 after the third pass.
+
+The yardstick is for maturation passes, not a brake while features are built. A better structure takes precedence over a low cake: the cake may grow while a feature takes shape, and a later maturation pass brings it down again.
 
 ## The layers
 
@@ -48,7 +50,7 @@ flowchart TD
         subgraph l0f[0_foundation]
             bt["basic_types.h (definitions)<br/>Vector3D, position_coords, position_p, ..."]
             vector["vector.h<br/>arithmetic on Vector3D"]
-            ang[angles.h]
+            ang["angles.h<br/>degrees, radians, RA and Dec, angle text"]
             log[logging.h]
         end
         subgraph l0g[0_geodesy]
@@ -63,13 +65,13 @@ flowchart TD
             rec["records.h<br/>FileRecord, HeaderRecord, LineRecord,<br/>UbxChecksum, file types"]
         end
         subgraph l1s[1_screen]
-            scr["screen.h<br/>screen, keyboard, inputs,<br/>wizard bases"]
+            scr["screen.h<br/>pages, screen, keyboard, inputs,<br/>wizard bases, text parsers"]
         end
     end
     subgraph L2[layer 2: stores and calculation]
         subgraph l2p[2_persistence]
             pers["persistence.h<br/>PersistenceRecord, save_persistence"]
-            clock["device_clock.h<br/>get_now / set_now / load_now,<br/>date and time screens"]
+            clock["device_clock.h<br/>get_now / set_now / load_now"]
         end
         subgraph l2i[2_index]
             idx[index.h]
@@ -83,9 +85,11 @@ flowchart TD
             sfix[stars_fix.h]
             stest["stars_test.h<br/>almanac test, file check"]
         end
+        subgraph l2l[2_astro_logging]
+            alog["astro_logging.h<br/>Serial dumps of almanac and observation"]
+        end
         subgraph l2n[2_navigation]
-            calc["calculations.h<br/>guided calculations"]
-            nval["navigation_values.h<br/>set, display, clear"]
+            nav["navigation.h<br/>course and distance, destination,<br/>course offset, odometer"]
         end
     end
     subgraph L3[layer 3: body index and screens]
@@ -93,7 +97,14 @@ flowchart TD
             bidx[body_index.h]
         end
         subgraph l3u[3_astro_ui]
-            sui["stars_ui.h<br/>with the sight reduction settings"]
+            sui["stars_ui.h<br/>one source per screen"]
+        end
+        subgraph l3n[3_nav_ui]
+            nval["navigation_values.h<br/>set, display, clear"]
+            calc["calculations.h<br/>calculations, guided course offset"]
+        end
+        subgraph l3d[3_device_ui]
+            dui["device_ui.h<br/>clock, almanac test, file check"]
         end
         subgraph l3m[3_menu]
             men["menus.h<br/>the menu tree"]
@@ -102,13 +113,14 @@ flowchart TD
     main([src/main.cpp])
 
     bt --> vector
+    bt --> ang
     bt --> geo
     bt --> rec
     log --> rec
     bt --> scr
     log --> scr
     rec --> pers
-    scr --> clock
+    bt --> clock
     rec --> idx
     bt --> st
     st --> eph
@@ -119,28 +131,37 @@ flowchart TD
     rec --> res
     st --> scalc
     st --> sfix
-    scr --> stest
-    scr --> calc
-    scr --> nval
+    bt --> stest
+    st --> alog
+    bt --> nav
     idx --> bidx
     scr --> sui
     idx --> sui
     res --> sui
+    scr --> nval
+    scr --> calc
+    nav --> calc
+    scr --> dui
     scr --> men
     L3 --> main
 ```
 
-Within a layer, only definitions headers are included by headers: `vector.h` includes `basic_types.h`, and the astronomy headers include `stars_types.h`. Beyond that, only source files use their siblings:
+Within a layer, only definitions headers are included by headers: `vector.h` and `angles.h` include `basic_types.h`, and the astronomy headers, `astro_logging.h` among them, include `stars_types.h`. Beyond that, only source files use their siblings:
 - `stars_fix.cpp` uses `stars_calc.h` and the three file headers;
 - `stars_calc.cpp` uses `ephemeris_files.h`;
 - `body_index.cpp` uses `ephemeris_files.h` for the catalogues;
-- `device_clock.cpp` uses `persistence.h`;
-- `calculations.cpp` uses `navigation_values.h`: the course offset asks for a missing origin or destination;
-- `menus.cpp` uses `stars_ui.h`.
+- `device_clock.cpp` and `navigation.cpp` use `persistence.h`;
+- the `3_astro_ui` sources use `body_index.h`;
+- `diagnostics_ui.cpp` in `3_device_ui` uses `stars_test.h`;
+- `menus.cpp` uses the headers of the three screen libraries.
+
+A header that needs a page of a sibling header gets it as a `Page *` instead: the course offset wizard is given the origin and destination wizards of the menu, rather than including `navigation_values.h`.
 
 ### Test code
 
 Test code lives with the code it tests. Always putting it a layer above would be confusing. Test sources (`*_test.cpp`) are exempt from the include rules: `stars_test.cpp` sits in astronomy and checks every file, the body index (layer 3) included. Test headers (`*_test.h`) keep to the rules, because a header can close an include cycle and a source cannot.
+
+The tests are functions that return what they found. The screens that run them are in `3_device_ui`, so that astronomy does not depend on the screen.
 
 ### What moved, and why
 
@@ -174,6 +195,22 @@ Some things stayed where they were:
 - `compute_julian_date` stays in astronomy, because only the almanac uses it.
 - `DEFAULT_SHAPE_RATIO_THRESHOLD` stays with the persistence record, as the default of a stored setting.
 - The `constexpr` body id functions (`SOLAR()`, `IS_STAR()` and so on) stay in `stars_types.h`. They define the encoding of a body id. Moving them out would take the body constants built from them along, and would need a library of its own.
+
+### The third pass, 2026-12-01
+
+The screens moved out of the stores and calculations, so that layer 2 is data and calculation only. Layer 2 no longer includes `screen.h` anywhere.
+
+| What | From | To | Why |
+|---|---|---|---|
+| The loxodrome, course offset and odometer calculations | `2_navigation/calculations`, printing as they went | `2_navigation/navigation.h`, returning a result struct | The calculation apart from what shows it, so that guided calculations can use the values |
+| `calculations.h`, `navigation_values.h`, the screens | `2_navigation` | `3_nav_ui` | Screens |
+| The date and time screens | `2_persistence/device_clock` | `3_device_ui` | Screens; the clock itself stays with the record |
+| `AlmanacTest`, `CheckStarFiles` | `2_astronomy/stars_test` | `3_device_ui`, calling `test_almanac` and `check_star_files` | Screens; the tests stay with what they test |
+| `serial_dump_observation`, now `serial_dump_almanac`, and a new `serial_dump_observation` | `stars_test.cpp`, declared in `stars_calc.h` | `2_astro_logging` | Logging, on the level of what it logs |
+| Right ascension and declination, and the text of an angle | each almanac screen, and the dump | `angles.h` | Shared, and the declination of a body south of the equator lost its sign |
+| `stars_ui.cpp` | one file of 1132 lines | one source per screen in `3_astro_ui`, under the one `stars_ui.h` | As ERFA does it: one header, a source per function |
+| `BodyChooser` opening the global `almanac` | `BodyChooser` | `AlmanacChooser`, which holds its `AlmanacView` | No global, and the chooser no longer knows the almanac |
+| The course offset's distance and side | the global `CourseOffset` | a member of the wizard, given to its steps | No global |
 
 ## Enforcement
 

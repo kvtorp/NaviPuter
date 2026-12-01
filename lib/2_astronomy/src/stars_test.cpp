@@ -1,6 +1,3 @@
-//
-// Created by kvtor on 25/09/2026.
-//
 #include <stars_types.h>
 #include <persistence.h>
 #include <ephemeris_files.h>
@@ -10,280 +7,36 @@
 #include <stars_calc.h>
 #include "stars_test.h"
 #include <Arduino.h>
-#include <vector.h>
-#include <angles.h>
 #include <logging.h>
 
-void serial_dump_observation(const almanac_t &observation) {
+bool test_almanac(const uint8_t body, Vector3D *direction) {
+    almanac_t almanac;
+    timepoint_t time;
+    time.year = ALMANAC_TEST_YEAR;
+    time.month = ALMANAC_TEST_MONTH;
+    time.day = ALMANAC_TEST_DAY;
+    time.hour = ALMANAC_TEST_HOUR;
+    time.minute = 0;
+    time.second = 0;
 
-    Serial.println("Step 0");
-    Serial.println("JD of observation");
-    Serial.println(observation.step0.timepoint.julianDate, 6);
-    Serial.println(observation.step0.timepoint.julianDay);
-    Serial.println(observation.step0.timepoint.julianDateFraction, 8);
-    Serial.println("Earth attitude");
-    Serial.print("x ( ");
-    Serial.print(observation.step0.equinoxXAxis.x, 6);
-    Serial.print(", ");
-    Serial.print(observation.step0.equinoxXAxis.y, 6);
-    Serial.print(", ");
-    Serial.print(observation.step0.equinoxXAxis.z, 6);
-    Serial.println(")");
-    Serial.println();
-    Serial.print("y ( ");
-    Serial.print(observation.step0.equatorYAxis.x, 6);
-    Serial.print(", ");
-    Serial.print(observation.step0.equatorYAxis.y, 6);
-    Serial.print(", ");
-    Serial.print(observation.step0.equatorYAxis.z, 6);
-    Serial.println(")");
-    Serial.println();
-    Serial.print("z ( ");
-    Serial.print(observation.step0.celestialPoleZAxis.x, 6);
-    Serial.print(", ");
-    Serial.print(observation.step0.celestialPoleZAxis.y, 6);
-    Serial.print(", ");
-    Serial.print(observation.step0.celestialPoleZAxis.z, 6);
-    Serial.println(")");
+    step0_set_time_body(&almanac, time, body, { .x = 0, .y = 0, .z = 0 });
 
-    Serial.print("|x| = ");
-    Serial.println(norm(observation.step0.equinoxXAxis), 8);
-    Serial.print("|y| = ");
-    Serial.println(norm(observation.step0.equatorYAxis), 8);
-    Serial.print("|z| = ");
-    Serial.println(norm(observation.step0.celestialPoleZAxis), 8);
-
-    Vector3D v = cross(observation.step0.equinoxXAxis, observation.step0.equatorYAxis);
-    Serial.print("x cross y = ( ");
-    Serial.print(v.x, 6);
-    Serial.print(", ");
-    Serial.print(v.y, 6);
-    Serial.print(", ");
-    Serial.print(v.z, 6);
-    Serial.println(")");
-    Serial.print("|x cross y| = ");
-    Serial.println(norm(v));
-    Serial.print("|x cross y - z| = ");
-    v = v - observation.step0.celestialPoleZAxis;
-    Serial.println(norm(v), 8);
-
-
-    Serial.println();
-
-
-    Serial.println("Step 1");
-    Serial.println("Earth position");
-    Serial.print("x ");
-    Serial.print(observation.step1.earthPosition.x, 6);
-    Serial.print(" y ");
-    Serial.print(observation.step1.earthPosition.y, 6);
-    Serial.print(" z ");
-    Serial.print(observation.step1.earthPosition.z, 6);
-    Serial.println();
-    Serial.println();
-    Serial.println("Step 2");
-    Serial.println("Position at observation");
-    Serial.print("x ");
-    Serial.print(observation.step2.preLightPosition.x, 6);
-    Serial.print(" y ");
-    Serial.print(observation.step2.preLightPosition.y, 6);
-    Serial.print(" z ");
-    Serial.print(observation.step2.preLightPosition.z, 6);
-    Serial.println();
-    Serial.println("Naive distance");
-    Serial.println(observation.step2.distance);
-    Serial.println();
-    Serial.println("Step 3");
-    Serial.println("Light hesitation");
-    Serial.print((observation.step0.timepoint.julianDate - observation.step3.timepoint.julianDate) * 24 * 60, 2);
-    Serial.println(" min");
-    Serial.println();
-    Serial.println("Step 5");
-    Serial.println("Light speed compensated position");
-    Serial.print("x ");
-    Serial.print(observation.step5.position.x, 6);
-    Serial.print(" y ");
-    Serial.print(observation.step5.position.y, 6);
-    Serial.print(" z ");
-    Serial.print(observation.step5.position.z, 6);
-    Serial.println();
-    Serial.println("Step 8");
-    Serial.println("Direction from observer");
-    Serial.print("x ");
-    Serial.print(observation.step8.direction.x, 6);
-    Serial.print(" y ");
-    Serial.print(observation.step8.direction.y, 6);
-    Serial.print(" z ");
-    Serial.print(observation.step8.direction.z, 6);
-    Serial.println();
-    Serial.println(observation.step8.distance, 6);
-    Serial.println();
-    Serial.println("Step 9");
-    Serial.println("Aberrated direction");
-    Serial.print("x ");
-    Serial.print(observation.step9.directionIcrs.x, 6);
-    Serial.print(" y ");
-    Serial.print(observation.step9.directionIcrs.y, 6);
-    Serial.print(" z ");
-    Serial.print(observation.step9.directionIcrs.z, 6);
-    Serial.println();
-
-    double latitude = rad2deg(asin(observation.step9.directionIcrs.z));
-    double longitude = rad2deg(atan2(observation.step9.directionIcrs.y, observation.step9.directionIcrs.x));
-    int degrees, hours, minutes;
-    double seconds;
-
-    longitude = longitude / 15;
-    hours = int(longitude);
-    longitude = longitude - hours;
-    longitude = longitude * 60;
-    if (longitude < 0)
-        longitude+= 360;
-
-    minutes = int(longitude);
-    longitude = longitude - minutes;
-    seconds = longitude * 60;
-
-    Serial.print(hours);
-    Serial.print(" h ");
-    Serial.print(minutes);
-    Serial.print(" m ");
-    Serial.println(seconds);
-
-    degrees = int(latitude);
-    latitude = abs(latitude) - abs(degrees);
-    latitude = latitude * 60;
-    minutes = int(latitude);
-    latitude = latitude - minutes;
-    seconds = latitude * 60;
-
-    Serial.print(degrees);
-    Serial.print(" d ");
-    Serial.print(minutes);
-    Serial.print(" m ");
-    Serial.println(seconds);
-
-    Serial.println("Step 10");
-    Serial.println("Precessed and Nutated direction");
-    latitude = rad2deg(asin(observation.step10.directionOfDate.z));
-    longitude = rad2deg(atan2(observation.step10.directionOfDate.y, observation.step10.directionOfDate.x));
-
-    if (longitude < 0)
-        longitude+= 360;
-
-    longitude = longitude / 15;
-    hours = int(longitude);
-    longitude = longitude - hours;
-    longitude = longitude * 60;
-    minutes = int(longitude);
-    longitude = longitude - minutes;
-    seconds = longitude * 60;
-
-    Serial.print(hours);
-    Serial.print(" h ");
-    Serial.print(minutes);
-    Serial.print(" m ");
-    Serial.println(seconds);
-
-    degrees = int(latitude);
-    latitude = abs(latitude) - abs(degrees);
-    latitude = latitude * 60;
-    minutes = int(latitude);
-    latitude = latitude - minutes;
-    seconds = latitude * 60;
-
-    Serial.print(degrees);
-    Serial.print(" d ");
-    Serial.print(minutes);
-    Serial.print(" m ");
-    Serial.println(seconds);
-
-    Serial.println("Step 11");
-    Serial.println("Geographic position, geocentric latitude and east longitude, degrees");
-    Serial.println(rad2deg(asin(observation.step11.groundLocation.z)), 6);
-    Serial.println(rad2deg(atan2(observation.step11.groundLocation.y, observation.step11.groundLocation.x)), 6);
-}
-
-
-void AlmanacTest::enter() {
-    screen.clearScreen();
-//    screen.canvas->println("Almanac test");
-//    screen.update();
-
-    compute_body(SOLAR_VENUS);
-    compute_body(SOLAR_MARS);
-    compute_body(SOLAR_JUPITER);
-    compute_body(SOLAR_MOON);
-
-    screen.update();
-}
-
-void AlmanacTest::compute_body(const uint8_t body) {
-    almanac_t observation;
-    timepoint_t t;
-    t.year = 2026;
-    t.month = 9;
-    t.day = 13;
-    t.hour = 22;
-    t.minute = 0;
-    t.second = 0;
-
-    step0_set_time_body(&observation, t, body, { .x = 0, .y = 0, .z = 0 });
-
-    unsigned long tst = micros();
-
-    for (int i = 0; i < calculate_sky_position.length; i++) {
-        calculate_sky_position.bullets[i](&observation);
-        if (observation.state == observation.ERROR) {
-            screen.canvas->println("Error calculating position");
-            return;
-        }
+    for (int i = 0; i < calculate_sky_position.length && almanac.state != almanac_t::ERROR; i++) {
+        calculate_sky_position.bullets[i](&almanac);
     }
 
-    if (observation.state != observation.COMPLETE) {
-        screen.canvas->println("State machine stuck");
-        return;
+    if (almanac.state == almanac_t::ERROR) {
+        LOG_ERROR("ER0530", "Almanac test: body %u could not be computed", (unsigned) body);
+        return false;
     }
 
-    // rad2deg() multiplies by 57.295779513082320876798154814105
-    double latitude = rad2deg(asin(observation.step9.directionIcrs.z));
-    double longitude = rad2deg(atan2(observation.step9.directionIcrs.y, observation.step9.directionIcrs.x));
-
-    if (longitude < 0) {
-        longitude+= 360;
+    if (almanac.state != almanac_t::COMPLETE) {
+        LOG_ERROR("ER0531", "Almanac test: body %u stuck in state %d", (unsigned) body, (int) almanac.state);
+        return false;
     }
 
-    int degrees, hours, minutes;
-    double seconds;
-
-    longitude = longitude / 15;
-    hours = int(longitude);
-    longitude = longitude - hours;
-    longitude = longitude * 60;
-    minutes = int(longitude);
-    longitude = longitude - minutes;
-    seconds = longitude * 60;
-
-    screen.canvas->print(hours);
-    screen.canvas->print("h ");
-    screen.canvas->print(minutes);
-    screen.canvas->print(" ");
-    screen.canvas->println(seconds);
-
-    degrees = int(latitude);
-    latitude = abs(latitude) - abs(degrees);
-    latitude = latitude * 60;
-    minutes = int(latitude);
-    latitude = latitude - minutes;
-    seconds = latitude * 60;
-
-    screen.canvas->print(degrees);
-    screen.canvas->print("d ");
-    screen.canvas->print(minutes);
-    screen.canvas->print(" ");
-    screen.canvas->println(seconds);
-
-
+    *direction = almanac.step9.directionIcrs;
+    return true;
 }
 
 // ************** File diagnostics
@@ -399,11 +152,7 @@ static FixRecord fixRecord;
 // The planet ephemeris holds this many bodies, each for every day of its span
 constexpr uint32_t EPHEMERIS_BODIES = 8;
 
-void CheckStarFiles::enter() {
-    screen.clearScreen();
-    screen.canvas->println("Checking files...");
-    screen.update();
-
+file_check_counts_t check_star_files() {
     LOG_STATUS("File check started");
 
     file_check_t results[9];
@@ -436,20 +185,15 @@ void CheckStarFiles::enter() {
         fixesHeader, fixRecord,
         [](FixesHeader &h) -> uint32_t { return h.getFixCount(); });
 
-    int counts[3] = {};
+    file_check_counts_t counts;
 
     for (const file_check_t result : results) {
-        counts[result]++;
+        counts.ok += result == FILE_CHECK_OK ? 1 : 0;
+        counts.absent += result == FILE_CHECK_ABSENT ? 1 : 0;
+        counts.bad += result == FILE_CHECK_BAD ? 1 : 0;
     }
 
-    LOG_STATUS("File check done: %d OK, %d absent, %d bad", counts[FILE_CHECK_OK], counts[FILE_CHECK_ABSENT],
-               counts[FILE_CHECK_BAD]);
+    LOG_STATUS("File check done: %d OK, %d absent, %d bad", counts.ok, counts.absent, counts.bad);
 
-    screen.clearScreen();
-    screen.canvas->println("File check");
-    screen.canvas->printf("%d OK\n", counts[FILE_CHECK_OK]);
-    screen.canvas->printf("%d absent\n", counts[FILE_CHECK_ABSENT]);
-    screen.canvas->printf("%d bad\n", counts[FILE_CHECK_BAD]);
-    screen.canvas->println("Details on Serial");
-    screen.update();
+    return counts;
 }

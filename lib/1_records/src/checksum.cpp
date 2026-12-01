@@ -1,9 +1,5 @@
 #include <Arduino.h>
 #include "records.h"
-//
-// Created by kvtor on 25/09/2026.
-//
-
 
 void  UbxChecksum::reset() {
     checkA = 0;

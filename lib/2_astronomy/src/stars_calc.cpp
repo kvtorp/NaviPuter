@@ -1,7 +1,3 @@
-//
-// Created by kvtor on 01/11/2026.
-//
-
 #include <vector.h>
 #include <geodesy.h>
 #include "stars_types.h"

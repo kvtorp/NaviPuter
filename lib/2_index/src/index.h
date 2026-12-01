@@ -1,5 +1,5 @@
 //
-// Created by kvtor on 24/09/2026.
+// The autocomplete index: a tree on file of the names, looked up as they are typed, see info/autocomplete-tree.md
 //
 
 #ifndef NAVIPUTER_INDEX_H

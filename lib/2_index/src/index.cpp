@@ -1,6 +1,3 @@
-//
-// Created by kvtor on 24/09/2026.
-//
 #include "index.h"
 
 Index::Index(const char *fn) {

@@ -13,13 +13,15 @@
  * can be found in the code by searching for the code.
  *     mm = module, nn = sequence within the module
  *
- *     01 persistence        (persistence.h, persistence.cpp)
- *     02 indexing           (index.h, index.cpp)
+ *     01 persistence        (2_persistence, records.h)
+ *     02 indexing           (2_index)
  *     03 astro persistence  (ephemeris_files, observation_files, result_log, body_index)
- *     04 astro calculations (stars_calc.cpp)
- *     05 astro UI           (stars_ui.cpp)
- *     06 screen and menus   (screen.cpp, menus.cpp, navigation_values.cpp, calculations.cpp, device_clock.cpp)
+ *     04 astro calculations (stars_calc.cpp, stars_fix.cpp)
+ *     05 astro UI           (3_astro_ui, and the astronomy diagnostics in stars_test.cpp)
+ *     06 screen and menus   (1_screen, 3_menu)
  *     07 startup            (main.cpp)
+ *     08 navigation         (2_navigation, 3_nav_ui)
+ *     09 device UI          (3_device_ui)
  *
  * Codes are never reused; a deleted message leaves a hole in the sequence.
  * Both take printf style formats; the format must be a string literal. Named LOG_ so as not to clash with the

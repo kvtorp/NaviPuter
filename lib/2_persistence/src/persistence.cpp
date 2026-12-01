@@ -1,7 +1,3 @@
-//
-// Created by kvtor on 05/11/2026.
-//
-
 #include "persistence.h"
 #include <geodesy.h>
 

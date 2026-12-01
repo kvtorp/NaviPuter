@@ -1,7 +1,3 @@
-//
-// Created by kvtor on 30/11/2026.
-//
-
 #ifndef NAVIPUTER_GEODESY_H
 #define NAVIPUTER_GEODESY_H
 

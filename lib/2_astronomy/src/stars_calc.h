@@ -1,5 +1,5 @@
 //
-// Created by kvtor on 01/11/2026.
+// The almanac and the sight reduction, as state machines run step by step, and the intercepts of two sights
 //
 
 #ifndef NAVIPUTER_STARS_CALC_H
@@ -64,7 +64,6 @@ bool compute_left_intercept(const observation_t *leftBody, const observation_t *
 bool compute_observer_position(almanac_t *almanac, const Vector3D &observerLocation);
 bool reduce_at_location(observation_t *observation, const Vector3D &observerLocation);
 
-void serial_dump_observation(const almanac_t &observation);
 
 constexpr almanac_magazine_t calculate_sky_position = {
     .length = 11,

@@ -1,16 +1,11 @@
 #include <navigation_values.h>
-#include <device_clock.h>
-#include <stars_test.h>
 #include <calculations.h>
+#include <device_ui.h>
 #include <stars_ui.h>
 #include "menus.h"
 #include "splash.h"
 
 
-
-
-
-// **************  Welcome
 
 // The splash image, on the whole display
 void Welcome::enter() {
@@ -31,17 +26,16 @@ Page *getRootMenu() {
     MenuBase *positions = mainMenu->add(new MenuBase("Positions"));
 
     MenuBase *origin = positions->add(new MenuBase("Origin"));
-    origin->add(new OriginPointWizard());
+    Page *originWizard = origin->add(new OriginPointWizard());
     origin->add(new DisplayOrigin());
     origin->add(new ClearOrigin());
 
     MenuBase *destination = positions->add(new MenuBase("Destination"));
-    destination->add(new DestinationPointWizard());
+    Page *destinationWizard = destination->add(new DestinationPointWizard());
     destination->add(new DisplayDestination());
     destination->add(new ClearDestination());
 
     MenuBase *course = positions->add(new MenuBase("Course"));
-
     course->add(new CourseWizard());
     course->add(new DisplayCourse());
     course->add(new ClearCourse());
@@ -51,12 +45,18 @@ Page *getRootMenu() {
     distance->add(new DisplayDistance());
     distance->add(new ClearDistance());
 
+    // Speed and duration have their screens, and wait for their menu: SpeedWizard, DisplaySpeed, ClearSpeed,
+    // DurationWizard, DisplayDuration, ClearDuration
+
     MenuBase *odometer = positions->add(new MenuBase("Odometer"));
+    odometer->add(new DisplayOdometer());
+    odometer->add(new ClearOdometer());
+    odometer->add(new TravelToDestination());
 
     MenuBase *loxo = mainMenu->add(new MenuBase("Loxo Calcs"));
     loxo->add(new LoxoDistanceCalculation());
     loxo->add(new LoxoDestinationCalculation());
-    loxo->add(new CourseOffsetCalculationWizard());
+    loxo->add(new CourseOffsetCalculationWizard(originWizard, destinationWizard));
 
     MenuBase *ortho = mainMenu->add(new MenuBase("Ortho"));
     MenuBase *almanacMenu = ortho->add(new MenuBase("Almanac"));
@@ -64,7 +64,7 @@ Page *getRootMenu() {
     almanacMenu->add(new TimeWizard());
     almanacMenu->add(new DisplayDate());
     almanacMenu->add(new DisplayTime());
-    almanacMenu->add(new BodyChooser());
+    almanacMenu->add(new AlmanacChooser());
     MenuBase *observations = ortho->add(new MenuBase("Observations"));
     observations->add(new ObservationWizard());
     observations->add(new ListObservations());
@@ -78,6 +78,7 @@ Page *getRootMenu() {
 
     MenuBase *device = mainMenu->add(new MenuBase("Device"));
     device->add(new CheckStarFiles());
+    device->add(new AlmanacTest());
 
     return new Welcome(mainMenu);
 }

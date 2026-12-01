@@ -1,5 +1,5 @@
 //
-// Created by kvtor on 09/09/2026.
+// The definitions header of the foundation: the basic types every layer shares, see info/layering.md
 //
 
 #ifndef NAVIPUTER_BASIC_TYPES_H

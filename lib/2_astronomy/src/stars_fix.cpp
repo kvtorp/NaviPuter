@@ -1,7 +1,3 @@
-//
-// Created by kvtor on 28/11/2026.
-//
-
 #include "stars_fix.h"
 #include <Arduino.h>
 #include "stars_calc.h"

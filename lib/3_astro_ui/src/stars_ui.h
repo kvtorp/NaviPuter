@@ -1,5 +1,6 @@
 //
-// Created by kvtor on 01/11/2026.
+// The screens of the astronomy: the almanac, the sights and their reduction, the fix and its plot, and the settings
+// of the sight reduction. One source file per screen
 //
 
 #ifndef NAVIPUTER_STARS_UI_H
@@ -11,28 +12,26 @@
 #include <result_log.h>
 
 // The almanac of one body, until a key is pressed
-class AlmanacBase : public View {
+class AlmanacView : public View {
 public:
-    AlmanacBase() : View("") {}
+    AlmanacView() : View("Almanac") { }
 
     void setBody(uint8_t b);
 
 protected:
     void enter() override;
 
+private:
     uint8_t body = 0;
 
     void computeBody();
-
 };
 
 
-// Finds a body by name as it is typed; Tab completes as far as the names agree
+// Finds a body by name as it is typed; Tab completes as far as the names agree. Enter takes the first match
 class BodyChooser : public Page {
 public:
-    explicit BodyChooser()
-        : Page("Choose Object") {
-    }
+    explicit BodyChooser(const char *n) : Page(n) { }
 
     bool notifyCharacter(char c) override;
 
@@ -45,8 +44,8 @@ public:
 protected:
     void enter() override;
 
-    // Called on Enter with the first matching body; the default opens the almanac for it
-    virtual void bodyChosen(uint8_t body);
+    // Called on Enter with the first matching body
+    virtual void bodyChosen(uint8_t body) = 0;
 
 private:
 
@@ -58,9 +57,24 @@ private:
 };
 
 
+// Chooses a body, and shows its almanac
+class AlmanacChooser : public BodyChooser {
+public:
+    AlmanacChooser() : BodyChooser("Choose Object") { }
+
+protected:
+    void bodyChosen(uint8_t body) override;
+
+private:
+    AlmanacView almanac;
+};
+
+
 // A BodyChooser for use in wizards: stores the choice and returns to the parent
 class BodyInput : public BodyChooser {
 public:
+    BodyInput() : BodyChooser("") { }
+
     void notifyEsc() override;
 
     uint8_t body = SOLAR_INVALID;
@@ -217,6 +231,13 @@ private:
 };
 
 
+/*
+ * The text of a result with a fix: outcome, sights used, CEP50 and CEP75, and for a converged fix a label for the
+ * verdict, so that it does not rest on colour alone. Shown by Calculate and by Plot on Enter.
+ */
+void describe_fix(const fix_result_t &fix, char *text, size_t size);
+
+
 // Computes the intercepts of all observation pairs into a new intercept list, filters the inliers, and sets their
 // mean as the calculated origin
 class CalculateIntercepts : public CalculationBase {
@@ -318,9 +339,7 @@ private:
 // Height of eye in meters, taken into each new observation
 class HeightOfEyeWizard : public ScalarWizard {
 public:
-    explicit HeightOfEyeWizard()
-        : ScalarWizard("Height of eye") {
-    }
+    HeightOfEyeWizard() : ScalarWizard("Height of eye") { }
 
 protected:
     void printQuestion() override;
@@ -332,9 +351,7 @@ protected:
 // CEP75 / CEP50 above which a fix has a heavy tail; to be calibrated
 class ShapeRatioWizard : public ScalarWizard {
 public:
-    explicit ShapeRatioWizard()
-        : ScalarWizard("Shape ratio") {
-    }
+    ShapeRatioWizard() : ScalarWizard("Shape ratio") { }
 
 protected:
     void printQuestion() override;
@@ -342,7 +359,5 @@ protected:
     void done() override;
 };
 
-
-extern AlmanacBase almanac;
 
 #endif //NAVIPUTER_STARS_UI_H

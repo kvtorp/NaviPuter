@@ -198,11 +198,6 @@ void Screen::printPosition(const position_coords &position) {
     canvas->println(text);
 }
 
-void Screen::printScalar(const double scalar) {
-    canvas->printf("%.1f", scalar);
-    canvas->println();
-}
-
 void Screen::printTime(const int hours, const int minutes) {
     canvas->printf("%d:%02d", hours, minutes);
     canvas->println();
