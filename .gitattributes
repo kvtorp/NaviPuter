@@ -5,3 +5,6 @@
 *.bin binary
 *.idx binary
 *.dat binary
+
+# Fonts the screen font is made from
+*.ttf binary

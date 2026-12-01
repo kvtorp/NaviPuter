@@ -1,6 +1,7 @@
 #include "screen.h"
 #include <Arduino.h>
 #include <M5Cardputer.h>
+#include "navi_font.h"
 
 
 /*
@@ -173,12 +174,23 @@ void Screen::init(M5Canvas *c) {
     M5Cardputer.Display.setRotation(1);
     M5Cardputer.Display.setTextSize(1);
     drawFrame();
-    M5Cardputer.Display.setFont(&fonts::FreeMono9pt7b);
+
+    /*
+     * The font is antialiased: each pixel of a glyph is blended with the background. The background is given, black,
+     * so that the display need not be read back to blend with; the canvas could, but needs no more than the display.
+     */
+    const bool displayFont = M5Cardputer.Display.loadFont(NaviMono);
+    M5Cardputer.Display.setTextColor(TFT_WHITE, TFT_BLACK);
 
     canvas = c;
 
-    canvas->setFont(&fonts::FreeMono9pt7b);
+    const bool canvasFont = canvas->loadFont(NaviMono);
+    canvas->setTextColor(TFT_WHITE, TFT_BLACK);
     canvas->setTextSize(1);
+
+    if (!displayFont || !canvasFont) {
+        LOG_ERROR("ER0605", "The font of the screen could not be loaded");
+    }
 
     // Once, for good: allocating as the screens change could fail on a fragmented heap, and leave the screen blank
     const void *allocated = canvas->createSprite(DISPLAY_WIDTH, DISPLAY_HEIGHT);
