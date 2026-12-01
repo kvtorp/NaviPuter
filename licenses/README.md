@@ -1,0 +1,81 @@
+# Licences and acknowledgements
+
+NaviPuter is built on the work of others. This folder collects the licence of everything that goes into the firmware,
+each as a verbatim text file, and acknowledges the data and tools that the firmware is made with.
+
+Everything in the firmware ships its notice: the licences below ask for the copyright notice, the conditions and the
+disclaimer to go with every binary copy. The finished product is to show these texts on the device; until then, this
+folder is where they are.
+
+`tools/check_licenses.py` runs before every build, and fails it when a library, a vendored library, a font or the
+framework is missing from the tables below, or has a version other than the one recorded; and when a text file is
+missing, or is in the folder without being listed. When a library is added or updated: read its licence, copy the
+text here, and update its row.
+
+## In the firmware
+
+The first column is what the check knows the component by: the folder name of a library PlatformIO installs, the
+path of a vendored library or font, or the framework package. A dash is a part of the row above it, or of the
+framework, with no key of its own.
+
+| Key | Component | Version | Licence | Text |
+|---|---|---|---|---|
+| `lib/0_erfa` | ERFA, Essential Routines for Fundamental Astronomy, derived from the IAU's SOFA (NumFOCUS Foundation) | subset, 2013-2023 | BSD 3-clause | [erfa.txt](erfa.txt) |
+| `M5GFX` | M5GFX (M5Stack) | 0.2.28 | MIT | [m5gfx.txt](m5gfx.txt) |
+| - | LovyanGFX, the graphics core of M5GFX, with Adafruit GFX (the default font, Font0), Adafruit ILI9341 and TFT_eSPI | in M5GFX | FreeBSD, BSD, MIT | [lovyangfx.txt](lovyangfx.txt) |
+| `M5Unified` | M5Unified (M5Stack) | 0.2.21 | MIT | [m5unified.txt](m5unified.txt) |
+| `M5Cardputer` | M5Cardputer (M5Stack) | 1.1.1 | MIT | [m5cardputer.txt](m5cardputer.txt) |
+| - | Adafruit TCA8418, the keyboard controller driver in M5Cardputer | in M5Cardputer | BSD | [adafruit-tca8418.txt](adafruit-tca8418.txt) |
+| `Regexp` | Regexp (Nick Gammon), based on the pattern matching of Lua (Lua.org, PUC-Rio) | 0.1.0 | MIT | [regexp-lua.txt](regexp-lua.txt) |
+| `assets/fonts/JetBrainsMono-Regular.ttf` | JetBrains Mono, the font of the screen | 2.304 | SIL Open Font License 1.1 | [jetbrains-mono-ofl.txt](jetbrains-mono-ofl.txt) |
+| `framework-arduinoespressif32` | Arduino core for the ESP32 (Espressif), 2.0.17, with ESP-IDF v4.4.7 precompiled | 3.20017.241212 | LGPL 2.1 or later | [arduino-esp32-lgpl-2.1.txt](arduino-esp32-lgpl-2.1.txt) |
+| - | ESP-IDF (Espressif): drivers, Wi-Fi and Bluetooth stacks, Mbed TLS (ARM), Bluedroid | v4.4.7 | Apache 2.0 | [esp-idf-apache-2.0.txt](esp-idf-apache-2.0.txt) |
+| - | ESP-IDF's list of its third party code; also FreeBSD net80211 (BSD) and the Xtensa HAL (MIT) | v4.4.7 | various | [esp-idf-third-party.txt](esp-idf-third-party.txt) |
+| - | FreeRTOS (Amazon) | in ESP-IDF | MIT | [freertos.txt](freertos.txt) |
+| - | lwIP (Swedish Institute of Computer Science) | in ESP-IDF | BSD 3-clause | [lwip.txt](lwip.txt) |
+| - | wpa_supplicant (Jouni Malinen and contributors) | in ESP-IDF | BSD 3-clause | [wpa-supplicant.txt](wpa-supplicant.txt) |
+| - | FatFs (ChaN) | in ESP-IDF | BSD style, 1 clause | [fatfs.txt](fatfs.txt) |
+| - | TLSF memory allocator (Matthew Conte) | in ESP-IDF | BSD 3-clause | [tlsf.txt](tlsf.txt) |
+| - | cJSON (Dave Gamble and contributors) | in ESP-IDF | MIT | [cjson.txt](cjson.txt) |
+| - | protobuf-c (Dave Benson and the protobuf-c authors) | in ESP-IDF | BSD 2-clause | [protobuf-c.txt](protobuf-c.txt) |
+| - | Newlib, the C library of the toolchain | in the toolchain | BSD and similar | [newlib.txt](newlib.txt) |
+
+Not listed, as they ask for nothing in a binary: libgcc and libstdc++, the runtime of the GCC toolchain, are under the
+GPL 3 with the GCC Runtime Library Exception.
+
+The parts of ESP-IDF listed are those the linker map shows in the firmware. The Arduino core links in Wi-Fi,
+Bluetooth, TLS and provisioning although NaviPuter uses no radio. Of M5GFX's bundled extras, the CJK and Japanese
+fonts and the PNG, JPEG, QOI and QR code decoders are dropped by the linker; only Font0 stays.
+
+The Arduino core is under the LGPL 2.1, and is linked statically: whoever has the firmware must be able to relink it
+against a changed core. The whole source of NaviPuter is public, so anyone can rebuild it with a changed core, as
+long as NaviPuter's own licence allows them to.
+
+## Installed, not in the firmware
+
+| Key | Component | Version | Licence | Text |
+|---|---|---|---|---|
+| `IRremote` | IRremote, a dependency of M5Cardputer; the linker drops it | 4.7.1 | MIT | - |
+
+## Acknowledgements
+
+Not in the firmware, so with nothing to ship, but NaviPuter would not be without them.
+
+Data, made into the files on the SD card:
+
+- **JPL Planetary and Lunar Ephemerides DE440**, and the satellite ephemerides jup365, mar099 and sat480, from the
+  Jet Propulsion Laboratory, California Institute of Technology, for NASA. Park, R. S., Folkner, W. M., Williams,
+  J. G., Boggs, D. H. (2021), "The JPL Planetary and Lunar Ephemerides DE440 and DE441", The Astronomical Journal
+  161:105.
+- **The Hipparcos Catalogue**, European Space Agency (1997), The Hipparcos and Tycho Catalogues, ESA SP-1200.
+- **The IAU SOFA library**, the origin of ERFA: Standards of Fundamental Astronomy, International Astronomical Union,
+  http://www.iausofa.org.
+
+Tools on the PC, used to make the data and the font:
+
+- **Skyfield** (Brandon Rhodes, MIT) and **jplephem** (Brandon Rhodes, MIT), for reading the ephemerides and the
+  catalogue.
+- **PyERFA** (the Astropy project, BSD 3-clause), ERFA for Python.
+- **NumPy** (BSD 3-clause).
+- **FreeType** (FreeType Licence) and **freetype-py** (BSD), for rasterising the screen font.
+- **PlatformIO** (Apache 2.0), the build system, and the Espressif GCC toolchain.
