@@ -1,0 +1,142 @@
+"""
+Runs the self test on the PC: the same suites as Device > Self test, compiled from the same sources with a native
+compiler, against a copy of the card. For checking a change to the calculations in seconds, without flashing.
+
+    python tools/pc_selftest.py [suite ...] [--card FOLDER] [--compiler G++]
+
+Suites are Maths, Files, Almanac, Horizon and Fixes; none given runs all. The log is the device's, on standard output
+and in .pio/pc_selftest/selftest.log. The exit code is 1 if a check failed, 2 if the build failed.
+
+The card is a folder holding the files of /sd/navi, by default info/navi. It is copied afresh into
+.pio/pc_selftest/card for every run, so the run never changes it; the fix tests write in the copy's navi/test.
+
+The compiler is g++ of MinGW-w64: --compiler, else NAVIPUTER_GPP, else the one that comes with CLion, else g++ on the
+PATH. gcc is taken from the same folder, for ERFA. Only the Python standard library is used.
+
+What differs from the device: tools/pc_selftest/Arduino.h stands in for Serial, millis and micros, and sends the
+/sd/ paths to the copy; doubles are the PC's in hardware, the device's in software, both IEEE 754, so results agree
+to the last bits or close to it. The screens, the keyboard and the card's driver are not compiled.
+"""
+
+import argparse
+import glob
+import os
+import shutil
+import subprocess
+import sys
+
+PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STUB = os.path.join(PROJECT, "tools", "pc_selftest")
+BUILD = os.path.join(PROJECT, ".pio", "pc_selftest")
+
+# The libraries the self test reaches, the screens left out
+LIBRARIES = ["0_foundation", "0_geodesy", "1_records", "2_index", "2_persistence", "2_astronomy", "2_astro_logging",
+             "3_body_index"]
+ERFA = "0_erfa"
+
+SUITES = ["Maths", "Files", "Almanac", "Horizon", "Fixes"]
+
+
+def find_compiler(given):
+    candidates = [given, os.environ.get("NAVIPUTER_GPP"),
+                  os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "CLion", "bin", "mingw", "bin",
+                               "g++.exe"),
+                  shutil.which("g++")]
+    for candidate in candidates:
+        if candidate and os.path.exists(candidate):
+            return candidate
+    sys.exit("No g++ found: give one with --compiler, or set NAVIPUTER_GPP")
+
+
+def compiler_environment(compiler):
+    """The compiler's folder first on the PATH: its tools find each other, and the program finds its runtime DLLs."""
+    environment = dict(os.environ)
+    environment["PATH"] = os.path.dirname(os.path.abspath(compiler)) + os.pathsep + environment.get("PATH", "")
+    return environment
+
+
+def copy_card(card):
+    copy = os.path.join(BUILD, "card")
+    navi = os.path.join(copy, "sd", "navi")
+    shutil.rmtree(copy, ignore_errors=True)
+    os.makedirs(navi)
+
+    files = [f for f in glob.glob(os.path.join(card, "*")) if os.path.isfile(f) and f.endswith((".bin", ".idx"))]
+    if not files:
+        sys.exit(f"No card files (*.bin, *.idx) in {card}")
+    for f in files:
+        shutil.copy2(f, navi)
+
+    return copy
+
+
+def compile_erfa(gcc):
+    """ERFA as objects, each rebuilt only when its source is newer: it does not change."""
+    objects = []
+    folder = os.path.join(BUILD, "erfa")
+    os.makedirs(folder, exist_ok=True)
+    source_folder = os.path.join(PROJECT, "lib", ERFA, "src")
+
+    for source in sorted(glob.glob(os.path.join(source_folder, "*.c"))):
+        target = os.path.join(folder, os.path.basename(source) + ".o")
+        if not os.path.exists(target) or os.path.getmtime(target) < os.path.getmtime(source):
+            subprocess.run([gcc, "-O2", "-I", source_folder, "-c", source, "-o", target], check=True,
+                           env=compiler_environment(gcc))
+        objects.append(target)
+
+    return objects
+
+
+def build(compiler, card_copy):
+    gcc = os.path.join(os.path.dirname(compiler), "gcc.exe" if compiler.endswith(".exe") else "gcc")
+    gcc = gcc if os.path.exists(gcc) else shutil.which("gcc")
+    erfa_objects = compile_erfa(gcc)
+
+    includes = ["-I", STUB, "-I", os.path.join(PROJECT, "lib", ERFA, "src")]
+    sources = [os.path.join(STUB, "main.cpp")]
+    for library in LIBRARIES:
+        folder = os.path.join(PROJECT, "lib", library, "src")
+        includes += ["-I", folder]
+        sources += sorted(glob.glob(os.path.join(folder, "*.cpp")))
+
+    program = os.path.join(BUILD, "selftest.exe")
+    card_define = "-DPC_CARD=\"" + card_copy.replace("\\", "/") + "\""
+    command = [compiler, "-std=gnu++17", "-O2", "-w", card_define] + includes + sources + erfa_objects + \
+              ["-o", program]
+
+    compiled = subprocess.run(command, env=compiler_environment(compiler))
+    if compiled.returncode != 0:
+        sys.exit(2)
+
+    return program
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Runs the self test on the PC")
+    parser.add_argument("suites", nargs="*", help="the suites to run, of " + ", ".join(SUITES) + "; all if none")
+    parser.add_argument("--card", default=os.path.join(PROJECT, "info", "navi"), help="folder with the card's files")
+    parser.add_argument("--compiler", help="g++ of MinGW-w64")
+    arguments = parser.parse_args()
+
+    unknown = [s for s in arguments.suites if s not in SUITES]
+    if unknown:
+        parser.error("no suite " + ", ".join(unknown) + "; the suites are " + ", ".join(SUITES))
+
+    os.makedirs(BUILD, exist_ok=True)
+    compiler = find_compiler(arguments.compiler)
+    card_copy = copy_card(arguments.card)
+    program = build(compiler, card_copy)
+
+    run = subprocess.run([program] + arguments.suites, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         env=compiler_environment(compiler))
+    log = run.stdout.decode("utf-8", errors="replace")
+
+    with open(os.path.join(BUILD, "selftest.log"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(log)
+
+    sys.stdout.buffer.write(run.stdout)
+    sys.exit(run.returncode)
+
+
+if __name__ == "__main__":
+    main()

@@ -966,7 +966,9 @@ static result_observation_t describe_observation(const uint32_t number, observat
     entry.indexCompensation = observation->step0.indexCompensation;
     entry.heightOfEye = observation->step0.heightOfEye;
 
-    const char *name = starNames.getName(entry.body).buffer;
+    // Kept: the name is in the returned value, and a pointer into a temporary would dangle
+    const file_string bodyName = starNames.getName(entry.body);
+    const char *name = bodyName.buffer;
     const char *verdict =
         entry.state == observation_t::COMPLETE ? "used" :
         entry.state == observation_t::SUSPECT ? "suspect" :

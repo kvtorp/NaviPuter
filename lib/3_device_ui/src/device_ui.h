@@ -1,5 +1,5 @@
 //
-// The screens of the device itself: its clock, and the checks of its own correctness
+// The screens of the device itself: its clock, and the self test
 //
 
 #ifndef NAVIPUTER_DEVICE_UI_H
@@ -54,24 +54,14 @@ private:
 };
 
 
-// The right ascension and declination of Venus, Mars, Jupiter and the Moon at a fixed time, to compare with an
-// outside almanac
-class AlmanacTest : public CalculationBase {
+/*
+ * Runs every check of the self test: the maths, the files on the card, the almanac and the horizon against outside
+ * references, and fixes from made-up sights. Each check is a line on Serial, PASS or FAIL with its values; the screen
+ * shows the count per suite. The fixes use the self test's own working files, never the navigator's
+ */
+class SelfTest : public CalculationBase {
 public:
-    AlmanacTest() : CalculationBase("Test almanac") { }
-
-protected:
-    void enter() override;
-
-private:
-    void printBody(uint8_t body);
-};
-
-
-// Reads every file on the card through; the count of each verdict here, the details on Serial
-class CheckStarFiles : public CalculationBase {
-public:
-    CheckStarFiles() : CalculationBase("Check star files") { }
+    SelfTest() : CalculationBase("Self test") { }
 
 protected:
     void enter() override;

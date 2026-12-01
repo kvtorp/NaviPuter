@@ -35,6 +35,15 @@ void ResultRecord::setEntry(const result_entry_t &entry) {
     updateInteger(122, entry.observationCount);
     updateInteger(126, entry.firstIntercept);
     updateInteger(130, entry.interceptCount);
+    updateDouble(134, fix.runCourse);
+    updateDouble(142, fix.runSpeed);
+    updateDouble(150, fix.runDistance);
+    updateShort(158, fix.fixTime.year);
+    updateByte(160, fix.fixTime.month);
+    updateByte(161, fix.fixTime.day);
+    updateByte(162, fix.fixTime.hour);
+    updateByte(163, fix.fixTime.minute);
+    updateByte(164, fix.fixTime.second);
 }
 
 
@@ -69,6 +78,15 @@ void ResultRecord::getEntry(result_entry_t *entry) const {
     entry->observationCount = getInteger(122);
     entry->firstIntercept = getInteger(126);
     entry->interceptCount = getInteger(130);
+    fix->runCourse = getDouble(134);
+    fix->runSpeed = getDouble(142);
+    fix->runDistance = getDouble(150);
+    fix->fixTime.year = getShort(158);
+    fix->fixTime.month = getByte(160);
+    fix->fixTime.day = getByte(161);
+    fix->fixTime.hour = getByte(162);
+    fix->fixTime.minute = getByte(163);
+    fix->fixTime.second = getByte(164);
 }
 
 

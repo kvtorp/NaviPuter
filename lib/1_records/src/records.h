@@ -18,10 +18,30 @@ constexpr uint8_t FILE_TYPE_PERSISTENCE = 10;
 constexpr uint8_t FILE_TYPE_OBSERVATIONS = 11;
 constexpr uint8_t FILE_TYPE_INTERCEPTS = 12;
 constexpr uint8_t FILE_TYPE_FIXES = 13;
-constexpr uint8_t FILE_TYPE_RESULTS = 14;
+constexpr uint8_t FILE_TYPE_RESULTS = 17;   // 14 was the layout before the run of a running fix was kept
 constexpr uint8_t FILE_TYPE_RESULT_OBSERVATIONS = 15;
 constexpr uint8_t FILE_TYPE_RESULT_INTERCEPTS = 16;
 constexpr uint8_t FILE_TYPE_INDEX = 100;
+
+/*
+ * The working files are the ones the device writes as it works: the observations, the intercepts and fixes, and the
+ * result log. There are two sets of them, the navigator's and the self test's, the latter in a folder of its own, so
+ * that a test never touches the navigator's work. Each working file has a path in both sets, and working_path gives
+ * the one in use. The data files, which are only read, and the persistence record are always the navigator's.
+ */
+typedef struct working_path_t {
+    const char *navigator;
+    const char *selfTest;
+} working_path_t;
+
+constexpr const char *SELF_TEST_FOLDER = "/sd/navi/test";
+
+// Switches to the self test's set of working files, making its folder if there is none, or back to the navigator's.
+// False if the folder cannot be made; the navigator's set is then kept
+bool use_self_test_files(bool selfTest);
+
+// The path of a working file in the set in use
+const char *working_path(const working_path_t &path);
 
 class UbxChecksum {
 public:

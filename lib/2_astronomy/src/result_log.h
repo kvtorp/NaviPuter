@@ -8,9 +8,12 @@
 #include <records.h>
 #include <fcntl.h>
 
-static const char *ASTRO_RESULTS PROGMEM = "/sd/navi/results.bin";
-static const char *ASTRO_RESULT_OBSERVATIONS PROGMEM = "/sd/navi/result-observations.bin";
-static const char *ASTRO_RESULT_INTERCEPTS PROGMEM = "/sd/navi/result-intercepts.bin";
+// Working files: the navigator's, or the self test's, see working_path in records.h
+static constexpr working_path_t ASTRO_RESULTS = { "/sd/navi/results.bin", "/sd/navi/test/results.bin" };
+static constexpr working_path_t ASTRO_RESULT_OBSERVATIONS = {
+    "/sd/navi/result-observations.bin", "/sd/navi/test/result-observations.bin" };
+static constexpr working_path_t ASTRO_RESULT_INTERCEPTS = {
+    "/sd/navi/result-intercepts.bin", "/sd/navi/test/result-intercepts.bin" };
 
 
 /*
@@ -95,9 +98,11 @@ public:
  * CEP50, CEP75 8 bytes each, nm; shape ratio 8 bytes; shape ratio threshold 8 bytes
  * Sights, inaccurate, suspect, used, intercepts, pool, averaged, iterations 4 bytes each
  * First observation, observation count, first intercept, intercept count 4 bytes each
+ * Run course, degrees, run speed, knots, run distance, nm, 8 bytes each
+ * Fix time: year 2 bytes, month, day, hour, minute, second 1 byte each
  * Checksum 2 bytes
  */
-class ResultRecord : public LineRecord<136, ArchiveHeader::bufferLength> {
+class ResultRecord : public LineRecord<167, ArchiveHeader::bufferLength> {
 public:
     typedef result_entry_t entry_t;
 
@@ -198,16 +203,16 @@ class ArchiveFile {
 public:
     typedef typename RECORD::entry_t entry_t;
 
-    ArchiveFile(const char *path, const uint8_t fileType) : path(path), fileType(fileType) { }
+    ArchiveFile(const working_path_t &paths, const uint8_t fileType) : paths(paths), fileType(fileType) { }
 
     // Opens the file, creating it if there is none. Returns false if it cannot be opened, or is not of this type
     bool open() {
-        const bool exists = access(path, F_OK) == 0;
+        const bool exists = access(path(), F_OK) == 0;
         state = RecordState::Corrupt;
-        fileDescriptor = exists ? ::open(path, O_RDWR) : ::open(path, O_RDWR | O_CREAT | O_EXCL);
+        fileDescriptor = exists ? ::open(path(), O_RDWR) : ::open(path(), O_RDWR | O_CREAT | O_EXCL);
 
         if (fileDescriptor < 0) {
-            LOG_ERROR("ER0376", "Could not open result log file %s", path);
+            LOG_ERROR("ER0376", "Could not open result log file %s", path());
             return false;
         }
 
@@ -224,7 +229,7 @@ public:
         }
 
         if (header.getState() != RecordState::Synced || header.getFileType() != fileType) {
-            LOG_ERROR("ER0377", "Result log file %s has no valid header", path);
+            LOG_ERROR("ER0377", "Result log file %s has no valid header", path());
             close();
             return false;
         }
@@ -247,7 +252,7 @@ public:
 
     bool append(const entry_t &entry) {
         if (state != RecordState::Synced) {
-            LOG_ERROR("ER0378", "Result log file %s not available for append", path);
+            LOG_ERROR("ER0378", "Result log file %s not available for append", path());
             return false;
         }
 
@@ -257,7 +262,7 @@ public:
         record.saveLine();
 
         if (record.getState() != RecordState::Synced) {
-            LOG_ERROR("ER0379", "Result log line %lu could not be written to %s", (unsigned long) count, path);
+            LOG_ERROR("ER0379", "Result log line %lu could not be written to %s", (unsigned long) count, path());
             return false;
         }
 
@@ -267,14 +272,14 @@ public:
 
     bool commit() {
         if (state != RecordState::Synced) {
-            LOG_ERROR("ER0380", "Result log file %s not available for commit", path);
+            LOG_ERROR("ER0380", "Result log file %s not available for commit", path());
             return false;
         }
 
         const int syncedFile = fsync(fileDescriptor);
 
         if (syncedFile != 0) {
-            LOG_ERROR("ER0381", "Result log file %s lines could not be flushed", path);
+            LOG_ERROR("ER0381", "Result log file %s lines could not be flushed", path());
             return false;
         }
 
@@ -282,7 +287,7 @@ public:
         header.saveHeader();
 
         if (header.getState() != RecordState::Synced) {
-            LOG_ERROR("ER0382", "Result log file %s header could not be written", path);
+            LOG_ERROR("ER0382", "Result log file %s header could not be written", path());
             state = RecordState::Corrupt;
             return false;
         }
@@ -292,12 +297,12 @@ public:
 
     bool get(const uint32_t number, entry_t *entry) {
         if (state != RecordState::Synced) {
-            LOG_ERROR("ER0383", "Result log file %s not available for reading", path);
+            LOG_ERROR("ER0383", "Result log file %s not available for reading", path());
             return false;
         }
 
         if (number >= header.getLineCount()) {
-            LOG_ERROR("ER0384", "Line %lu not in result log file %s", (unsigned long) number, path);
+            LOG_ERROR("ER0384", "Line %lu not in result log file %s", (unsigned long) number, path());
             return false;
         }
 
@@ -305,7 +310,7 @@ public:
         record.readAt(number);
 
         if (record.getState() != RecordState::Synced) {
-            LOG_ERROR("ER0385", "Line %lu of result log file %s could not be read", (unsigned long) number, path);
+            LOG_ERROR("ER0385", "Line %lu of result log file %s could not be read", (unsigned long) number, path());
             return false;
         }
 
@@ -315,7 +320,12 @@ public:
 
 private:
 
-    const char *path;
+    // In the set of working files in use
+    const char *path() const {
+        return working_path(paths);
+    }
+
+    const working_path_t paths;
     const uint8_t fileType;
     ArchiveHeader header;
     RECORD record;

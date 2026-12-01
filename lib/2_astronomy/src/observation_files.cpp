@@ -24,9 +24,9 @@ void ObservationRecord::setObservation(const observation_t *observation) {
 void ObservationList::begin() {
     state = RecordState::Corrupt;
 
-    fileDescriptor = access(ASTRO_OBSERVATIONS, F_OK) == 0
-                         ? open(ASTRO_OBSERVATIONS, O_RDWR) // known to exist
-                         : open(ASTRO_OBSERVATIONS, O_RDWR | O_CREAT | O_EXCL);
+    fileDescriptor = access(working_path(ASTRO_OBSERVATIONS), F_OK) == 0
+                         ? open(working_path(ASTRO_OBSERVATIONS), O_RDWR) // known to exist
+                         : open(working_path(ASTRO_OBSERVATIONS), O_RDWR | O_CREAT | O_EXCL);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0318", "Could not open observations file");
@@ -130,12 +130,12 @@ bool ObservationList::deleteObservation(const uint32_t number) {
 bool ObservationList::clear() {
     end();
 
-    if (access(ASTRO_OBSERVATIONS, F_OK) != 0) {
+    if (access(working_path(ASTRO_OBSERVATIONS), F_OK) != 0) {
         // Nothing to delete
         return true;
     }
 
-    const int unlinkedObservationsFile = unlink(ASTRO_OBSERVATIONS);
+    const int unlinkedObservationsFile = unlink(working_path(ASTRO_OBSERVATIONS));
 
     if (unlinkedObservationsFile != 0) {
         LOG_ERROR("ER0320", "Could not delete observations file");
@@ -294,7 +294,7 @@ bool InterceptList::create() {
 
     state = RecordState::Corrupt;
 
-    fileDescriptor = open(ASTRO_INTERCEPTS, O_RDWR | O_CREAT | O_EXCL);
+    fileDescriptor = open(working_path(ASTRO_INTERCEPTS), O_RDWR | O_CREAT | O_EXCL);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0332", "Could not create intercepts file");
@@ -324,12 +324,12 @@ bool InterceptList::create() {
 bool InterceptList::begin() {
     state = RecordState::Corrupt;
 
-    if (access(ASTRO_INTERCEPTS, F_OK) != 0) {
+    if (access(working_path(ASTRO_INTERCEPTS), F_OK) != 0) {
         LOG_ERROR("ER0338", "No intercepts file");
         return false;
     }
 
-    fileDescriptor = open(ASTRO_INTERCEPTS, O_RDWR);
+    fileDescriptor = open(working_path(ASTRO_INTERCEPTS), O_RDWR);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0339", "Could not open intercepts file");
@@ -487,12 +487,12 @@ bool InterceptList::addIntercept(const uint32_t leftObservation, const uint32_t 
 bool InterceptList::clear() {
     end();
 
-    if (access(ASTRO_INTERCEPTS, F_OK) != 0) {
+    if (access(working_path(ASTRO_INTERCEPTS), F_OK) != 0) {
         // Nothing to delete
         return true;
     }
 
-    const int unlinkedInterceptsFile = unlink(ASTRO_INTERCEPTS);
+    const int unlinkedInterceptsFile = unlink(working_path(ASTRO_INTERCEPTS));
 
     if (unlinkedInterceptsFile != 0) {
         LOG_ERROR("ER0337", "Could not delete intercepts file");
@@ -515,7 +515,7 @@ bool FixList::create() {
 
     state = RecordState::Corrupt;
 
-    fileDescriptor = open(ASTRO_FIXES, O_RDWR | O_CREAT | O_EXCL);
+    fileDescriptor = open(working_path(ASTRO_FIXES), O_RDWR | O_CREAT | O_EXCL);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0350", "Could not create fixes file");
@@ -585,12 +585,12 @@ bool FixList::addFix(const uint32_t inlierCount, const Vector3D &location, uint3
 bool FixList::clear() {
     end();
 
-    if (access(ASTRO_FIXES, F_OK) != 0) {
+    if (access(working_path(ASTRO_FIXES), F_OK) != 0) {
         // Nothing to delete
         return true;
     }
 
-    const int unlinkedFixesFile = unlink(ASTRO_FIXES);
+    const int unlinkedFixesFile = unlink(working_path(ASTRO_FIXES));
 
     if (unlinkedFixesFile != 0) {
         LOG_ERROR("ER0355", "Could not delete fixes file");

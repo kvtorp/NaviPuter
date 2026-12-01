@@ -6,38 +6,89 @@
 #include <body_index.h>
 #include <stars_calc.h>
 #include "stars_test.h"
+#include <self_test.h>
+#include <vector.h>
 #include <Arduino.h>
 #include <logging.h>
 
-bool test_almanac(const uint8_t body, Vector3D *direction) {
-    almanac_t almanac;
-    timepoint_t time;
-    time.year = ALMANAC_TEST_YEAR;
-    time.month = ALMANAC_TEST_MONTH;
-    time.day = ALMANAC_TEST_DAY;
-    time.hour = ALMANAC_TEST_HOUR;
-    time.minute = 0;
-    time.second = 0;
+// ************** Shared by the astronomy tests
 
-    step0_set_time_body(&almanac, time, body, { .x = 0, .y = 0, .z = 0 });
+timepoint_t test_timepoint(const reference_time_t &time) {
+    timepoint_t timepoint;
+    timepoint.year = time.year;
+    timepoint.month = time.month;
+    timepoint.day = time.day;
+    timepoint.hour = time.hour;
+    timepoint.minute = time.minute;
+    timepoint.second = time.second;
 
-    for (int i = 0; i < calculate_sky_position.length && almanac.state != almanac_t::ERROR; i++) {
-        calculate_sky_position.bullets[i](&almanac);
+    return timepoint;
+}
+
+bool test_compute_almanac(const timepoint_t &time, const uint8_t body, almanac_t *almanac) {
+    *almanac = almanac_t();
+    step0_set_time_body(almanac, time, body, { .x = 0, .y = 0, .z = 0 });
+
+    for (int i = 0; i < calculate_sky_position.length && almanac->state != almanac_t::ERROR; i++) {
+        calculate_sky_position.bullets[i](almanac);
     }
 
-    if (almanac.state == almanac_t::ERROR) {
-        LOG_ERROR("ER0530", "Almanac test: body %u could not be computed", (unsigned) body);
+    if (almanac->state != almanac_t::COMPLETE) {
+        LOG_ERROR("ER1001", "Self test: the almanac of body %u could not be computed, state %d", (unsigned) body,
+                  (int) almanac->state);
         return false;
     }
 
-    if (almanac.state != almanac_t::COMPLETE) {
-        LOG_ERROR("ER0531", "Almanac test: body %u stuck in state %d", (unsigned) body, (int) almanac.state);
-        return false;
-    }
-
-    *direction = almanac.step9.directionIcrs;
     return true;
 }
+
+double test_separation(const Vector3D &a, const Vector3D &b) {
+    return atan2(norm(cross(a, b)), dot(a, b));
+}
+
+void test_describe(char *text, const size_t size, const uint8_t body, const reference_time_t &time) {
+    snprintf(text, size, "%s %04u-%02u-%02u %02u:%02u:%02u", starNames.getName(body).buffer, (unsigned) time.year,
+             (unsigned) time.month, (unsigned) time.day, (unsigned) time.hour, (unsigned) time.minute,
+             (unsigned) time.second);
+}
+
+
+// ************** Almanac
+
+// Arcseconds. The ephemeris coefficients are floats and the stars are sampled once a year; the whole chain from the
+// files to the apparent place is expected well inside this
+static constexpr double ALMANAC_TOLERANCE = 1.0;
+
+almanac_t testAlmanac;
+observation_t testObservation;
+
+void test_almanac(self_test_t *test) {
+    char name[64];
+
+    for (size_t i = 0; i < ALMANAC_REFERENCE_COUNT; i++) {
+        const almanac_reference_t &reference = ALMANAC_REFERENCES[i];
+        test_describe(name, sizeof(name), reference.body, reference.time);
+
+        const bool computed = test_compute_almanac(test_timepoint(reference.time), reference.body, &testAlmanac);
+
+        if (!computed) {
+            check_true(test, name, false);
+            continue;
+        }
+
+        const double rightAscension = reference.rightAscension * 15 * DEG_TO_RAD;
+        const double declination = reference.declination * DEG_TO_RAD;
+        const Vector3D expected = {
+            .x = cos(declination) * cos(rightAscension),
+            .y = cos(declination) * sin(rightAscension),
+            .z = sin(declination)
+        };
+
+        const double separation = test_separation(testAlmanac.step9.directionIcrs, expected) / ARCSECONDS_TO_RADIANS;
+        check_near(test, name, separation, 0, ALMANAC_TOLERANCE, "\"");
+    }
+}
+
 
 // ************** File diagnostics
 
@@ -175,25 +226,72 @@ file_check_counts_t check_star_files() {
     results[5] = check_file("Persistence", PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, false,
         persistenceHeader, persistenceRecord,
         [](PersistenceHeader &h) -> uint32_t { return 1; });
-    results[6] = check_file("Observations", ASTRO_OBSERVATIONS, FILE_TYPE_OBSERVATIONS, true,
+    results[6] = check_file("Observations", working_path(ASTRO_OBSERVATIONS), FILE_TYPE_OBSERVATIONS, true,
         observationsHeader, observationRecord,
         [](ObservationsHeader &h) -> uint32_t { return h.getObservationCount(); });
-    results[7] = check_file("Intercepts", ASTRO_INTERCEPTS, FILE_TYPE_INTERCEPTS, true,
+    results[7] = check_file("Intercepts", working_path(ASTRO_INTERCEPTS), FILE_TYPE_INTERCEPTS, true,
         interceptsHeader, interceptRecord,
         [](InterceptsHeader &h) -> uint32_t { return h.getInterceptCount(); });
-    results[8] = check_file("Fixes", ASTRO_FIXES, FILE_TYPE_FIXES, true,
+    results[8] = check_file("Fixes", working_path(ASTRO_FIXES), FILE_TYPE_FIXES, true,
         fixesHeader, fixRecord,
         [](FixesHeader &h) -> uint32_t { return h.getFixCount(); });
 
     file_check_counts_t counts;
 
-    for (const file_check_t result : results) {
-        counts.ok += result == FILE_CHECK_OK ? 1 : 0;
-        counts.absent += result == FILE_CHECK_ABSENT ? 1 : 0;
-        counts.bad += result == FILE_CHECK_BAD ? 1 : 0;
+    // The working files are the last three
+    for (size_t i = 0; i < sizeof(results) / sizeof(results[0]); i++) {
+        counts.ok += results[i] == FILE_CHECK_OK ? 1 : 0;
+        counts.absent += results[i] == FILE_CHECK_ABSENT ? 1 : 0;
+        counts.bad += results[i] == FILE_CHECK_BAD ? 1 : 0;
+        counts.workingBad += results[i] == FILE_CHECK_BAD && i >= 6 ? 1 : 0;
     }
 
     LOG_STATUS("File check done: %d OK, %d absent, %d bad", counts.ok, counts.absent, counts.bad);
 
     return counts;
+}
+
+
+// ************** Files
+
+void test_files(self_test_t *test) {
+    const file_check_counts_t counts = check_star_files();
+
+    test_note(test, "%d files OK, %d absent, %d bad; the details are in the STATUS and ER lines above", counts.ok,
+              counts.absent, counts.bad);
+    check_true(test, "every data file present and whole", counts.bad - counts.workingBad == 0);
+
+    if (counts.workingBad > 0) {
+        test_note(test, "%d working files bad, such as from before a change of layout: started over when next used",
+                  counts.workingBad);
+    }
+
+    char name[64];
+    uint32_t wrong = 0;
+
+    for (size_t i = 0; i < REFERENCE_STAR_COUNT; i++) {
+        const file_string actual = starNames.getName(STAR(i));
+
+        if (strcmp(actual.buffer, REFERENCE_STAR_NAMES[i]) != 0) {
+            snprintf(name, sizeof(name), "name of star %u", (unsigned) i);
+            check_text(test, name, actual.buffer, REFERENCE_STAR_NAMES[i]);
+            wrong++;
+        }
+    }
+
+    snprintf(name, sizeof(name), "the %u star names, in the order of the references", (unsigned) REFERENCE_STAR_COUNT);
+    check_true(test, name, wrong == 0);
+
+    struct {
+        uint8_t body;
+        const char *name;
+    } const SOLAR_NAMES[] = {
+        { SOLAR_SUN, "Sun" }, { SOLAR_VENUS, "Venus" }, { SOLAR_MOON, "Moon" }, { SOLAR_MARS, "Mars" },
+        { SOLAR_JUPITER, "Jupiter" }, { SOLAR_SATURN, "Saturn" },
+    };
+
+    for (const auto &solar : SOLAR_NAMES) {
+        snprintf(name, sizeof(name), "name of solar system body %u", (unsigned) solar.body);
+        check_text(test, name, starNames.getName(solar.body).buffer, solar.name);
+    }
 }

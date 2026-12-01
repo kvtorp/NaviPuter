@@ -79,8 +79,7 @@ Page *getRootMenu() {
     settings->add(new ShapeRatioWizard());
 
     MenuBase *device = mainMenu->add(new MenuBase("Device"));
-    device->add(new CheckStarFiles());
-    device->add(new AlmanacTest());
+    device->add(new SelfTest());
 
     return new Welcome(mainMenu);
 }

@@ -307,6 +307,7 @@ private:
     void draw();
     // Returns a message if there is nothing to plot, or it could not be read
     const char *wrapPlot();
+    void drawRun(int32_t centreX, int32_t centreY, double scale);
     void drawRings(int32_t centreX, int32_t centreY, double scale);
     const char *drawIntercepts(int32_t centreX, int32_t centreY, double scale, bool participating);
     void drawPoint(int32_t centreX, int32_t centreY, double x, double y, uint16_t colour);

@@ -1,31 +1,99 @@
 //
-// Tests and diagnostics of the astronomy: the almanac, and the files on the card. Test code lives with what it
-// tests, see info/layering.md; the screens that run them are in device_ui.h
+// The self test of the astronomy: the files on the card, the almanac and the horizon against references computed
+// independently, the sight reduction run both ways, and fixes from sights made up for a known position. Test code
+// lives with what it tests, see info/layering.md; the screen that runs it is in device_ui.h
 //
 
 #ifndef NAVIPUTER_STARS_TEST_H
 #define NAVIPUTER_STARS_TEST_H
 
-#include <basic_types.h>
+#include <stars_types.h>
+#include <stddef.h>
 
-// The time of the almanac test, to compare with an outside almanac: 2026-09-13 22:00:00 UTC
-constexpr uint16_t ALMANAC_TEST_YEAR = 2026;
-constexpr uint8_t ALMANAC_TEST_MONTH = 9;
-constexpr uint8_t ALMANAC_TEST_DAY = 13;
-constexpr uint8_t ALMANAC_TEST_HOUR = 22;
+struct self_test_t;
 
-// The apparent direction of a body at the test time, seen from the earth's centre: ICRS, aberration applied (step
-// 9). False if it could not be computed; the direction is then not set
-bool test_almanac(uint8_t body, Vector3D *direction);
+// Every file on the card read through, and the names of the bodies in the catalogues
+void test_files(self_test_t *test);
 
-// The outcome of the file check, a count per verdict. The files the device makes itself may be absent
+// The apparent geocentric place of the sun, moon, planets and stars against the references
+void test_almanac(self_test_t *test);
+
+// The geometric azimuth and altitude against the references, and sights made with compute_horizon_position reduced
+// again at the same place, where they must give no intercept
+void test_horizon(self_test_t *test);
+
+// Stationary and running fixes from sights made up for a known position and track, in the self test's own working
+// files: the navigator's observations and results are not touched
+void test_fixes(self_test_t *test);
+
+
+// The outcome of the file check, a count per verdict. The working files, which the device makes itself, may be
+// absent; one that is bad, such as one written before a change of its layout, is started over when next used
 typedef struct file_check_counts_t {
     int ok = 0;
     int absent = 0;
     int bad = 0;
+    int workingBad = 0;     // Of the bad ones, the working files
 } file_check_counts_t;
 
 // Checks the header and every line of each file on the card; the details go to Serial
 file_check_counts_t check_star_files();
+
+
+/*
+ * The references, in stars_references_test.cpp, made by tools/make_test_references.py with Skyfield from JPL DE440
+ * and the Hipparcos catalogue
+ */
+typedef struct reference_time_t {
+    uint16_t year;
+    uint8_t month;
+    uint8_t day;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t second;
+} reference_time_t;
+
+// Apparent geocentric place, ICRS axes
+typedef struct almanac_reference_t {
+    reference_time_t time;  // UTC
+    uint8_t body;
+    double rightAscension;  // Hours
+    double declination;     // Degrees
+} almanac_reference_t;
+
+// Geometric azimuth and altitude, no refraction, for an observer at sea level on the ellipsoid
+typedef struct horizon_reference_t {
+    reference_time_t time;  // UTC
+    uint8_t body;
+    const char *place;
+    double latitude;        // Degrees
+    double longitude;       // Degrees
+    double azimuth;         // Degrees, true
+    double altitude;        // Degrees
+} horizon_reference_t;
+
+// For the tests, in stars_test.cpp: the timepoint of a reference time
+timepoint_t test_timepoint(const reference_time_t &time);
+
+// A complete almanac of a body for the earth's centre. False if it could not be computed
+bool test_compute_almanac(const timepoint_t &time, uint8_t body, almanac_t *almanac);
+
+// The angle between two directions, radians, precise at small angles too
+double test_separation(const Vector3D &a, const Vector3D &b);
+
+// The body's name and the time, to name a check
+void test_describe(char *text, size_t size, uint8_t body, const reference_time_t &time);
+
+// One almanac and one observation for all the tests, used in turn: they are large, and kept off the stack
+extern almanac_t testAlmanac;
+extern observation_t testObservation;
+
+// The stars of the catalogue, in order: star n is body STAR(n)
+extern const char *const REFERENCE_STAR_NAMES[];
+extern const size_t REFERENCE_STAR_COUNT;
+extern const almanac_reference_t ALMANAC_REFERENCES[];
+extern const size_t ALMANAC_REFERENCE_COUNT;
+extern const horizon_reference_t HORIZON_REFERENCES[];
+extern const size_t HORIZON_REFERENCE_COUNT;
 
 #endif //NAVIPUTER_STARS_TEST_H

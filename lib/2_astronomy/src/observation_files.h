@@ -8,9 +8,11 @@
 #include <records.h>
 #include <type_traits>
 
-static const char *ASTRO_OBSERVATIONS PROGMEM = "/sd/navi/observations.bin";
-static const char *ASTRO_INTERCEPTS PROGMEM = "/sd/navi/intercepts.bin";
-static const char *ASTRO_FIXES PROGMEM = "/sd/navi/fixes.bin";
+// Working files: the navigator's, or the self test's, see working_path in records.h
+static constexpr working_path_t ASTRO_OBSERVATIONS = {
+    "/sd/navi/observations.bin", "/sd/navi/test/observations.bin" };
+static constexpr working_path_t ASTRO_INTERCEPTS = { "/sd/navi/intercepts.bin", "/sd/navi/test/intercepts.bin" };
+static constexpr working_path_t ASTRO_FIXES = { "/sd/navi/fixes.bin", "/sd/navi/test/fixes.bin" };
 
 static_assert(std::is_trivially_copyable<observation_t>::value, "observation_t is stored by memcpy");
 

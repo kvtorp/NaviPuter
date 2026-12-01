@@ -19,6 +19,8 @@ static constexpr uint16_t PLOT_FLOOR_COLOUR = TFT_DARKGREY;
 static constexpr uint16_t PLOT_LABEL_COLOUR = TFT_WHITE;
 // A light blue: pure blue is too dark to see on black
 static constexpr uint16_t PLOT_SELECTED_COLOUR = 0x547F;
+// A grey a step darker than the floor circle, so that the two are told apart: 88, 93, 88
+static constexpr uint16_t PLOT_RUN_COLOUR = 0x5AEB;
 
 // Pixels, the arrowhead of a point off the screen
 static constexpr int32_t PLOT_ARROW_LENGTH = 6;
@@ -27,6 +29,15 @@ static constexpr int32_t PLOT_ARROW_HALF_WIDTH = 3;
 // A radius in nm as pixels, kept to what can be drawn
 static int32_t to_pixels(const double nm, const double scale) {
     return (int32_t) lround(std::min(nm * scale, 10000.0));
+}
+
+// The axes of the plot at the fix, east and north in its tangent plane. At a pole any direction is south; east is then
+// taken along the y axis
+static void plot_axes(const Vector3D &fix, Vector3D *north, Vector3D *east) {
+    const bool axesFound = horizon_axes(fix, north, east);
+
+    *east = axesFound ? *east : Vector3D{ .x = 0, .y = 1, .z = 0 };
+    *north = axesFound ? *north : cross(fix, *east);
 }
 
 void PlotResult::enter() {
@@ -194,6 +205,8 @@ const char *PlotResult::wrapPlot() {
     const int32_t height = screen.canvas->height();
     const double scale = 0.25 * height / std::max(result.fix.cep50, PLOT_FLOOR_RADIUS);
 
+    // Under everything else
+    drawRun(width / 2, height / 2, scale);
     drawRings(width / 2, height / 2, scale);
     const char *problem = drawIntercepts(width / 2, height / 2, scale, false);
 
@@ -241,20 +254,48 @@ void PlotResult::drawRings(const int32_t centreX, const int32_t centreY, const d
 }
 
 /*
+ * The run of a running fix: a line from where the observer was at the earliest sight, back from the fix along the
+ * rhumb line of the run, to the fix in the centre. Projected as the intercepts are; the screen clips what is off it.
+ * Nothing for a stationary fix
+ */
+void PlotResult::drawRun(const int32_t centreX, const int32_t centreY, const double scale) {
+    const fix_result_t &fix = result.fix;
+
+    if (fix.runSpeed == 0 || fix.runDistance == 0) {
+        return;
+    }
+
+    position_coords start;
+    const bool found = loxodrome_destination(fix.position, normalise_course(fix.runCourse + 180), fix.runDistance,
+                                             &start);
+
+    if (!found) {
+        LOG_ERROR("ER0533", "The start of the run could not be found for plotting");
+        return;
+    }
+
+    Vector3D north = {};
+    Vector3D east = {};
+    plot_axes(fix.position.location, &north, &east);
+
+    // Pixels from the centre, y down the screen; across, the pixels are narrower
+    const double x = dot(start.location, east) * NM_PER_RADIAN * scale * PIXEL_ASPECT;
+    const double y = -dot(start.location, north) * NM_PER_RADIAN * scale;
+
+    screen.canvas->drawLine(centreX + (int32_t) lround(x), centreY + (int32_t) lround(y), centreX, centreY,
+                            PLOT_RUN_COLOUR);
+}
+
+/*
  * The pool intercepts of the result, north up: those of the selected observation if participating, the others if
  * not. Offsets from the fix are taken in its tangent plane, east and north: at the distances that are drawn, the
  * same as on the sphere.
  */
 const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t centreY, const double scale,
                                        const bool participating) {
-    const Vector3D &fix = result.fix.position.location;
     Vector3D north = {};
     Vector3D east = {};
-    const bool axesFound = horizon_axes(fix, &north, &east);
-
-    // At a pole any direction is south; east is then taken along the y axis
-    east = axesFound ? east : Vector3D{ .x = 0, .y = 1, .z = 0 };
-    north = axesFound ? north : cross(fix, east);
+    plot_axes(result.fix.position.location, &north, &east);
     const uint16_t colour = participating ? PLOT_SELECTED_COLOUR : PLOT_INTERCEPT_COLOUR;
 
     for (uint32_t i = 0; i < result.interceptCount; i++) {

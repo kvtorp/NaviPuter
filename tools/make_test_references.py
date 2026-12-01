@@ -1,0 +1,251 @@
+"""
+Makes the reference values of the self test, computed independently of the device's code:
+- lib/2_astronomy/src/stars_references_test.cpp: the apparent geocentric right ascension and declination of the sun,
+  moon, planets and some stars at fixed times, and their geometric azimuth and altitude for observers on the
+  ellipsoid, by Skyfield from JPL DE440 and the Hipparcos catalogue; and the names of the catalogue's stars, in order.
+- lib/0_geodesy/src/geodesy_references_test.cpp: rhumb line courses, distances and destinations on the WGS84
+  ellipsoid, by mpmath at 30 digits: the meridian arc integrated numerically (the device uses a series), the isometric
+  latitude in closed form, destinations by root finding.
+
+Run by hand when a reference is to change; the output is kept in git, so the build does not need this script:
+
+    python tools/make_test_references.py <folder with de440.bsp, hip_main.dat and hip_numbers.txt>
+
+It needs skyfield and mpmath (pip install skyfield mpmath), which the Python of PlatformIO does not have.
+
+The device takes UT1 as UTC (info/timekeeping.md), so the timescale here does too: delta T is set to TT - UTC,
+69.184 s, which makes UT1 equal UTC. Skyfield ignores polar motion, as the device does. The planets are the system
+barycentres, as in the device's ephemeris; for Jupiter and Saturn that differs from the planet by under 0.1".
+"""
+
+import csv
+import os
+import sys
+
+import mpmath
+from skyfield.api import Loader, Star, wgs84
+from skyfield.data import hipparcos
+
+STARS_OUTPUT = os.path.join("lib", "2_astronomy", "src", "stars_references_test.cpp")
+GEODESY_OUTPUT = os.path.join("lib", "0_geodesy", "src", "geodesy_references_test.cpp")
+
+TT_MINUS_UTC = 69.184
+
+# Body numbers as on the device: solar system bodies 0 to 7, star n as 128 + n in the order of hip_numbers.txt
+SOLAR = {0: "sun", 1: "venus barycenter", 4: "moon", 5: "mars barycenter", 6: "jupiter barycenter",
+         7: "saturn barycenter"}
+STAR_BIT = 128
+
+TIMES = [
+    (2026, 9, 13, 22, 0, 0),
+    (2027, 3, 21, 6, 30, 0),
+    (2031, 12, 1, 18, 15, 0),
+]
+
+ALMANAC_STARS = ["Sirius", "Vega", "Polaris", "Canopus", "Arcturus", "Rigil Kentaurus", "Achernar"]
+ALMANAC_SOLAR = [0, 1, 4, 5, 6, 7]
+
+OBSERVERS = [
+    ("Copenhagen", 55.6761, 12.5683),
+    ("Cape Town", -33.9249, 18.4241),
+    ("Honolulu", 21.3069, -157.8583),
+]
+HORIZON_STARS = ["Sirius", "Polaris", "Arcturus"]
+HORIZON_SOLAR = [0, 4, 1, 6]
+
+# WGS84
+mpmath.mp.dps = 30
+A = mpmath.mpf(6378137)
+F = 1 / mpmath.mpf("298.257223563")
+E2 = F * (2 - F)
+E = mpmath.sqrt(E2)
+METRES_PER_NM = 1852
+
+
+def meridian_arc(phi):
+    return A * (1 - E2) * mpmath.quad(lambda t: (1 - E2 * mpmath.sin(t) ** 2) ** mpmath.mpf(-1.5), [0, phi])
+
+
+def isometric_latitude(phi):
+    return mpmath.atanh(mpmath.sin(phi)) - E * mpmath.atanh(E * mpmath.sin(phi))
+
+
+def parallel_radius(phi):
+    return A * mpmath.cos(phi) / mpmath.sqrt(1 - E2 * mpmath.sin(phi) ** 2)
+
+
+def wrap_longitude(degrees):
+    degrees = mpmath.fmod(degrees + 180, 360)
+    degrees = degrees + 360 if degrees <= 0 else degrees
+    return degrees - 180
+
+
+def rhumb_inverse(lat1, lon1, lat2, lon2):
+    """Course in degrees and distance in nm along the rhumb line, the shorter way round in longitude."""
+    phi1, phi2 = mpmath.radians(lat1), mpmath.radians(lat2)
+    dlambda = mpmath.radians(wrap_longitude(mpmath.mpf(lon2) - lon1))
+    dpsi = isometric_latitude(phi2) - isometric_latitude(phi1)
+    course = mpmath.atan2(dlambda, dpsi)
+
+    if lat1 == lat2:
+        distance = abs(dlambda) * parallel_radius(phi1)
+    else:
+        distance = (meridian_arc(phi2) - meridian_arc(phi1)) / mpmath.cos(course)
+
+    return mpmath.fmod(mpmath.degrees(course) + 360, 360), distance / METRES_PER_NM
+
+
+def rhumb_direct(lat1, lon1, course, distance):
+    """The latitude and longitude reached along the rhumb line, degrees."""
+    phi1 = mpmath.radians(lat1)
+    alpha = mpmath.radians(course)
+    s = mpmath.mpf(distance) * METRES_PER_NM
+    target = meridian_arc(phi1) + s * mpmath.cos(alpha)
+
+    if abs(mpmath.cos(alpha)) < mpmath.mpf("1e-20"):
+        phi2 = phi1
+        dlambda = s * mpmath.sin(alpha) / parallel_radius(phi1)
+    else:
+        phi2 = mpmath.findroot(lambda p: meridian_arc(p) - target, phi1 + s * mpmath.cos(alpha) / A)
+        dlambda = mpmath.tan(alpha) * (isometric_latitude(phi2) - isometric_latitude(phi1))
+
+    return mpmath.degrees(phi2), wrap_longitude(lon1 + mpmath.degrees(dlambda))
+
+
+RHUMB_INVERSE = [
+    ("Copenhagen to New York", 55.6761, 12.5683, 40.7128, -74.0060),
+    ("Cape Town to Rio", -33.9249, 18.4241, -22.9068, -43.1729),
+    ("1 degree along the equator", 0.0, 0.0, 0.0, 1.0),
+    ("1 degree along a meridian at 45N", 45.0, 10.0, 46.0, 10.0),
+    ("along the parallel of 60N", 60.0, 0.0, 60.0, 10.0),
+    ("Honolulu to Tokyo, across 180", 21.3069, -157.8583, 35.6762, 139.6503),
+    ("a short hop", 55.0, 12.0, 55.01, 12.02),
+]
+
+RHUMB_DIRECT = [
+    ("from Copenhagen, 237.5 for 123.4 nm", 55.6761, 12.5683, 237.5, 123.4),
+    ("from Cape Town, 10 for 2000 nm", -33.9249, 18.4241, 10.0, 2000.0),
+    ("east along 60N for 300 nm", 60.0, 0.0, 90.0, 300.0),
+    ("north from 0,0 for 60 nm", 0.0, 0.0, 0.0, 60.0),
+    ("north east near the pole", 89.0, 0.0, 45.0, 50.0),
+    ("west across 180", -15.0, -179.5, 265.0, 90.0),
+]
+
+
+def number(value, digits=17):
+    return mpmath.nstr(value, digits, strip_zeros=False) if isinstance(value, mpmath.mpf) else repr(float(value))
+
+
+def write(path, lines):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print("written", path)
+
+
+def geodesy():
+    lines = [
+        "// Generated by tools/make_test_references.py: edit the script, never this file. Rhumb lines on the WGS84",
+        "// ellipsoid by mpmath at 30 digits, the meridian arc integrated numerically, distances of 1852 m.",
+        "",
+        '#include "geodesy_test.h"',
+        "",
+        "const rhumb_inverse_reference_t RHUMB_INVERSE_REFERENCES[] = {",
+    ]
+    for name, lat1, lon1, lat2, lon2 in RHUMB_INVERSE:
+        course, distance = rhumb_inverse(lat1, lon1, lat2, lon2)
+        lines.append(f'    {{ "{name}", {lat1!r}, {lon1!r}, {lat2!r}, {lon2!r}, '
+                     f'{number(course)}, {number(distance)} }},')
+    lines += ["};", "",
+              "const size_t RHUMB_INVERSE_REFERENCE_COUNT = sizeof(RHUMB_INVERSE_REFERENCES) / "
+              "sizeof(RHUMB_INVERSE_REFERENCES[0]);", "",
+              "const rhumb_direct_reference_t RHUMB_DIRECT_REFERENCES[] = {"]
+    for name, lat1, lon1, course, distance in RHUMB_DIRECT:
+        lat2, lon2 = rhumb_direct(lat1, lon1, course, distance)
+        lines.append(f'    {{ "{name}", {lat1!r}, {lon1!r}, {course!r}, {distance!r}, '
+                     f'{number(lat2)}, {number(lon2)} }},')
+    lines += ["};", "",
+              "const size_t RHUMB_DIRECT_REFERENCE_COUNT = sizeof(RHUMB_DIRECT_REFERENCES) / "
+              "sizeof(RHUMB_DIRECT_REFERENCES[0]);"]
+    write(GEODESY_OUTPUT, lines)
+
+
+def stars(folder):
+    load = Loader(folder, verbose=False)
+    ts = load.timescale(delta_t=TT_MINUS_UTC)
+    eph = load("de440.bsp")
+    earth = eph["earth"]
+
+    with load.open("hip_main.dat") as f:
+        catalogue = hipparcos.load_dataframe(f)
+
+    with open(os.path.join(folder, "hip_numbers.txt"), newline="") as f:
+        star_list = [(row[0], int(row[1])) for row in csv.reader(f)]
+
+    names = [name for name, _ in star_list]
+
+    def body(number_):
+        if number_ < STAR_BIT:
+            return eph[SOLAR[number_]]
+        return Star.from_dataframe(catalogue.loc[star_list[number_ - STAR_BIT][1]])
+
+    def star_number(name):
+        return STAR_BIT + names.index(name)
+
+    almanac_bodies = ALMANAC_SOLAR + [star_number(n) for n in ALMANAC_STARS]
+    horizon_bodies = HORIZON_SOLAR + [star_number(n) for n in HORIZON_STARS]
+
+    lines = [
+        "// Generated by tools/make_test_references.py: edit the script, never this file. By Skyfield from JPL DE440",
+        "// and the Hipparcos catalogue, UT1 taken as UTC as the device does; planets are system barycentres.",
+        "",
+        '#include "stars_test.h"',
+        "",
+        "// The stars of the catalogue, in order: star n is body 128 + n",
+        "const char *const REFERENCE_STAR_NAMES[] = {",
+    ]
+    lines += [f'    "{name}",' for name in names]
+    lines += ["};", "",
+              "const size_t REFERENCE_STAR_COUNT = sizeof(REFERENCE_STAR_NAMES) / sizeof(REFERENCE_STAR_NAMES[0]);",
+              "",
+              "// Apparent geocentric place: light time, aberration and deflection, ICRS axes. Hours and degrees",
+              "const almanac_reference_t ALMANAC_REFERENCES[] = {"]
+
+    for when in TIMES:
+        t = ts.utc(*when)
+        for b in almanac_bodies:
+            ra, dec, _ = earth.at(t).observe(body(b)).apparent().radec()
+            lines.append(f"    {{ {{ {', '.join(str(v) for v in when)} }}, {b}, "
+                         f"{float(ra.hours)!r}, {float(dec.degrees)!r} }},")
+
+    lines += ["};", "",
+              "const size_t ALMANAC_REFERENCE_COUNT = sizeof(ALMANAC_REFERENCES) / sizeof(ALMANAC_REFERENCES[0]);",
+              "",
+              "// Geometric azimuth and altitude, no refraction, for an observer at sea level on the ellipsoid.",
+              "// Degrees",
+              "const horizon_reference_t HORIZON_REFERENCES[] = {"]
+
+    for when in TIMES:
+        t = ts.utc(*when)
+        for place, lat, lon in OBSERVERS:
+            observer = earth + wgs84.latlon(lat, lon, elevation_m=0)
+            for b in horizon_bodies:
+                alt, az, _ = observer.at(t).observe(body(b)).apparent().altaz()
+                lines.append(f'    {{ {{ {", ".join(str(v) for v in when)} }}, {b}, "{place}", {lat!r}, {lon!r}, '
+                             f"{float(az.degrees)!r}, {float(alt.degrees)!r} }},")
+
+    lines += ["};", "",
+              "const size_t HORIZON_REFERENCE_COUNT = sizeof(HORIZON_REFERENCES) / sizeof(HORIZON_REFERENCES[0]);"]
+    write(STARS_OUTPUT, lines)
+
+
+def main():
+    if len(sys.argv) != 2:
+        print(__doc__)
+        sys.exit(1)
+
+    geodesy()
+    stars(sys.argv[1])
+
+
+if __name__ == "__main__":
+    main()

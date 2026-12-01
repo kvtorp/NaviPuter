@@ -1,61 +1,81 @@
 #include "device_ui.h"
-#include <angles.h>
+#include <self_test.h>
+#include <foundation_test.h>
+#include <geodesy_test.h>
 #include <stars_test.h>
-#include <stars_types.h>
-#include <ephemeris_files.h>
-#include <logging.h>
 
+typedef void (*test_function_t)(self_test_t *test);
 
-void AlmanacTest::enter() {
+// A suite is one line of the summary, and runs up to two test functions
+typedef struct suite_t {
+    const char *name;
+    test_function_t tests[2];
+} suite_t;
+
+static const suite_t SUITES[] = {
+    { "Maths", { test_foundation, test_geodesy } },
+    { "Files", { test_files, nullptr } },
+    { "Almanac", { test_almanac, nullptr } },
+    { "Horizon", { test_horizon, nullptr } },
+    { "Fixes", { test_fixes, nullptr } },
+};
+
+static constexpr size_t SUITE_COUNT = sizeof(SUITES) / sizeof(SUITES[0]);
+
+// The summary and the suites fill the six lines of the canvas
+static_assert(SUITE_COUNT + 1 <= MENU_MAX_ENTRIES, "One line per suite, and a heading");
+
+static void show_progress(const size_t suite) {
     screen.clearScreen();
-
-    printBody(SOLAR_VENUS);
-    printBody(SOLAR_MARS);
-    printBody(SOLAR_JUPITER);
-    printBody(SOLAR_MOON);
-
+    screen.canvas->println("Self test");
+    screen.canvas->printf("%u of %u: %s\n", (unsigned) (suite + 1), (unsigned) SUITE_COUNT, SUITES[suite].name);
+    screen.canvas->println("Details on Serial");
     screen.update();
 }
 
-// The name and right ascension on one line, the declination on the next
-void AlmanacTest::printBody(const uint8_t body) {
-    Vector3D direction = {};
-    const bool computed = test_almanac(body, &direction);
+void SelfTest::enter() {
+    self_test_t test;
+    uint32_t passed[SUITE_COUNT] = {};
+    uint32_t failed[SUITE_COUNT] = {};
 
-    if (!computed) {
-        screen.canvas->printf("%s failed\n", starNames.getName(body).buffer);
-        return;
+    test_start(&test);
+
+    for (size_t s = 0; s < SUITE_COUNT; s++) {
+        show_progress(s);
+        test_suite(&test, SUITES[s].name);
+
+        for (const test_function_t function : SUITES[s].tests) {
+            if (function != nullptr) {
+                function(&test);
+            }
+        }
+
+        test_suite_done(&test);
+        passed[s] = test.suitePassed;
+        failed[s] = test.suiteFailed;
     }
 
-    double hours = 0;
-    double degrees = 0;
-    right_ascension_declination(direction, &hours, &degrees);
-
-    char rightAscension[24];
-    char declination[24];
-    format_hms(rightAscension, sizeof(rightAscension), hours);
-    format_dms(declination, sizeof(declination), degrees);
-
-    // Eight lines scroll the first body off the screen: Serial has them all
-    const file_string name = starNames.getName(body);
-    LOG_STATUS("Almanac test %s: RA %s, Dec %s", name.buffer, rightAscension, declination);
-
-    screen.canvas->printf("%.3s %s\n    %s\n", name.buffer, rightAscension, declination);
-}
-
-
-void CheckStarFiles::enter() {
-    screen.clearScreen();
-    screen.canvas->println("Checking files...");
-    screen.update();
-
-    const file_check_counts_t counts = check_star_files();
+    test_done(&test);
 
     screen.clearScreen();
-    screen.canvas->println("File check");
-    screen.canvas->printf("%d OK\n", counts.ok);
-    screen.canvas->printf("%d absent\n", counts.absent);
-    screen.canvas->printf("%d bad\n", counts.bad);
-    screen.canvas->println("Details on Serial");
+
+    if (test.failed == 0) {
+        screen.canvas->printf("Self test: all %lu OK\n", (unsigned long) test.passed);
+    } else {
+        screen.canvas->printf("Self test: %lu FAILED\n", (unsigned long) test.failed);
+    }
+
+    // The last line without a newline, which would scroll the heading off
+    for (size_t s = 0; s < SUITE_COUNT; s++) {
+        const char *end = s + 1 < SUITE_COUNT ? "\n" : "";
+
+        if (failed[s] == 0) {
+            screen.canvas->printf("%-8s %lu OK%s", SUITES[s].name, (unsigned long) passed[s], end);
+        } else {
+            screen.canvas->printf("%-8s %lu of %lu bad%s", SUITES[s].name, (unsigned long) failed[s],
+                                  (unsigned long) (passed[s] + failed[s]), end);
+        }
+    }
+
     screen.update();
 }

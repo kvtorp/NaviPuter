@@ -22,6 +22,7 @@
  *     07 startup            (main.cpp)
  *     08 navigation         (2_navigation, 3_nav_ui)
  *     09 device UI          (3_device_ui)
+ *     10 self test          (the *_test.cpp of every layer; the older astronomy diagnostics keep their 05 codes)
  *
  * Codes are never reused; a deleted message leaves a hole in the sequence.
  * Both take printf style formats; the format must be a string literal. Named LOG_ so as not to clash with the
