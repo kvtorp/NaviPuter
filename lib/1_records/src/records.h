@@ -21,7 +21,7 @@ constexpr uint8_t FILE_TYPE_FIXES = 13;
 constexpr uint8_t FILE_TYPE_RESULTS = 17;   // 14 was the layout before the run of a running fix was kept
 constexpr uint8_t FILE_TYPE_RESULT_OBSERVATIONS = 15;
 constexpr uint8_t FILE_TYPE_RESULT_INTERCEPTS = 16;
-constexpr uint8_t FILE_TYPE_INDEX = 100;
+constexpr uint8_t FILE_TYPE_INDEX = 101;     // 100 was the layout before the header kept the count of matches
 
 /*
  * The working files are the ones the device writes as it works: the observations, the intercepts and fixes, and the

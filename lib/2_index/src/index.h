@@ -24,7 +24,7 @@ typedef struct index_result_t {
 
 
 
-class IndexHeader : public HeaderRecord<7> {
+class IndexHeader : public HeaderRecord<11> {
 public:
 
     uint8_t getFileType() const {
@@ -42,6 +42,14 @@ public:
     }
 
     void incrementVertexCount();
+
+    // The number of names in the index: the vertices that hold a result. Compared with the number of entries in the
+    // index's source, it tells whether the index is complete
+    uint32_t getMatchCount() const {
+        return getInteger(5);
+    }
+
+    void incrementMatchCount();
 
 };
 
@@ -121,6 +129,7 @@ public:
     void closeFile();
     bool isEmpty();
     uint32_t getVertexCount();
+    uint32_t getMatchCount();
 
     RecordState getState() const;
 

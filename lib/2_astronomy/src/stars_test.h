@@ -15,6 +15,10 @@ struct self_test_t;
 // Every file on the card read through, and the names of the bodies in the catalogues
 void test_files(self_test_t *test);
 
+// The body index rebuilt from the catalogues in the self test's folder: when missing, with a damaged header, and with a
+// damaged vertex 0. Each time every line must be sound, the index complete, and every body found by its name
+void test_body_index_rebuild(self_test_t *test);
+
 // The apparent geocentric place of the sun, moon, planets and stars against the references
 void test_almanac(self_test_t *test);
 

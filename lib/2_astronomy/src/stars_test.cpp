@@ -163,17 +163,20 @@ static file_check_t check_file(const char *label, const char *path, const uint8_
     return result;
 }
 
-// The vertex count check that decides a body index rebuild at startup, reported here as well
-static file_check_t check_body_index_vertices(const file_check_t contents, IndexHeader &header) {
+// The count of matches that decides a body index rebuild at startup, reported here as well: the index must hold one
+// name for every body in the catalogues
+static file_check_t check_body_index_matches(const file_check_t contents, IndexHeader &header) {
     if (contents != FILE_CHECK_OK) {
         return contents;
     }
 
-    LOG_STATUS("Body index: %lu vertices, a complete index has at least %lu", (unsigned long) header.getVertexCount(),
-               (unsigned long) BODY_INDEX_MINIMUM_VERTICES);
+    const uint32_t expectedMatches = BodyIndex.countCatalogueBodies();
 
-    if (header.getVertexCount() < BODY_INDEX_MINIMUM_VERTICES) {
-        LOG_ERROR("ER0516", "Body index: fewer vertices than a complete index");
+    LOG_STATUS("Body index: %lu names, the catalogues %lu, in %lu vertices", (unsigned long) header.getMatchCount(),
+               (unsigned long) expectedMatches, (unsigned long) header.getVertexCount());
+
+    if (header.getMatchCount() != expectedMatches) {
+        LOG_ERROR("ER0534", "Body index: the count of names differs from the catalogues");
         return FILE_CHECK_BAD;
     }
 
@@ -220,7 +223,7 @@ file_check_counts_t check_star_files() {
     results[3] = check_file("Solar catalogue", ASTRO_SOLAR_SYSTEM_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE, false,
         solarCatalogHeader, solarCatalogBody,
         [](SolarCatalogHeader &h) -> uint32_t { return h.getNumObjects(); });
-    results[4] = check_body_index_vertices(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
+    results[4] = check_body_index_matches(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
         indexHeader, indexVertex,
         [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); }), indexHeader);
     results[5] = check_file("Persistence", PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, false,
@@ -254,6 +257,15 @@ file_check_counts_t check_star_files() {
 
 // ************** Files
 
+// The solar system bodies in use, by name, as in the solar catalogue
+static const struct {
+    uint8_t body;
+    const char *name;
+} SOLAR_NAMES[] = {
+    { SOLAR_SUN, "Sun" }, { SOLAR_VENUS, "Venus" }, { SOLAR_MOON, "Moon" }, { SOLAR_MARS, "Mars" },
+    { SOLAR_JUPITER, "Jupiter" }, { SOLAR_SATURN, "Saturn" },
+};
+
 void test_files(self_test_t *test) {
     const file_check_counts_t counts = check_star_files();
 
@@ -282,16 +294,166 @@ void test_files(self_test_t *test) {
     snprintf(name, sizeof(name), "the %u star names, in the order of the references", (unsigned) REFERENCE_STAR_COUNT);
     check_true(test, name, wrong == 0);
 
-    struct {
-        uint8_t body;
-        const char *name;
-    } const SOLAR_NAMES[] = {
-        { SOLAR_SUN, "Sun" }, { SOLAR_VENUS, "Venus" }, { SOLAR_MOON, "Moon" }, { SOLAR_MARS, "Mars" },
-        { SOLAR_JUPITER, "Jupiter" }, { SOLAR_SATURN, "Saturn" },
-    };
-
     for (const auto &solar : SOLAR_NAMES) {
         snprintf(name, sizeof(name), "name of solar system body %u", (unsigned) solar.body);
         check_text(test, name, starNames.getName(solar.body).buffer, solar.name);
     }
+}
+
+
+// ************** Body index rebuild
+
+// The self test's own body index, in its folder (SELF_TEST_FOLDER): the navigator's index is not touched
+static const char *TEST_BODY_INDEX = "/sd/navi/test/body.idx";
+
+// The index header is the first 7 bytes, vertex 0 follows it
+static constexpr off_t INDEX_HEADER_BYTE = 1;
+static constexpr off_t INDEX_VERTEX_0_BYTE = IndexHeader::bufferLength + 4;
+
+static bool wrap_damage_byte(const int fileDescriptor, const off_t position) {
+    uint8_t byte = 0;
+
+    const off_t foundPosition = lseek(fileDescriptor, position, SEEK_SET);
+
+    if (foundPosition != position) {
+        LOG_ERROR("ER1006", "Self test: could not go to byte %ld to damage it", (long) position);
+        return false;
+    }
+
+    const ssize_t bytesRead = read(fileDescriptor, &byte, 1);
+
+    if (bytesRead != 1) {
+        LOG_ERROR("ER1007", "Self test: could not read byte %ld to damage it", (long) position);
+        return false;
+    }
+
+    const off_t foundAgain = lseek(fileDescriptor, position, SEEK_SET);
+
+    if (foundAgain != position) {
+        LOG_ERROR("ER1008", "Self test: could not go back to byte %ld to damage it", (long) position);
+        return false;
+    }
+
+    const uint8_t damaged = byte ^ 0xFF;
+    const ssize_t bytesWritten = write(fileDescriptor, &damaged, 1);
+
+    if (bytesWritten != 1) {
+        LOG_ERROR("ER1009", "Self test: could not write damaged byte %ld", (long) position);
+        return false;
+    }
+
+    return true;
+}
+
+// Flips every bit of one byte of a file, so the record holding it fails its checksum. False if that could not be done
+static bool damage_byte(const char *path, const off_t position) {
+    const int fileDescriptor = open(path, O_RDWR);
+
+    if (fileDescriptor < 0) {
+        LOG_ERROR("ER1010", "Self test: %s could not be opened to damage it", path);
+        return false;
+    }
+
+    const bool damaged = wrap_damage_byte(fileDescriptor, position);
+    close(fileDescriptor);
+
+    return damaged;
+}
+
+static file_string test_file_string(const char *text) {
+    file_string result;
+    strncpy(result.buffer, text, FILE_STRING_LENGTH);
+
+    return result;
+}
+
+// Whether looking the name up gives the body first
+static bool finds_body(BodyIndexFile &index, const char *name, const uint8_t body) {
+    const index_result_t result = index.lookup(test_file_string(name));
+
+    return result.count > 0 && result.results[0] == body;
+}
+
+// Opens the test index, which the body index rebuilds when it is missing or damaged, and checks the result: every line
+// sound (so no damage is left), complete, and every body found by its name
+static void check_rebuilt_index(self_test_t *test, const char *how) {
+    char name[96];
+
+    BodyIndexFile index = BodyIndexFile(TEST_BODY_INDEX);
+    index.initialise();
+
+    snprintf(name, sizeof(name), "%s: index opens", how);
+
+    if (!check_true(test, name, index.getState() == RecordState::Synced)) {
+        return;
+    }
+
+    const file_check_t contents = check_file("Test body index", TEST_BODY_INDEX, FILE_TYPE_INDEX, false,
+        indexHeader, indexVertex, [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+
+    snprintf(name, sizeof(name), "%s: every line of the index sound", how);
+    check_true(test, name, contents == FILE_CHECK_OK);
+
+    snprintf(name, sizeof(name), "%s: one name for every body in the catalogues", how);
+    check_near(test, name, indexHeader.getMatchCount(), BodyIndex.countCatalogueBodies(), 0, " names");
+
+    uint32_t missing = 0;
+
+    for (size_t i = 0; i < REFERENCE_STAR_COUNT; i++) {
+        const bool found = finds_body(index, REFERENCE_STAR_NAMES[i], STAR(i));
+
+        if (!found) {
+            snprintf(name, sizeof(name), "%s: star %u found by name, %s", how, (unsigned) i, REFERENCE_STAR_NAMES[i]);
+            check_true(test, name, false);
+            missing++;
+        }
+    }
+
+    for (const auto &solar : SOLAR_NAMES) {
+        const bool found = finds_body(index, solar.name, solar.body);
+
+        if (!found) {
+            snprintf(name, sizeof(name), "%s: %s found by name", how, solar.name);
+            check_true(test, name, false);
+            missing++;
+        }
+    }
+
+    snprintf(name, sizeof(name), "%s: the %u stars and %u solar system bodies found by name", how,
+             (unsigned) REFERENCE_STAR_COUNT, (unsigned) (sizeof(SOLAR_NAMES) / sizeof(SOLAR_NAMES[0])));
+    check_true(test, name, missing == 0);
+}
+
+static void wrap_test_body_index_rebuild(self_test_t *test) {
+    // Missing: built from nothing
+    unlink(TEST_BODY_INDEX);
+    check_rebuilt_index(test, "missing");
+
+    // A damaged header, then a damaged vertex 0: the two records the index checks when it opens
+    const bool headerDamaged = damage_byte(TEST_BODY_INDEX, INDEX_HEADER_BYTE);
+
+    if (check_true(test, "header damaged on purpose", headerDamaged)) {
+        check_rebuilt_index(test, "damaged header");
+    }
+
+    const bool vertexDamaged = damage_byte(TEST_BODY_INDEX, INDEX_VERTEX_0_BYTE);
+
+    if (check_true(test, "vertex 0 damaged on purpose", vertexDamaged)) {
+        check_rebuilt_index(test, "damaged vertex 0");
+    }
+}
+
+void test_body_index_rebuild(self_test_t *test) {
+    // Makes the self test's folder if there is none
+    const bool switched = use_self_test_files(true);
+
+    if (!check_true(test, "the self test's folder in use", switched)) {
+        return;
+    }
+
+    test_note(test, "body index rebuilt in %s from the catalogues; the navigator's index is not touched",
+              TEST_BODY_INDEX);
+    wrap_test_body_index_rebuild(test);
+
+    use_self_test_files(false);
 }

@@ -14,7 +14,7 @@ typedef struct suite_t {
 
 static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
-    { "Files", { test_files, nullptr } },
+    { "Files", { test_files, test_body_index_rebuild } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },

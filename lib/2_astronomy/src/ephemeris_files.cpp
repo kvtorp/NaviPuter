@@ -74,7 +74,7 @@ SolarSystemEphemeris::SolarSystemEphemeris() : header(), record(header) {
 void SolarSystemEphemeris::begin() {
     state = RecordState::Corrupt;
 
-    // TODO: Here could go logic to choose the best file
+    // TODO self-heal (info/verification-and-integrity.md): choose the copy to read, flash or SD, by availability and span
     fileDescriptor = open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, O_RDONLY);
 
     if (fileDescriptor < 0) {
@@ -92,6 +92,7 @@ void SolarSystemEphemeris::begin() {
 
     if (header.getState() != RecordState::Synced) {
         close(fileDescriptor);
+        // TODO self-heal (info/verification-and-integrity.md): header bad: switch to another copy, and heal this one from it
         LOG_ERROR("ER0306", "Planet positions header could not be read");
         return;
     }
@@ -141,7 +142,7 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
 
         result->state = RecordState::OutOfBounds;
 
-        // TODO This would be a great point to find a better file
+        // TODO self-heal (info/verification-and-integrity.md): date outside this copy's span: try a copy covering it (the SD set spans more)
         LOG_ERROR("ER0308", "Date outside planet file range: day %lu, file starts %lu and has %u days", (unsigned long) timepoint.julianDay, (unsigned long) startDay, (unsigned) numberOfDays);
         return;
     }
@@ -153,7 +154,7 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
         end();
 
     if (record.getState() != RecordState::Synced) {
-        // TODO This would be a great point to find a better file
+        // TODO self-heal (info/verification-and-integrity.md): record bad: read it from another copy, and heal this one by rebasing that record
         state = RecordState::Corrupt;
         result->state = RecordState::Corrupt;
         LOG_ERROR("ER0309", "Planet record read failed");
@@ -180,7 +181,7 @@ StarPositions::StarPositions() : header(), record(header) {
 void StarPositions::begin() {
     state = RecordState::Corrupt;
 
-    // TODO: Here could go logic to choose the best file
+    // TODO self-heal (info/verification-and-integrity.md): choose the copy to read, flash or SD, by availability and span
     fileDescriptor = open(ASTRO_STAR_EPHEMERIS, O_RDONLY);
 
     if (fileDescriptor < 0) {
@@ -198,6 +199,7 @@ void StarPositions::begin() {
 
     if (header.getState() != RecordState::Synced) {
         close(fileDescriptor);
+        // TODO self-heal (info/verification-and-integrity.md): header bad: switch to another copy, and heal this one from it
         LOG_ERROR("ER0311", "Star positions header could not be read");
         return;
     }
@@ -277,7 +279,7 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
         end();
 
     if (record.getState() != RecordState::Synced) {
-        // TODO This would be a great point to find a better file
+        // TODO self-heal (info/verification-and-integrity.md): record bad: read it from another copy, and heal this one by rebasing that record
         result.state = RecordState::Corrupt;
         LOG_ERROR("ER0317", "Star record read failed");
         return result;
@@ -312,6 +314,8 @@ file_string HeavenlyBodies::getStarName(uint8_t body) {
     star.reset();
     star.readAt(body);
 
+    // TODO self-heal (info/verification-and-integrity.md): the state is not checked: a bad record gives a bad name. Check it, then read the name
+    // from another copy and heal this one
     return star.getStarName();
 }
 
@@ -319,6 +323,8 @@ file_string HeavenlyBodies::getSolarName(uint8_t body) {
     solar.reset();
     solar.readAt(body);
 
+    // TODO self-heal (info/verification-and-integrity.md): the state is not checked: a bad record gives a bad name. Check it, then read the name
+    // from another copy and heal this one
     return  solar.getName();
 }
 

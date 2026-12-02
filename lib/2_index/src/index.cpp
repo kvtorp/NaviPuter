@@ -87,7 +87,9 @@ void Index::initialise() {
     header.read();
     vertex0.readAt(0);
 
-    if (header.getState() != RecordState::Synced || vertex0.getState() != RecordState::Synced) {
+    // Another file type, such as an index of an earlier layout, is started over too
+    if (header.getState() != RecordState::Synced || vertex0.getState() != RecordState::Synced ||
+        header.getFileType() != FILE_TYPE_INDEX) {
         LOG_ERROR("ER0205", "Index file did not load cleanly, building it");
         startEmpty();
     }
@@ -287,7 +289,25 @@ void Index::wrapAdd(const lookup_seq &in, uint32_t value) {
         return;
     }
 
+    // A name already present keeps its value, and is not counted again
+    if (vertex.isResult()) {
+        return;
+    }
+
     vertex.setValue(value);
+
+    if (vertex.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0217", "Could not save the value of a vertex");
+        return;
+    }
+
+    // Record first, count second: an add cut short leaves the count short, and the index is rebuilt
+    header.incrementMatchCount();
+
+    if (header.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0218", "Could not increment match count");
+        return;
+    }
 }
 
 
@@ -354,6 +374,10 @@ bool Index::isEmpty() {
 
 uint32_t Index::getVertexCount() {
     return header.getVertexCount();
+}
+
+uint32_t Index::getMatchCount() {
+    return header.getMatchCount();
 }
 
 void Index::autocomplete(file_string *input) {
@@ -505,6 +529,11 @@ void IndexHeader::setFileType() {
 
 void IndexHeader::incrementVertexCount() {
     updateInteger(1, getVertexCount() + 1);
+    save();
+}
+
+void IndexHeader::incrementMatchCount() {
+    updateInteger(5, getMatchCount() + 1);
     save();
 }
 

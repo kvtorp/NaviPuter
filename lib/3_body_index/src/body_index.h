@@ -10,26 +10,31 @@ static const char *INDEX_HEAVENLY_BODY PROGMEM = "/sd/navi/body.idx";
 
 
 /*
- * Number of vertices in a completed body index. An index with fewer is incomplete, and is rebuilt.
- * Taken from the completed index built from the current catalogues (info/body.idx: 348 vertices, 59515 bytes).
- * A change to the catalogues changes this number; file diagnostics log the vertex count of the index on the card.
- */
-constexpr uint32_t BODY_INDEX_MINIMUM_VERTICES = 348;
-
-/*
  * The index of heavenly body names, built from the star and solar system catalogues.
  */
 class BodyIndexFile : public Index {
 public:
     explicit BodyIndexFile(const char *fn) : Index(fn) { }
 
-    // As Index::initialise; an index that cannot be opened, or has fewer vertices than a completed index, is
-    // deleted and rebuilt from the catalogues
+    // As Index::initialise; an index that cannot be opened, or whose count of matches differs from the number of
+    // bodies in the catalogues, is rebuilt from the catalogues
     void initialise() override;
 
+    /*
+     * The number of names a complete index holds: every star of the star catalogue, and every solar system body in
+     * use. A solar catalogue record that cannot be read counts too, as its use is unknown: a damaged catalogue then
+     * shows as an index that does not match, rather than hiding.
+     */
+    uint32_t countCatalogueBodies();
+
 private:
-    void rebuild();
+    void rebuild(uint32_t expectedMatches);
     void wrapRebuild();
+
+    uint32_t countStars();
+    uint32_t wrapCountStars(int fileDescriptor);
+    uint32_t countSolarBodies();
+    uint32_t wrapCountSolarBodies(int fileDescriptor);
 
     bool addStars();
     bool wrapAddStars(int fileDescriptor);
