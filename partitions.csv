@@ -1,4 +1,10 @@
-# Name,   Type, SubType, Offset,  Size,     Flags
-nvs,      data, nvs,     0x9000,  0x5000,
-app0,     app,  factory, 0x10000, 0x700000,
-spiffs,   data, spiffs,  0x710000,0xE0000,
+# The 8 MB flash. Bootloader at 0x0 and this table at 0x8000 come before it.
+# app0: the firmware, 2 MB (1.29 MB used, 2026-12-03); also board_upload.maximum_size in platformio.ini.
+# spiffs: the data, LittleFS: the flash copies of the data files, for a failed SD card. The label stays spiffs,
+#   the default LittleFS looks for; the subtype is spiffs for LittleFS too.
+# coredump: written by the system on a crash, at the end of flash as in Arduino's own tables; 64 KB.
+# Name,   Type, SubType,  Offset,   Size,     Flags
+nvs,      data, nvs,      0x9000,   0x5000,
+app0,     app,  factory,  0x10000,  0x200000,
+spiffs,   data, spiffs,   0x210000, 0x5E0000,
+coredump, data, coredump, 0x7F0000, 0x10000,
