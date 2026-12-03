@@ -16,8 +16,8 @@ It needs skyfield and mpmath (pip install skyfield mpmath), which the Python of 
 The device takes UT1 as UTC (info/timekeeping.md), so the timescale here does too: delta T is set to TT - UTC,
 69.184 s, which makes UT1 equal UTC. Skyfield ignores polar motion, as the device does. The planets are the system
 barycentres, as in the device's ephemeris; for Jupiter and Saturn that differs from the planet by under 0.1".
-Rigil Kentaurus, alpha Centauri A, follows its orbit around the A-B barycentre, from tools/alpha_centauri.py, as the
-pipeline's stars.py makes it for the card.
+Rigil Kentaurus, alpha Centauri A, follows its orbit around the A-B barycentre, by the model in NaviFication
+(navification/models/alpha_centauri.py), the one NaviMeris makes the card's star file with.
 """
 
 import csv
@@ -28,9 +28,9 @@ import mpmath
 from skyfield.api import Loader, Star, wgs84
 from skyfield.data import hipparcos
 
-# From this folder, however Python was started
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from alpha_centauri import rigil_kentaurus  # noqa: E402
+# The shared definitions, the NaviFication submodule, however Python was started
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "NaviFication"))
+from navification.models.alpha_centauri import rigil_kentaurus  # noqa: E402
 
 STARS_OUTPUT = os.path.join("lib", "2_astronomy", "src", "stars_references_test.cpp")
 GEODESY_OUTPUT = os.path.join("lib", "0_geodesy", "src", "geodesy_references_test.cpp")

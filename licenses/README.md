@@ -75,9 +75,9 @@ Papers whose methods or values the code and the data use:
 
 - Kervella, P., Mignard, F., Mérand, A., Thévenin, F. (2016), "Close stellar conjunctions of α Centauri A and B until
   2050", Astronomy & Astrophysics 594, A107. The orbit of α Centauri B around A and the masses, for Rigil Kentaurus
-  (`tools/alpha_centauri.py`).
+  (NaviFication, `navification/models/alpha_centauri.py`).
 - Kervella, P., Thévenin, F., Lovis, C. (2017), "Proxima's orbit around α Centauri", Astronomy & Astrophysics 598, L7.
-  The position, proper motion, parallax and radial velocity of the α Centauri A-B barycentre (`tools/alpha_centauri.py`).
+  The position, proper motion, parallax and radial velocity of the α Centauri A-B barycentre (NaviFication, `navification/models/alpha_centauri.py`).
 - Bennett, G. G. (1982), "The calculation of astronomical refraction in marine navigation", Journal of Navigation 35,
   255-259. The refraction of the sight reduction and of the horizon position (`stars_calc.cpp`).
 - Krüger, L. (1912), "Konforme Abbildung des Erdellipsoids in der Ebene", Veröffentlichung des Königlich Preussischen
