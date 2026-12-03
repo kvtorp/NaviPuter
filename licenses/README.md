@@ -1,6 +1,7 @@
 # Licences and acknowledgements
 
-NaviPuter is built on the work of others. This folder collects the licence of everything that goes into the firmware,
+NaviPuter itself is under the MIT licence, in `LICENSE` at the top of the repository. It is built on the work of
+others. This folder collects the licence of everything that goes into the firmware,
 each as a verbatim text file, and acknowledges the data and tools that the firmware is made with.
 
 Everything in the firmware ships its notice: the licences below ask for the copyright notice, the conditions and the
@@ -48,8 +49,8 @@ Bluetooth, TLS and provisioning although NaviPuter uses no radio. Of M5GFX's bun
 fonts and the PNG, JPEG, QOI and QR code decoders are dropped by the linker; only Font0 stays.
 
 The Arduino core is under the LGPL 2.1, and is linked statically: whoever has the firmware must be able to relink it
-against a changed core. The whole source of NaviPuter is public, so anyone can rebuild it with a changed core, as
-long as NaviPuter's own licence allows them to.
+against a changed core. The whole source of NaviPuter is public, under the MIT licence (`LICENSE`), so anyone can
+rebuild it with a changed core.
 
 ## Installed, not in the firmware
 
