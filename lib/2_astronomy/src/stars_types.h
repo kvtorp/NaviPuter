@@ -2,6 +2,7 @@
 #define NAVIPUTER_STARS_TYPES_H
 #include <Arduino.h>
 #include <basic_types.h>
+#include <file_formats_types.h>
 
 // The definitions header of astronomy: constants, types and constexpr only, see info/layering.md
 
@@ -30,7 +31,8 @@ constexpr uint8_t SOLAR_INDEX(const uint8_t id) { return IS_SOLAR(id) ? id : SOL
 
 static constexpr uint32_t J2000 = 2451545; // Julian days until 2000-01-01 12:00:00 UTC
 constexpr double LIGHTSPEED = 299792.458; // km/s
-constexpr int CHEBYSHEV_DEGREE = 7; // Remember that a degree-N polynomial needs N+1 coefficients
+// The degree of the ephemeris' Chebyshev series, from the coefficients per axis its file holds (NaviFication)
+constexpr int CHEBYSHEV_DEGREE = SOLAR_EPHEMERIS_COEFFICIENTS - 1;
 constexpr double EARTH_ROTATION_RATE = 7.292115146706979e-5; // rad/s, rate of the Earth Rotation Angle (IERS 2010)
 constexpr double STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT = 0.17;
 

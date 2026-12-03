@@ -187,6 +187,19 @@ protected:
 };
 
 
+/*
+ * The layouts above are handwritten; the sizes are defined in NaviFication (file_formats_types.h, generated). A
+ * definition that changes a size fails the build here, until the layout is brought into line.
+ */
+static_assert(StarCatalogueHeader::bufferLength == STAR_CATALOGUE_HEADER_SIZE, "Star catalogue header differs from NaviFication");
+static_assert(StarCatalogueRecord::bufferLength == STAR_CATALOGUE_RECORD_SIZE, "Star catalogue record differs from NaviFication");
+static_assert(StarPositionsHeader::bufferLength == STAR_POSITIONS_HEADER_SIZE, "Star positions header differs from NaviFication");
+static_assert(StarPositionsRecord::bufferLength == STAR_POSITIONS_RECORD_SIZE, "Star positions record differs from NaviFication");
+static_assert(SolarCatalogHeader::bufferLength == SOLAR_CATALOGUE_HEADER_SIZE, "Solar catalogue header differs from NaviFication");
+static_assert(SolarCatalogBody::bufferLength == SOLAR_CATALOGUE_RECORD_SIZE, "Solar catalogue record differs from NaviFication");
+static_assert(PlanetsHeader::bufferLength == SOLAR_EPHEMERIS_HEADER_SIZE, "Planets header differs from NaviFication");
+static_assert(PlanetsRecord::bufferLength == SOLAR_EPHEMERIS_RECORD_SIZE, "Planets record differs from NaviFication");
+
 class SolarSystemEphemeris {
 public:
     SolarSystemEphemeris();

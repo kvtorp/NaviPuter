@@ -87,7 +87,15 @@ def compile_erfa(gcc):
     return objects
 
 
+def generate_file_formats():
+    """The headers generated from the NaviFication definitions, as the PlatformIO build makes them first."""
+    generated = subprocess.run([sys.executable, os.path.join(PROJECT, "tools", "generate_file_formats.py")])
+    if generated.returncode != 0:
+        sys.exit(2)
+
+
 def build(compiler, card_copy):
+    generate_file_formats()
     gcc = os.path.join(os.path.dirname(compiler), "gcc.exe" if compiler.endswith(".exe") else "gcc")
     gcc = gcc if os.path.exists(gcc) else shutil.which("gcc")
     erfa_objects = compile_erfa(gcc)
