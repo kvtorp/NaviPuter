@@ -3,15 +3,24 @@ Checks the header layering, see info/layering.md. Run by PlatformIO before every
 platformio.ini), and fails the build on a violation. Can also be run on its own: python tools/check_layers.py
 
 Every library in lib/ is named <layer>_<name>, and its headers are in that layer.
-- A header may include headers from lower layers, and the definitions headers of its own layer.
+- A header may include headers from lower layers, and the foundational headers of its own layer.
 - A source file may include headers from its own layer and lower layers.
 - src/ is above every layer, and may include anything.
 - A header that is not in lib/ is external (Arduino, M5, the standard library) and may be included anywhere.
 - Quotes are for a header of the same library only, angle brackets for every other.
 
-A definitions header is named *_types.h, at most one per library. It includes lower layers only, and holds only what
-compiles away: #define, constexpr (values and functions), typedef (function signatures too), plain struct and enum
-data, static_assert. No classes, templates, extern variables, function prototypes, or other function bodies.
+A foundational header is one every header of its layer may include. It includes lower layers only, nothing of its own
+layer, and has no source of its own (no source file of the same name in its library). Every include path therefore
+goes down, at the latest after one step sideways into a foundational header. There are two kinds:
+- a definitions header, named *_types.h, at most one per library, which holds only what compiles away: #define,
+  constexpr (values and functions), typedef (function signatures too), plain struct and enum data, static_assert. No
+  classes, templates, extern variables, function prototypes, or other function bodies;
+- a header listed in FOUNDATIONAL, which may hold code: the logging macros, the record layouts generated from
+  NaviFication.
+
+Include cycles are looked for as well, among all the headers checked, and reported with the includes that close them.
+The layering rules out cycles, so a cycle found means a gap in the rules; the compiler would only report a type that
+is missing behind an include guard.
 
 Test sources (*_test.cpp) live with the code they test, and may include anything, higher layers too. Test headers
 (*_test.h) keep to the rules: a source cannot close an include cycle, a header can.
@@ -24,6 +33,12 @@ import re
 import sys
 
 VENDORED = {"0_erfa"}
+
+# Foundational headers, as they are included: what everything of their layer builds on, see info/layering.md
+FOUNDATIONAL = {
+    "logging.h",  # 0_foundation: LOG_STATUS and LOG_ERROR, macros only
+    "file_formats.h",  # 1_file_formats: the record layouts, generated from NaviFication, never edited
+}
 
 HEADER_EXTENSIONS = (".h", ".hpp")
 SOURCE_EXTENSIONS = (".c", ".cpp")
@@ -54,6 +69,10 @@ class Library:
 
 def is_definitions(path):
     return os.path.basename(path).endswith(DEFINITIONS_SUFFIX)
+
+
+def is_foundational(key):
+    return key in FOUNDATIONAL or is_definitions(key)
 
 
 def is_test_source(path):
@@ -179,6 +198,18 @@ def check(project_dir):
                 report(path, 0, "%s has more than one definitions header (*%s), the first is %s" %
                        (library.name, DEFINITIONS_SUFFIX, os.path.basename(definitions[0])))
 
+    for key in sorted(FOUNDATIONAL):
+        if key not in headers:
+            errors.append("tools/check_layers.py:0: error: foundational header '%s' is in no library" % key)
+
+    for key, owner in sorted(headers.items()):
+        if owner.name in VENDORED or not is_foundational(key):
+            continue
+        stem = os.path.splitext(os.path.basename(key))[0]
+        for path in project_files(owner.path):
+            if path.endswith(SOURCE_EXTENSIONS) and os.path.splitext(os.path.basename(path))[0] == stem:
+                report(path, 0, "'%s' is foundational, and must be header-only: no source of its own" % key)
+
     # Files to check, with their library; None for src/, above every layer
     checked = []
     for library in libraries:
@@ -187,10 +218,14 @@ def check(project_dir):
     checked += [(path, None) for path in project_files(os.path.join(project_dir, "src"))]
 
     include_count = 0
+    graph = {}  # Header, as it is included, to the project headers it includes, with the line of each
     for path, library in checked:
         with open(path, encoding="utf-8", errors="replace") as f:
             text = without_comments(f.read())
         is_header = path.endswith(HEADER_EXTENSIONS)
+        key = os.path.relpath(path, library.include_root).replace(os.sep, "/") if library is not None else None
+        foundational = library is not None and is_header and is_foundational(key)
+        edges = graph.setdefault(key, []) if library is not None and is_header else None
 
         if library is not None and is_definitions(path):
             for line, message in definitions_violations(text):
@@ -205,6 +240,8 @@ def check(project_dir):
             if owner is None:
                 continue  # External
             include_count += 1
+            if edges is not None:
+                edges.append((included, line))
 
             if library is None or is_test_source(path):
                 continue  # src/ and test sources may include anything
@@ -222,17 +259,52 @@ def check(project_dir):
 
             if owner.layer < library.layer:
                 continue
-            if owner.layer == library.layer and is_definitions(included) and not is_definitions(path):
-                continue  # The definitions header of the own layer
+            if owner.layer == library.layer and is_foundational(included) and not foundational:
+                continue  # A foundational header of the own layer
 
-            if is_definitions(path):
-                rule = "a definitions header may only include lower layers"
+            if foundational:
+                rule = "a foundational header may only include lower layers"
             else:
-                rule = "a header may only include lower layers, and the definitions headers of its own"
+                rule = "a header may only include lower layers, and the foundational headers of its own"
             report(path, line, "header in layer %d includes '%s' from %s (layer %d): %s" %
                    (library.layer, included, owner.name, owner.layer, rule))
 
+    for cycle in include_cycles(graph):
+        steps = " -> ".join(key for key, _ in cycle) + " -> " + cycle[0][0]
+        for key, line in cycle:
+            owner = headers[key]
+            report(os.path.join(owner.include_root, key), line, "include cycle: %s" % steps)
+
     return errors, len(checked), include_count
+
+
+def include_cycles(graph):
+    """The include cycles among the headers, at least one through every tangle, each once, as
+    [(header, line of its include of the next one), ...]."""
+    cycles = {}
+    state = {}  # Header to "open" while on the path, "done" when all it reaches is explored
+    path = []
+
+    def visit(key):
+        state[key] = "open"
+        for included, line in graph.get(key, []):
+            path.append((key, line))
+            if state.get(included) == "open":
+                start = next(n for n, (k, _) in enumerate(path) if k == included)
+                cycle = path[start:]
+                first = min(range(len(cycle)), key=lambda n: cycle[n][0])
+                cycle = cycle[first:] + cycle[:first]
+                cycles.setdefault(tuple(k for k, _ in cycle), cycle)
+            elif included not in state:
+                visit(included)
+            path.pop()
+        state[key] = "done"
+
+    for key in sorted(graph):
+        if key not in state:
+            visit(key)
+
+    return [cycles[name] for name in sorted(cycles)]
 
 
 def main(project_dir):

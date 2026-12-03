@@ -1,23 +1,19 @@
 """
-Generates two headers in lib/1_records from the NaviFication definitions, the git submodule in NaviFication/: the
-file type ids of every file, and a layout class for each header and record of the shared files. Run by PlatformIO
-before every build (extra_scripts in platformio.ini), before the layer check, and by tools/pc_selftest.py. Can also be
-run on its own: python tools/generate_file_formats.py
+Generates two headers from the NaviFication definitions, the git submodule in NaviFication/: the file type ids of
+every file, and a layout class for each header and record of the shared files. Run by PlatformIO before every build
+(extra_scripts in platformio.ini), before the layer check, and by tools/pc_selftest.py. Can also be run on its own:
+python tools/generate_file_formats.py
 
-The headers are generated, and not kept in git: change the definitions in NaviFication, never the headers. They sit
-in lib/1_records, next to the record machinery they build on, so that every layer above can include them. A file is
+The headers are generated, and not kept in git: change the definitions in NaviFication, never the headers. A file is
 written only when its text changes, so an unchanged definition costs no rebuild.
 
-- file_formats_types.h, the library's definitions header, included by records.h: FILE_TYPE_<NAME> for every active
-  file type, the size of each header and record, and each format's constants.
-- file_formats.h, NOT YET WRITTEN (LAYOUT_CLASSES): <Format>HeaderLayout and <Format>RecordLayout, on HeaderRecord and
-  LineRecord. Each field has a named getter, and a record's getIndex() comes from its index rule; a field removed or
-  renamed in the definitions removes its getter, and the code that used it stops compiling. The behaviour would stay
-  handwritten, in classes built on the layouts (lib/2_astronomy/src/ephemeris_files.h).
-  Held back because the layering has no place for it yet: in lib/1_records it may not include records.h (a header
-  includes only its own library's definitions header), and in a layer 2 library the astronomy headers may not include
-  it. Where it goes is a decision about the layers; until then the handwritten layouts in ephemeris_files.h are tied
-  to the definitions by static_asserts on their sizes.
+- lib/0_records/src/file_formats_types.h, the definitions header of the record machinery, included by records.h:
+  FILE_TYPE_<NAME> for every active file type, the size of each header and record, and each format's constants.
+- lib/1_file_formats/src/file_formats.h, a foundational header (info/layering.md): <Format>HeaderLayout and
+  <Format>RecordLayout, on HeaderRecord and LineRecord. Each field has a named getter, and a record's getIndex() comes
+  from its index rule. A field removed or renamed in the definitions removes its getter, and the code that used it
+  stops compiling. The behaviour stays handwritten, in classes built on the layouts (lib/2_astronomy/src/
+  ephemeris_files.h).
 Only the Python standard library is used, and the loader of NaviFication.
 """
 
@@ -25,13 +21,11 @@ import os
 import sys
 
 SUBMODULE = "NaviFication"
-OUTPUT = os.path.join("lib", "1_records", "src")
+TYPES_HEADER = os.path.join("lib", "0_records", "src", "file_formats_types.h")
+CLASSES_HEADER = os.path.join("lib", "1_file_formats", "src", "file_formats.h")
 
 CPP_TYPES = {"u8": "uint8_t", "u16": "uint16_t", "u24": "uint32_t", "u32": "uint32_t", "i8": "int8_t",
              "i16": "int16_t", "i32": "int32_t", "f32": "float", "f64": "double"}
-
-# The layout classes, file_formats.h: held back until the layering has a place for them (see above)
-LAYOUT_CLASSES = False
 
 # The length getString reads, FILE_STRING_LENGTH in basic_types.h
 FILE_STRING_LENGTH = 16
@@ -187,7 +181,8 @@ def types_header(definitions):
 
 def classes_header(definitions):
     lines = heading(definitions.revision)
-    lines += ["#ifndef NAVIPUTER_FILE_FORMATS_H", "#define NAVIPUTER_FILE_FORMATS_H", '#include "records.h"', '#include "file_formats_types.h"', ""]
+    lines += ["#ifndef NAVIPUTER_FILE_FORMATS_H", "#define NAVIPUTER_FILE_FORMATS_H", '#include <records.h>',
+              '#include <file_formats_types.h>', ""]
 
     for file_format in definitions.formats.values():
         lines += format_classes(file_format)
@@ -221,19 +216,20 @@ def main(project):
     try:
         from navification.load import DefinitionError, load
         definitions = load(definitions_root)
-        files = {"file_formats_types.h": types_header(definitions)}
-
-        if LAYOUT_CLASSES:
-            files["file_formats.h"] = classes_header(definitions)
+        files = {TYPES_HEADER: types_header(definitions), CLASSES_HEADER: classes_header(definitions)}
     except (DefinitionError, GenerationError) as error:
         print(f"File formats: {error}")
         return False
     finally:
         sys.path.remove(definitions_root)
 
-    output = os.path.join(project, OUTPUT)
-    os.makedirs(output, exist_ok=True)
-    written = [name for name, text in files.items() if write_if_changed(os.path.join(output, name), text)]
+    written = []
+
+    for relative, text in files.items():
+        path = os.path.join(project, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if write_if_changed(path, text):
+            written.append(os.path.basename(relative))
 
     print(f"File formats: {len(definitions.file_types)} file types, {len(definitions.formats)} formats from "
           f"NaviFication {definitions.revision or '(no commit)'}; "

@@ -43,7 +43,7 @@ float PlanetsRecord::getXCoefficient(const int order) const {
         return 0;
     }
 
-    return getFloat(3 + order * sizeof(float));
+    return getCoefficient(0, order);
 }
 
 
@@ -52,7 +52,7 @@ float PlanetsRecord::getYCoefficient(const int order) const {
         return 0;
     }
 
-    return getFloat(3 + (8 + order) * sizeof(float));
+    return getCoefficient(1, order);
 }
 
 
@@ -61,7 +61,7 @@ float PlanetsRecord::getZCoefficient(const int order) const {
         return 0;
     }
 
-    return getFloat(3 + (16 + order) * sizeof(float));
+    return getCoefficient(2, order);
 }
 
 

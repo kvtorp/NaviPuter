@@ -1,29 +1,43 @@
 # Header layering
 
-Status: built 2026-11-30, third pass 2026-12-01, enforced by `tools/check_layers.py` before every build.
+Status: built 2026-11-30, third pass 2026-12-01, foundational headers and the cycle check 2026-12-03, enforced by `tools/check_layers.py` before every build.
 
 ## The rule
 
 - Every library is in one layer, and is named `lib/<layer>_<name>` so that the layer is in plain sight.
-- A **header** may include headers from lower layers, any lower layer, and the definitions headers of its own layer.
+- A **header** may include headers from lower layers, any lower layer, and the foundational headers of its own layer.
 - A **source file** may include headers from its own layer and lower layers.
 - `src/` is above every layer.
 - External code is below layer 0: the Arduino core, M5, the standard library and Regexp. Any layer may include it. ERFA is vendored as `0_erfa`; its insides are not checked.
 - Quotes are for a header of the same library, angle brackets for every other.
 - Test sources (`*_test.cpp`) are exempt from the include rules, see [Test code](#test-code).
 
-### Definitions headers
+### Foundational headers
 
-Each library may have one **definitions header**, named `*_types.h`, which the headers of its layer may include. It is the half-step under the layer. It includes lower layers only, and holds only what compiles away:
+A **foundational header** is one that every header of its layer may include. Two conditions make it one, and the check holds it to both:
+- it includes lower layers only, nothing of its own layer;
+- it has no source of its own: no source file of the same name in its library.
 
-- allowed: `#define`, `constexpr` values and functions, `typedef` (function signatures too), plain `struct` and `enum` data with default values, `static_assert`;
-- not allowed: classes, templates, `extern` variables, function prototypes backed by code elsewhere, other function bodies.
+Within a layer, a header is therefore foundational or ordinary, nothing in between. Foundational headers come in two kinds:
 
-There are two today: `basic_types.h` for layer 0 and `stars_types.h` for astronomy.
+- **Definitions headers**, named `*_types.h`, at most one per library, known by their name. They hold only what compiles away:
+  - allowed: `#define`, `constexpr` values and functions, `typedef` (function signatures too), plain `struct` and `enum` data with default values, `static_assert`;
+  - not allowed: classes, templates, `extern` variables, function prototypes backed by code elsewhere, other function bodies.
+
+  There are three: `basic_types.h` and `file_formats_types.h` (generated) in layer 0, and `stars_types.h` in astronomy.
+- **Listed headers**, named in `FOUNDATIONAL` in `tools/check_layers.py`, which may hold code:
+  - `logging.h` in layer 0: `LOG_STATUS` and `LOG_ERROR`, macros only. Logging is as fundamental as the basic types. As an ordinary layer-0 header it kept the record machinery out of layer 0, since `records.h` logs.
+  - `file_formats.h` in layer 1 (`1_file_formats`): the layouts of the files the NaviMeris pipeline makes, generated from the NaviFication definitions before every build and never edited. Seen from this project it is a constant, as fixed as the definitions it comes from, and it includes nothing but layer 0.
+
+Why not a layer of its own for the generated layouts? The layering is a safety rule: it makes plain to the sleepy programmer that a layer-3 header has no business in a layer-2 one. The generated layouts are a safety measure as well, keeping the producers and the consumers of a file in step. Two safety measures should not make the layout explode: a layer for one generated header would follow the rule for its own sake, and only raise questions among readers.
+
+The list is short on purpose. A header earns its place by being what its layer stands on, not by being convenient to include. If a foundational header ever needs another header of its own layer, it is no longer foundational: split the library, or give it a layer, rather than stacking ranks.
 
 ### Why it holds
 
-A header includes only lower layers, or a definitions header that itself includes only lower layers. Every include path therefore goes down, at the latest after one step sideways into a definitions header, so a cycle cannot form. That rules out the failure that circular includes cause, where an include guard hides a type and the build fails.
+A header includes only lower layers, or a foundational header that itself includes only lower layers. Every include path therefore goes down, at the latest after one step sideways into a foundational header, so a cycle cannot form.
+
+The check also looks for include cycles directly, among all the headers it checks, and names each one with the includes that close it. The layering rules them out, so a cycle found means a gap in the rules or in the check; without it, the compiler would only report a type missing behind an include guard, far from the cause. That rules out the failure that circular includes cause, where an include guard hides a type and the build fails.
 
 In the diagrams below, arrows run from the header that is used to the file that uses it.
 
@@ -38,7 +52,7 @@ The first layout was 5 layers high, while the exploded ideal was 3. The second p
 - `screen.h` still included `geodesy.h`, but used nothing from it after the position types moved to `basic_types.h`.
 - The wizards were grouped by kind. Navigation wizards, astronomy settings, the clock and generic bases shared `wizards.h`, next to the menu tree that needs everything. Grouped by concern, they sit at layer 2, and the menu library is the menu tree alone.
 
-The layers are now as low as the exploded ideal: 3 high, with widths of 3, 2, 5 and 5 after the third pass.
+The layers are now as low as the exploded ideal: 3 high, with widths of 3, 2, 5 and 5 after the third pass, and 4, 2, 5 and 5 since the records moved to layer 0.
 
 The yardstick is for maturation passes, not a brake while features are built. A better structure takes precedence over a low cake: the cake may grow while a feature takes shape, and a later maturation pass brings it down again.
 
@@ -51,7 +65,7 @@ flowchart TD
             bt["basic_types.h (definitions)<br/>Vector3D, position_coords, position_p, ..."]
             vector["vector.h<br/>arithmetic on Vector3D"]
             ang["angles.h<br/>degrees, radians, RA and Dec, angle text"]
-            log[logging.h]
+            log["logging.h (foundational)"]
             stl["self_test.h<br/>checks, PASS and FAIL lines on Serial"]
         end
         subgraph l0g[0_geodesy]
@@ -60,10 +74,14 @@ flowchart TD
         subgraph l0e[0_erfa]
             erfa[erfa.h]
         end
+        subgraph l0r[0_records]
+            fft["file_formats_types.h (definitions, generated)<br/>FILE_TYPE_*, header and record sizes"]
+            rec["records.h<br/>FileRecord, HeaderRecord, LineRecord,<br/>UbxChecksum, working file paths"]
+        end
     end
-    subgraph L1[layer 1: files and screen]
-        subgraph l1r[1_records]
-            rec["records.h<br/>FileRecord, HeaderRecord, LineRecord,<br/>UbxChecksum, file types, working file paths"]
+    subgraph L1[layer 1: file formats and screen]
+        subgraph l1f[1_file_formats]
+            ff["file_formats.h (foundational, generated)<br/>the layouts of the pipeline's files"]
         end
         subgraph l1s[1_screen]
             scr["screen.h<br/>pages, screen, keyboard, inputs,<br/>wizard bases, text parsers"]
@@ -124,9 +142,13 @@ flowchart TD
     rec --> pers
     bt --> clock
     rec --> idx
+    fft --> rec
+    rec --> ff
+    fft --> ff
+    fft --> st
     bt --> st
     st --> eph
-    rec --> eph
+    ff --> eph
     st --> obs
     rec --> obs
     st --> res
@@ -150,7 +172,7 @@ flowchart TD
     L3 --> main
 ```
 
-Within a layer, only definitions headers are included by headers: `vector.h` and `angles.h` include `basic_types.h`, and the astronomy headers, `astro_logging.h` among them, include `stars_types.h`. Beyond that, only source files use their siblings:
+Within a layer, only foundational headers are included by headers: `vector.h` and `angles.h` include `basic_types.h`, `records.h` includes `basic_types.h`, `logging.h` and `file_formats_types.h`, and the astronomy headers, `astro_logging.h` among them, include `stars_types.h`. Beyond that, only source files use their siblings:
 - `stars_fix.cpp` uses `stars_calc.h` and the three file headers;
 - `stars_calc.cpp` uses `ephemeris_files.h`;
 - `stars_horizon.cpp` uses `stars_calc.h`;
@@ -182,6 +204,9 @@ Reference values computed outside the device are generated by `tools/make_test_r
 | `position_coords`, `position_p` | stay in `basic_types.h` | | Plain data, now that `Vector3D` is defined there |
 | `geodesy.h/.cpp` | `basic_types` | `0_geodesy` | Its header only needs `basic_types.h` |
 | `FileRecord`, `HeaderRecord`, `LineRecord`, `UbxChecksum`, `FILE_TYPE_*`, `checksum.cpp` | `persistence.h` | `1_records/records.h` | The index, the persistence record and the astronomy files all build on it; it needs no geodesy |
+| `records.h`, `checksum.cpp`, `working_files.cpp` | `1_records` | `0_records` | The persistence framework is foundation. Only `logging.h` held it in layer 1, until logging became a foundational header (2026-12-03) |
+| `FILE_TYPE_*`, the header and record sizes | `records.h` | `0_records/file_formats_types.h`, generated | One registry for both projects, in NaviFication |
+| The layouts of the pipeline's files | `ephemeris_files.h`, handwritten | `1_file_formats/file_formats.h`, generated | A field removed from the definitions breaks the code that used it; `ephemeris_files.h` keeps the behaviour |
 | `screen.h/.cpp` | `screen` | `1_screen` | Needs only foundation |
 | `WizardBase`, `PointWizard`, `ScalarWizard` | `menu/wizards` | `1_screen` | UI framework, next to the inputs they are built from |
 | `PersistenceRecord`, `save_persistence` | `persistence` | `2_persistence` | |
