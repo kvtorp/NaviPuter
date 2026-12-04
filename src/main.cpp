@@ -5,7 +5,8 @@
 #include <SD.h>
 #include <WiFi.h>
 #include <M5GFX.h>
-#include <FFat.h>
+#include <LittleFS.h>
+#include <esp_partition.h>
 #include <screen.h>
 #include <menus.h>
 
@@ -19,7 +20,75 @@
 #define SD_SPI_MOSI_PIN 14
 #define SD_SPI_CS_PIN 12
 
+// The flash data partition (partitions.csv), in LittleFS, mounted at /flash: the flash copies of the data files, the
+// ones that survive losing the card (info/file-hardening.md)
+#define FLASH_PARTITION "spiffs"
+#define FLASH_BASE_PATH "/flash"
+#define FLASH_MAX_OPEN_FILES 10
+
+// LittleFS keeps its superblock in its first two blocks; a partition never written holds only erased bytes there
+#define FLASH_SUPERBLOCK_BYTES (2 * 4096)
+
 M5Canvas canvas(&M5Cardputer.Display);
+
+/*
+ * True when the partition holds only erased bytes where LittleFS keeps its superblock: never written, so nothing can be
+ * lost by formatting it. False when it holds anything, or cannot be read.
+ */
+static bool flash_never_written(const esp_partition_t *partition) {
+    uint8_t block[256];
+
+    for (size_t offset = 0; offset < FLASH_SUPERBLOCK_BYTES; offset += sizeof(block)) {
+        const esp_err_t readResult = esp_partition_read(partition, offset, block, sizeof(block));
+        if (readResult != ESP_OK) {
+            return false;
+        }
+
+        for (const uint8_t byte : block) {
+            if (byte != 0xFF) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+/*
+ * Mounts the flash data partition at /flash. A partition never written, as on a new device, is formatted first. One
+ * that holds data and does not mount is left as it is, and reported: formatting it would destroy what a repair might
+ * still recover, and that is the navigator's decision, not the boot's.
+ */
+static bool mount_flash() {
+    const bool flashMounted = LittleFS.begin(false, FLASH_BASE_PATH, FLASH_MAX_OPEN_FILES, FLASH_PARTITION);
+    if (flashMounted) {
+        LOG_STATUS("Flash mounted at %s, %u of %u bytes used", FLASH_BASE_PATH, (unsigned) LittleFS.usedBytes(),
+                   (unsigned) LittleFS.totalBytes());
+        return true;
+    }
+
+    const esp_partition_t *partition =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, FLASH_PARTITION);
+    if (partition == nullptr) {
+        LOG_ERROR("ER0711", "No flash data partition labelled %s", FLASH_PARTITION);
+        return false;
+    }
+
+    if (!flash_never_written(partition)) {
+        LOG_ERROR("ER0712", "Flash data partition does not mount, and holds data: left as it is");
+        return false;
+    }
+
+    LOG_STATUS("Flash data partition never written: formatting");
+    const bool flashFormatted = LittleFS.begin(true, FLASH_BASE_PATH, FLASH_MAX_OPEN_FILES, FLASH_PARTITION);
+    if (!flashFormatted) {
+        LOG_ERROR("ER0713", "Flash data partition could not be formatted and mounted");
+        return false;
+    }
+
+    LOG_STATUS("Flash formatted and mounted at %s, %u bytes", FLASH_BASE_PATH, (unsigned) LittleFS.totalBytes());
+    return true;
+}
 
 void setup() {
     auto cfg = M5.config();
@@ -35,6 +104,7 @@ void setup() {
     if (!cardMounted) {
         LOG_ERROR("ER0710", "Card failed, or not present");
     }
+    mount_flash();
     LOG_STATUS("Starting init");
     setup_persistence();
     load_now();
