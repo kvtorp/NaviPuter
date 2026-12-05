@@ -1,5 +1,6 @@
 #include "records.h"
 #include <sys/stat.h>
+#include <fcntl.h>
 
 static bool selfTestFiles = false;
 static bool testDataCopies = false;
@@ -97,5 +98,16 @@ bool data_copy_path(const uint8_t copy, const char *file, char *path, const size
         return false;
     }
 
+    return true;
+}
+
+bool file_exists(const char *path) {
+    const int fileDescriptor = open(path, O_RDONLY);
+
+    if (fileDescriptor < 0) {
+        return false;
+    }
+
+    close(fileDescriptor);
     return true;
 }

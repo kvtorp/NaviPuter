@@ -92,17 +92,130 @@ void test_almanac(self_test_t *test) {
 
 // ************** File diagnostics
 
+/*
+ * Joins: what the file check adds for the data files whose records follow each other in time, to find a record that is
+ * sound and at its own index but holds another day or year. The bounds of NaviFication (generation.toml, checks).
+ */
+
+// No joins to check: the catalogues and the device's own files
+struct NoJoins {
+    uint32_t broken = 0;
+
+    template<typename R>
+    void check(const char *label, const R &record) { }
+};
+
+// Each day of a body's series begins where the day before ends, t = -1 against t = +1, within twice the series'
+// accuracy: both ends are on the kernel within it. No body moves less than 5e-4 of its distance in a day
+class PlanetJoins {
+public:
+    uint32_t broken = 0;
+
+    void check(const char *label, const PlanetsRecord &record) {
+        double begin[3];
+        double end[3];
+
+        for (int axis = 0; axis < 3; axis++) {
+            begin[axis] = 0;
+            end[axis] = 0;
+
+            for (int order = 0; order <= CHEBYSHEV_DEGREE; order++) {
+                const double coefficient = record.getCoefficient(axis, order);
+                begin[axis] += order % 2 == 0 ? coefficient : -coefficient;
+                end[axis] += coefficient;
+            }
+        }
+
+        const bool follows = record.getBodyIndex() == previousBody && record.getDayOffset() == previousDay + 1;
+
+        if (follows) {
+            const double gap = distance(begin, previousEnd) / length(previousEnd);
+
+            if (gap > 2 * CHECK_SERIES_ACCURACY) {
+                LOG_ERROR("ER0536", "%s: body %u, day %u begins %.1e of its distance from where the day before ends, "
+                          "more than %.0e", label, (unsigned) record.getBodyIndex(), (unsigned) record.getDayOffset(),
+                          gap, 2 * CHECK_SERIES_ACCURACY);
+                broken++;
+            }
+        }
+
+        previousBody = record.getBodyIndex();
+        previousDay = record.getDayOffset();
+        memcpy(previousEnd, end, sizeof(end));
+    }
+
+private:
+    int previousBody = -1;
+    int previousDay = -1;
+    double previousEnd[3] = {};
+
+    static double length(const double *v) {
+        return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    }
+
+    static double distance(const double *a, const double *b) {
+        const double d[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+        return length(d);
+    }
+};
+
+// The fourth difference of five years of a star's direction, which cancels its slow curvature and leaves the rounding:
+// a year out of place shows in it up to six times over
+class StarSmoothness {
+public:
+    uint32_t broken = 0;
+
+    void check(const char *label, const StarPositionsRecord &record) {
+        const bool sameStar = record.getStarIndex() == star;
+
+        star = record.getStarIndex();
+        years = sameStar ? years + 1 : 1;
+
+        // The last five years, the newest last
+        memmove(directions[0], directions[1], sizeof(directions) - sizeof(directions[0]));
+        directions[4][0] = record.getX();
+        directions[4][1] = record.getY();
+        directions[4][2] = record.getZ();
+
+        if (years < 5) {
+            return;
+        }
+
+        double fourth[3];
+
+        for (int axis = 0; axis < 3; axis++) {
+            fourth[axis] = directions[0][axis] - 4 * directions[1][axis] + 6 * directions[2][axis] -
+                           4 * directions[3][axis] + directions[4][axis];
+        }
+
+        const double arcseconds = sqrt(fourth[0] * fourth[0] + fourth[1] * fourth[1] + fourth[2] * fourth[2]) *
+                                  RAD_TO_DEG * 3600;
+
+        if (arcseconds > CHECK_STAR_SMOOTHNESS) {
+            LOG_ERROR("ER0537", "%s: star %u, years %u to %u not smooth, fourth difference %.3f\", more than %.1f\"",
+                      label, (unsigned) star, (unsigned) record.getYearIndex() - 4, (unsigned) record.getYearIndex(),
+                      arcseconds, CHECK_STAR_SMOOTHNESS);
+            broken++;
+        }
+    }
+
+private:
+    int star = -1;
+    uint32_t years = 0;
+    double directions[5][3] = {};
+};
+
 typedef enum {
     FILE_CHECK_OK,
     FILE_CHECK_ABSENT,  // Not present, and allowed to be
     FILE_CHECK_BAD
 } file_check_t;
 
-// Header, file type and every line of an open file, and its length when recordSize is given; the file must be closed
-// by the caller
-template<typename H, typename R, typename C>
+// Header, file type and every line of an open file, its length when recordSize is given, and the joins of the lines;
+// the file must be closed by the caller
+template<typename H, typename R, typename C, typename J>
 static file_check_t wrap_check_file(const char *label, const int fileDescriptor, const uint8_t fileType, H &header,
-                                    R &record, C lineCount, const size_t recordSize) {
+                                    R &record, C lineCount, const size_t recordSize, J &joins) {
     if (header.getState() != RecordState::Synced) {
         LOG_ERROR("ER0510", "%s: header could not be read", label);
         return FILE_CHECK_BAD;
@@ -133,17 +246,26 @@ static file_check_t wrap_check_file(const char *label, const int fileDescriptor,
             LOG_ERROR("ER0512", "%s: line %lu of %lu could not be read", label, (unsigned long) line, (unsigned long) lines);
             return FILE_CHECK_BAD;
         }
+
+        joins.check(label, record);
+    }
+
+    if (joins.broken > 0) {
+        LOG_ERROR("ER0538", "%s: every line sound, but %lu do not follow the line before", label,
+                  (unsigned long) joins.broken);
+        return FILE_CHECK_BAD;
     }
 
     LOG_STATUS("%s: OK, %lu lines checked in %lu us", label, (unsigned long) lines, micros() - start);
     return FILE_CHECK_OK;
 }
 
-// lineCount gives the number of lines from the header. recordSize, for a data file, checks its length as well
-template<typename H, typename R, typename C>
+// lineCount gives the number of lines from the header. recordSize, for a data file, checks its length as well, and
+// joins how its lines follow each other
+template<typename H, typename R, typename C, typename J>
 static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
-                               H &header, R &record, C lineCount, const size_t recordSize = 0) {
-    const bool present = access(path, F_OK) == 0;
+                               H &header, R &record, C lineCount, const size_t recordSize, J &joins) {
+    const bool present = file_exists(path);
 
     if (!present && optional) {
         LOG_STATUS("%s: absent", label);
@@ -167,10 +289,19 @@ static file_check_t check_file(const char *label, const char *path, const uint8_
     header.reset();
     header.read();
 
-    const file_check_t result = wrap_check_file(label, fileDescriptor, fileType, header, record, lineCount, recordSize);
+    const file_check_t result = wrap_check_file(label, fileDescriptor, fileType, header, record, lineCount, recordSize,
+                                                joins);
 
     close(fileDescriptor);
     return result;
+}
+
+template<typename H, typename R, typename C>
+static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
+                               H &header, R &record, C lineCount) {
+    NoJoins joins;
+
+    return check_file(label, path, fileType, optional, header, record, lineCount, 0, joins);
 }
 
 // The count of matches that decides a body index rebuild at startup, reported here as well: the index must hold one
@@ -220,8 +351,9 @@ static void tally(file_check_counts_t &counts, const file_check_t result, const 
     counts.workingBad += result == FILE_CHECK_BAD && working ? 1 : 0;
 }
 
-// Every copy of a data file, each on its own: present, header, file type, length, and every line sound at its index
-template<typename H, typename R, typename C>
+// Every copy of a data file, each on its own: present, header, file type, length, every line sound at its index, and
+// the lines following each other (J, as PlanetJoins)
+template<typename J, typename H, typename R, typename C>
 static void check_data_file(file_check_counts_t &counts, const char *label, const char *file, const uint8_t fileType,
                             H &header, R &record, C lineCount) {
     char folder[DATA_PATH_LENGTH];
@@ -233,8 +365,9 @@ static void check_data_file(file_check_counts_t &counts, const char *label, cons
                               data_copy_path(copy, file, path, sizeof(path));
         snprintf(name, sizeof(name), "%s in %s", label, pathMade ? folder : "?");
 
+        J joins;
         const file_check_t result = pathMade
-            ? check_file(name, path, fileType, false, header, record, lineCount, R::bufferLength)
+            ? check_file(name, path, fileType, false, header, record, lineCount, R::bufferLength, joins)
             : FILE_CHECK_BAD;
 
         tally(counts, result, false);
@@ -247,13 +380,13 @@ file_check_counts_t check_star_files() {
 
     file_check_counts_t counts;
 
-    check_data_file(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
+    check_data_file<NoJoins>(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
         starCatalogueHeader, starCatalogueRecord, star_catalogue_records);
-    check_data_file(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
+    check_data_file<StarSmoothness>(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
         starPositionsHeader, starPositionsRecord, star_positions_records);
-    check_data_file(counts, "Planet ephemeris", FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS,
+    check_data_file<PlanetJoins>(counts, "Planet ephemeris", FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS,
         planetsHeader, planetsRecord, planets_records);
-    check_data_file(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
+    check_data_file<NoJoins>(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
         solarCatalogHeader, solarCatalogBody, solar_catalogue_records);
 
     tally(counts, check_body_index_matches(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
@@ -550,7 +683,7 @@ static bool navigator_star_catalogue(char *path, const size_t size) {
     for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
         const bool pathMade = data_copy_path(copy, FILE_NAME_STAR_CATALOGUE, path, size);
 
-        if (pathMade && access(path, F_OK) == 0) {
+        if (pathMade && file_exists(path)) {
             return true;
         }
     }
@@ -672,4 +805,264 @@ void test_data_copies(self_test_t *test) {
     wrap_test_data_copies(test, source);
 
     use_test_data_copies(false);
+}
+
+
+// ************** Misplaced records
+
+// A small planet file of the self test's, made from the navigator's: every body, the first days of the span
+static const char *TEST_PLANETS = "/sd/navi/test/misplaced-solar.bin";
+static constexpr uint16_t TEST_DAYS = 10;
+
+// The moon moves most in a day; a day of another lies furthest from where it belongs
+static constexpr uint8_t MOVED_BODY = SOLAR_INDEX(SOLAR_MOON);
+static constexpr uint16_t MOVED_DAY = 5;
+
+// The layouts have getters only, so the test sets the fields itself, by the offsets of the definitions, and checks
+// them with the getters: a change of the definitions fails the test instead of making a wrong file
+class TestPlanetsHeader : public PlanetsHeader {
+public:
+    bool make(const uint32_t julianStart, const uint16_t numDays) {
+        reset();
+        setByte(0, FILE_TYPE_SOLAR_EPHEMERIS);
+        setInteger(1, julianStart);
+        setShort(5, numDays);
+
+        return getFileType() == FILE_TYPE_SOLAR_EPHEMERIS && getJulianStart() == julianStart &&
+               getNumDays() == numDays;
+    }
+
+    void write(const int fileDescriptor) {
+        setFileDescriptor(fileDescriptor);
+        save();
+    }
+};
+
+class TestPlanetsRecord : public PlanetsRecord {
+public:
+    explicit TestPlanetsRecord(PlanetsHeader &header) : PlanetsRecord(header) { }
+
+    // Gives the record another place: its key fields, which its index comes from
+    bool moveTo(const uint8_t body, const uint16_t day) {
+        updateByte(0, body);
+        updateShort(1, day);
+
+        return getBodyIndex() == body && getDayOffset() == day;
+    }
+
+    // Saved where its key fields and the header put it
+    void write(const int fileDescriptor) {
+        setFileDescriptor(fileDescriptor);
+        save();
+    }
+
+    uint32_t index() const {
+        return getIndex();
+    }
+};
+
+static TestPlanetsHeader testPlanetsHeader;
+static TestPlanetsRecord testPlanetsRecord(testPlanetsHeader);
+
+// A data file in the navigator's first copy that has it, into path
+static bool navigator_data_file(const char *file, char *path, const size_t size) {
+    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        const bool pathMade = data_copy_path(copy, file, path, size);
+
+        if (pathMade && file_exists(path)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*
+ * Every record of the first TEST_DAYS days, read from the source and saved into the test file. A record is read under
+ * the source's header, which the header record is set to, and saved under the test file's: the same record, rebased,
+ * by its key fields, as file hardening will repair a copy from another
+ */
+static bool wrap_make_test_planets(const int from, const int to) {
+    PlanetsHeader source;
+    source.setFileDescriptor(from);
+    source.reset();
+    source.read();
+
+    if (source.getState() != RecordState::Synced || source.getNumDays() < TEST_DAYS) {
+        LOG_ERROR("ER1016", "Self test: the planet file to make the test file from has no sound header of %u days",
+                  (unsigned) TEST_DAYS);
+        return false;
+    }
+
+    for (uint8_t body = 0; body < EPHEMERIS_BODIES; body++) {
+        for (uint16_t day = 0; day < TEST_DAYS; day++) {
+            const bool sourceSet = testPlanetsHeader.make(source.getJulianStart(), source.getNumDays());
+
+            testPlanetsRecord.setFileDescriptor(from);
+            testPlanetsRecord.reset();
+            testPlanetsRecord.readAt((uint32_t) body * source.getNumDays() + day);
+
+            const bool read = testPlanetsRecord.getState() == RecordState::Synced;
+            const bool testSet = testPlanetsHeader.make(source.getJulianStart(), TEST_DAYS);
+
+            if (!sourceSet || !read || !testSet) {
+                LOG_ERROR("ER1017", "Self test: body %u, day %u could not be read for the test planet file",
+                          (unsigned) body, (unsigned) day);
+                return false;
+            }
+
+            // Pointed at the test file, the record is no longer known to be there: Updated, so saving writes it
+            testPlanetsRecord.write(to);
+
+            if (testPlanetsRecord.getState() != RecordState::Synced) {
+                LOG_ERROR("ER1018", "Self test: body %u, day %u could not be written to the test planet file",
+                          (unsigned) body, (unsigned) day);
+                return false;
+            }
+        }
+    }
+
+    testPlanetsHeader.write(to);
+
+    return testPlanetsHeader.getState() == RecordState::Synced;
+}
+
+static bool make_test_planets(const char *source) {
+    const int from = open(source, O_RDONLY);
+
+    if (from < 0) {
+        LOG_ERROR("ER1019", "Self test: %s could not be opened to make the test planet file", source);
+        return false;
+    }
+
+    const int to = open(TEST_PLANETS, O_RDWR | O_CREAT | O_TRUNC);
+
+    if (to < 0) {
+        close(from);
+        LOG_ERROR("ER1020", "Self test: %s could not be made", TEST_PLANETS);
+        return false;
+    }
+
+    const bool made = wrap_make_test_planets(from, to);
+    close(to);
+    close(from);
+
+    return made;
+}
+
+/*
+ * Reads the record at index from the test file and saves it with other key fields, so that it lands where they put
+ * it. False if that could not be done. The test header must hold the test file's header
+ */
+static bool move_test_record(const uint32_t index, const uint8_t body, const uint16_t day, uint32_t *landed) {
+    const int fileDescriptor = open(TEST_PLANETS, O_RDWR);
+
+    if (fileDescriptor < 0) {
+        LOG_ERROR("ER1021", "Self test: %s could not be opened to move a record", TEST_PLANETS);
+        return false;
+    }
+
+    testPlanetsRecord.setFileDescriptor(fileDescriptor);
+    testPlanetsRecord.reset();
+    testPlanetsRecord.readAt(index);
+
+    const bool read = testPlanetsRecord.getState() == RecordState::Synced;
+    const bool moved = read && testPlanetsRecord.moveTo(body, day);
+
+    if (moved) {
+        *landed = testPlanetsRecord.index();
+        testPlanetsRecord.write(fileDescriptor);
+    }
+
+    close(fileDescriptor);
+
+    return moved && testPlanetsRecord.getState() == RecordState::Synced;
+}
+
+// Whether the record at index of the test file is read sound: at its index, its key fields within their bounds
+static bool test_record_sound(const uint32_t index) {
+    const int fileDescriptor = open(TEST_PLANETS, O_RDONLY);
+
+    if (fileDescriptor < 0) {
+        return false;
+    }
+
+    testPlanetsRecord.setFileDescriptor(fileDescriptor);
+    testPlanetsRecord.reset();
+    testPlanetsRecord.readAt(index);
+    close(fileDescriptor);
+
+    return testPlanetsRecord.getState() == RecordState::Synced;
+}
+
+static file_check_t check_test_planets(PlanetJoins &joins) {
+    PlanetsHeader header;
+    PlanetsRecord record(header);
+
+    return check_file("Test planet file", TEST_PLANETS, FILE_TYPE_SOLAR_EPHEMERIS, false, header, record,
+                      planets_records, PlanetsRecord::bufferLength, joins);
+}
+
+static void wrap_test_misplaced_records(self_test_t *test, const char *source) {
+    char name[128];
+    const uint32_t movedPlace = (uint32_t) MOVED_BODY * TEST_DAYS + MOVED_DAY;
+
+    const bool made = make_test_planets(source);
+
+    if (!check_true(test, "a test planet file made, every record rebased into it", made)) {
+        return;
+    }
+
+    PlanetJoins madeJoins;
+    check_true(test, "the test planet file: every line sound, and every day beginning where the day before ends",
+               check_test_planets(madeJoins) == FILE_CHECK_OK);
+
+    test_note(test, "records moved on purpose in %s: the ER0103, ER0536 and ER0538 lines are expected", TEST_PLANETS);
+
+    // A day of another day: the series of the next day, with the key fields of this one. Sound, at its own index
+    uint32_t landed = 0;
+    const bool dayMoved = move_test_record(movedPlace + 1, MOVED_BODY, MOVED_DAY, &landed);
+    snprintf(name, sizeof(name), "body %u, day %u holding the series of day %u", (unsigned) MOVED_BODY,
+             (unsigned) MOVED_DAY, (unsigned) MOVED_DAY + 1);
+
+    if (check_true(test, name, dayMoved && landed == movedPlace)) {
+        PlanetJoins joins;
+        const file_check_t result = check_test_planets(joins);
+
+        check_true(test, "a day of another day: read sound, at its own index", test_record_sound(movedPlace));
+        check_true(test, "a day of another day: found by the joins", result == FILE_CHECK_BAD && joins.broken > 0);
+    }
+
+    // A day beyond its bound: body MOVED_BODY - 1, day TEST_DAYS + 2 has the index of body MOVED_BODY, day 2
+    const uint32_t strayPlace = (uint32_t) MOVED_BODY * TEST_DAYS + 2;
+    const bool remade = make_test_planets(source);
+    const bool strayed = remade && move_test_record(strayPlace, MOVED_BODY - 1, TEST_DAYS + 2, &landed);
+    snprintf(name, sizeof(name), "body %u, day %u written: the index of body %u, day 2", (unsigned) MOVED_BODY - 1,
+             (unsigned) TEST_DAYS + 2, (unsigned) MOVED_BODY);
+
+    if (check_true(test, name, strayed && landed == strayPlace)) {
+        check_true(test, "a day beyond its bound: not read, though its index is right", !test_record_sound(strayPlace));
+    }
+
+    unlink(TEST_PLANETS);
+}
+
+void test_misplaced_records(self_test_t *test) {
+    char source[DATA_PATH_LENGTH];
+
+    const bool found = navigator_data_file(FILE_NAME_SOLAR_EPHEMERIS, source, sizeof(source));
+
+    if (!check_true(test, "a planet file to make the test file from", found)) {
+        return;
+    }
+
+    // Makes the self test's folder if there is none
+    const bool folderMade = use_self_test_files(true);
+    use_self_test_files(false);
+
+    if (!check_true(test, "the self test's folder", folderMade)) {
+        return;
+    }
+
+    wrap_test_misplaced_records(test, source);
 }

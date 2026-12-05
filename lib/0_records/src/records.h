@@ -59,6 +59,10 @@ bool data_copy_folder(uint8_t copy, char *path, size_t size);
 // The path of a data file in a copy, written into path, such as "/sd/navi/2/solar.bin". False if it does not fit
 bool data_copy_path(uint8_t copy, const char *file, char *path, size_t size);
 
+// Whether a file is there, on any medium. access() is not implemented by the LittleFS of the flash, where it always
+// fails, as if nothing were there; opening the file works on the card and the flash alike
+bool file_exists(const char *path);
+
 class UbxChecksum {
 public:
     void reset();
@@ -112,7 +116,7 @@ public:
             return;
         }
 
-        if (index != getIndex()) {
+        if (!isAt(index)) {
             LOG_ERROR("ER0103", "Index mismatch");
             state = RecordState::Corrupt;
             return;
@@ -313,6 +317,13 @@ protected:
     }
 
     virtual uint32_t getIndex() const = 0;
+
+    // Whether the record belongs at index: its own index, and, in a generated layout whose index rule has more than one
+    // term, its key fields within their bounds (NaviFication), so that a record with the right index for another place,
+    // such as body 1, day 400 for body 2, day 35 in a file of 365 days, is not taken for the record asked for
+    virtual bool isAt(const uint32_t index) const {
+        return getIndex() == index;
+    }
 
     // flush false leaves the flush to the caller: for many lines appended in a row, synced once before the header
     void save(const bool flush = true) {

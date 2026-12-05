@@ -24,6 +24,10 @@ void test_body_index_rebuild(self_test_t *test);
 // then only that star is lost. The navigator's copies are not touched
 void test_data_copies(self_test_t *test);
 
+// Records sound and at their own index, but in the wrong place, in a small planet file made in the self test's folder:
+// a day holding the series of another day, which the joins find, and a day beyond its bound, which reading refuses
+void test_misplaced_records(self_test_t *test);
+
 // The apparent geocentric place of the sun, moon, planets and stars against the references
 void test_almanac(self_test_t *test);
 

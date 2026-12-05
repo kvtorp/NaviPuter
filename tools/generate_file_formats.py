@@ -9,12 +9,13 @@ written only when its text changes, so an unchanged definition costs no rebuild.
 
 - lib/0_records/src/file_formats_types.h, the definitions header of the record machinery, included by records.h:
   FILE_TYPE_<NAME> and FILE_NAME_<NAME> for every active file type, the size of each header and record, each
-  format's constants, and DATA_SET_<NAME>_COPIES, the copies of each data set.
+  format's constants, DATA_SET_<NAME>_COPIES, the copies of each data set, and CHECK_<NAME>, how far the data may
+  stray.
 - lib/1_file_formats/src/file_formats.h, a foundational header (info/layering.md): <Format>HeaderLayout and
   <Format>RecordLayout, on HeaderRecord and LineRecord. Each field has a named getter, and a record's getIndex() comes
-  from its index rule. A field removed or renamed in the definitions removes its getter, and the code that used it
-  stops compiling. The behaviour stays handwritten, in classes built on the layouts (lib/2_astronomy/src/
-  ephemeris_files.h).
+  from its index rule; isAt() adds the bounds of its key fields, so that a record read has one place only. A field
+  removed or renamed in the definitions removes its getter, and the code that used it stops compiling. The behaviour
+  stays handwritten, in classes built on the layouts (lib/2_astronomy/src/ephemeris_files.h).
 Only the Python standard library is used, and the loader of NaviFication.
 """
 
@@ -99,23 +100,35 @@ def getters(fields):
     return lines
 
 
+def operand_expression(operand):
+    if operand.kind == "number":
+        return f"(uint32_t) {operand.value}"
+
+    if operand.kind == "header":
+        return f"(uint32_t) header->get{camel(operand.name)}()"
+
+    return f"(uint32_t) get{camel(operand.name)}()"
+
+
 def index_expression(rule):
-    terms = []
+    return " + ".join(" * ".join(operand_expression(o) for o in term) for term in rule.terms)
 
-    for term in rule.terms:
-        factors = []
 
-        for operand in term:
-            if operand.kind == "number":
-                factors.append(f"(uint32_t) {operand.value}")
-            elif operand.kind == "header":
-                factors.append(f"(uint32_t) header->get{camel(operand.name)}()")
-            else:
-                factors.append(f"(uint32_t) get{camel(operand.name)}()")
+def position_check(rule):
+    """isAt(): the index, and every key field after the first below its bound, so that the record has one place only."""
+    if not rule.bounds:
+        return []
 
-        terms.append(" * ".join(factors))
+    lines = ["", "    bool isAt(const uint32_t index) const override {",
+             "        return getIndex() == index"]
 
-    return " + ".join(terms)
+    for bound in rule.bounds:
+        below = " * ".join(operand_expression(o) for o in bound.below)
+        lines[-1] += " &&"
+        lines.append(f"               (uint32_t) get{camel(bound.field)}() < {below}")
+
+    lines[-1] += ";"
+    return lines + ["    }"]
 
 
 def uses_header(rule):
@@ -150,8 +163,9 @@ def format_classes(file_format):
 
     lines += [f"    uint32_t getIndex() const override {{",
               f"        return {index_expression(file_format.index)};",
-              "    }",
-              "};", ""]
+              "    }"]
+    lines += position_check(file_format.index)
+    lines += ["};", ""]
     return lines
 
 
@@ -176,6 +190,13 @@ def types_header(definitions):
 
     for data_set in definitions.data_sets:
         lines.append(f"constexpr uint8_t DATA_SET_{upper(data_set.name)}_COPIES = {data_set.copies};")
+
+    checks = definitions.checks
+    lines += ["", "// How far the data may stray (generation.toml, checks): the planet series' largest error, a",
+              "// part of the body's distance, and the largest fourth difference of a star's yearly directions, in",
+              "// arcseconds",
+              f"constexpr double CHECK_SERIES_ACCURACY = {checks.series_accuracy!r};",
+              f"constexpr double CHECK_STAR_SMOOTHNESS = {checks.star_smoothness!r};"]
 
     for file_format in definitions.formats.values():
         prefix = upper(file_format.name)
