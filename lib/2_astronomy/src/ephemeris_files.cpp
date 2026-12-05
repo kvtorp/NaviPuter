@@ -240,8 +240,12 @@ bool HeavenlyBodies::readSolarBody(const uint8_t solarIndex, SolarCatalogBody &r
     return true;
 }
 
-uint32_t HeavenlyBodies::recordsFailed() const {
-    return stars.recordsFailed + solar.recordsFailed;
+uint32_t HeavenlyBodies::firstReadsFailed() const {
+    return stars.allFirstReadsFailed() + solar.allFirstReadsFailed();
+}
+
+uint32_t HeavenlyBodies::readsAgainFailed() const {
+    return stars.allReadsAgainFailed() + solar.allReadsAgainFailed();
 }
 
 

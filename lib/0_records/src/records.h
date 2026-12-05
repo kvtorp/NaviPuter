@@ -42,6 +42,15 @@ bool use_test_data_copies(bool selfTest);
 uint32_t data_copies_switched();
 
 /*
+ * Between the first read of a record that failed and its read again (DataFile): what the self test does there, while
+ * it uses its own copies, and nothing otherwise. The test of the read again mends the record on disk in between, as a
+ * transient misread would be, while the file is still open: the read again must reach the medium, not a buffer.
+ */
+typedef void (*data_read_again_hook_t)(const char *path);
+void set_data_read_again_hook(data_read_again_hook_t hook);
+void data_before_read_again(const char *path);
+
+/*
  * The copies of the data files NaviMeris makes (file hardening, info/file-hardening.md), in the order they are read:
  * the SD set's, each in a numbered folder, /sd/navi/1/ to /sd/navi/<DATA_SET_SD_COPIES>/, then the flash set's,
  * /flash/navi/1/ ... How many is NaviFication's decision (generation.toml). The SD copies span more years; the flash

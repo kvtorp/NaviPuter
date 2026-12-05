@@ -31,9 +31,10 @@ public:
 
     /*
      * Reads a record from the first copy holding it sound, the open copy first. locate gives the record's index in a
-     * copy, from that copy's header, or NOT_IN_COPY when the copy does not cover it. Returns Synced when read,
-     * OutOfBounds when no copy covers it, and Corrupt when no copy that covers it holds it sound. The copy it came from
-     * stays open; close() closes it.
+     * copy, from that copy's header, or NOT_IN_COPY when the copy does not cover it. A record that fails is read again
+     * from the same copy before the next copy is tried: the commonest error of a card, bytes out of order, is gone on
+     * the next read. Returns Synced when read, OutOfBounds when no copy covers it, and Corrupt when no copy that covers
+     * it holds it sound. The copy it came from stays open; close() closes it.
      */
     template<typename R, typename L>
     RecordState read(R &record, L locate) {
@@ -66,10 +67,29 @@ public:
                 return RecordState::Synced;
             }
 
-            // TODO repair (info/file-hardening.md): rewrite this record from a copy holding it sound, rebased
-            LOG_ERROR("ER1101", "%s: record %lu of copy %d is not sound", name,
+            firstReadsFailed[copy]++;
+            LOG_ERROR("ER1110", "%s: record %lu of copy %d is not sound, reading it again", name,
                       (unsigned long) index, copy + 1);
-            recordsFailed++;
+
+            const bool reopened = reopen(copy);
+            if (!reopened) {
+                continue;
+            }
+
+            record.setFileDescriptor(fileDescriptor);
+            record.reset();
+            record.readAt(index);
+
+            if (record.getState() == RecordState::Synced) {
+                // TODO repair (info/file-hardening.md): rewrite this record from the good read
+                LOG_STATUS("%s: record %lu of copy %d sound when read again", name, (unsigned long) index, copy + 1);
+                return RecordState::Synced;
+            }
+
+            // TODO repair (info/file-hardening.md): rewrite this record from a copy holding it sound, rebased
+            readsAgainFailed[copy]++;
+            LOG_ERROR("ER1101", "%s: record %lu of copy %d is not sound, read again either", name,
+                      (unsigned long) index, copy + 1);
         }
 
         return covered ? RecordState::Corrupt : RecordState::OutOfBounds;
@@ -147,9 +167,35 @@ public:
     // The header of the open copy; read it only while isOpen()
     H header;
 
-    // Counts since the device started, for the health menu to come: records not sound in a copy, and copies refused
-    uint32_t recordsFailed = 0;
+    /*
+     * Counts since the device started, for the system store to come (info/file-hardening.md), by copy: records not
+     * sound on the first read, and those still not sound when read again. The difference is the transient misreads;
+     * a rising count of the second is a medium getting worse.
+     */
+    uint32_t firstReadsFailed[DATA_COPIES] = {};
+    uint32_t readsAgainFailed[DATA_COPIES] = {};
     uint32_t copiesRefused = 0;
+
+    // The counts of every copy together
+    uint32_t allFirstReadsFailed() const {
+        uint32_t total = 0;
+
+        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            total += firstReadsFailed[copy];
+        }
+
+        return total;
+    }
+
+    uint32_t allReadsAgainFailed() const {
+        uint32_t total = 0;
+
+        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            total += readsAgainFailed[copy];
+        }
+
+        return total;
+    }
 
 private:
     const char *name;
@@ -162,6 +208,30 @@ private:
     uint32_t refused = 0;           // A bit for each copy that did not check out
     uint32_t headersTaken = 0;      // A bit for each copy whose header is taken from a header copy
     uint32_t switchesSeen = 0;      // data_copies_switched() when refused was last cleared
+
+    /*
+     * Closes the open copy and opens it again, for the read again: FatFs keeps a sector buffer for each open file, and
+     * a record read again on the same descriptor would come from it, not from the card. Opening the file drops the
+     * buffer. The header is not read again: it checked out when the copy was opened. False if the copy cannot be
+     * opened again; it is then refused.
+     */
+    bool reopen(const uint8_t copy) {
+        char path[DATA_PATH_LENGTH];
+        const bool pathMade = data_copy_path(copy, name, path, sizeof(path));
+
+        data_before_read_again(path);
+        ::close(fileDescriptor);
+        fileDescriptor = pathMade ? ::open(path, O_RDONLY) : -1;
+
+        if (fileDescriptor < 0) {
+            LOG_ERROR("ER1111", "%s: copy %u could not be opened again, %s", name, (unsigned) copy + 1, path);
+            openCopy = -1;
+            refuse(copy);
+            return false;
+        }
+
+        return true;
+    }
 
     bool wrapCheck(const uint8_t copy, const char *path) {
         header.setFileDescriptor(fileDescriptor);

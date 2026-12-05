@@ -98,8 +98,9 @@ public:
     bool readStar(uint8_t starIndex, StarCatalogueRecord &star);
     bool readSolarBody(uint8_t solarIndex, SolarCatalogBody &body);
 
-    // Records found not sound in a copy, and served from another, since the device started
-    uint32_t recordsFailed() const;
+    // Records found not sound in a copy since the device started: on the first read, and when read again
+    uint32_t firstReadsFailed() const;
+    uint32_t readsAgainFailed() const;
 
 private:
     DataFile<StarCatalogueHeader> stars;

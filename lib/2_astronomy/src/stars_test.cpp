@@ -834,6 +834,19 @@ static bool star_names_right(const uint8_t leftOut = STAR_INVALID) {
     return wrong == 0;
 }
 
+// The copy a transient misread is planted in: the read again mends its damaged star, once
+static char transientPath[DATA_PATH_LENGTH] = "";
+static bool transientMended = false;
+
+static void mend_transient(const char *path) {
+    if (transientMended || strcmp(path, transientPath) != 0) {
+        return;
+    }
+
+    // Flipped again, the byte is as it was
+    transientMended = damage_byte(path, DAMAGED_STAR_BYTE);
+}
+
 static bool damage_test_copy(const uint8_t copy, const off_t position) {
     char path[DATA_PATH_LENGTH];
     const bool pathMade = data_copy_path(copy, FILE_NAME_STAR_CATALOGUE, path, sizeof(path));
@@ -856,13 +869,34 @@ static void wrap_test_data_copies(self_test_t *test, const char *source) {
               (unsigned) DATA_COPIES, SELF_TEST_FOLDER);
     check_true(test, "every copy sound: every star by its name", star_names_right());
 
-    // A damaged record: read from the next copy, and counted
-    const uint32_t failedBefore = starNames.recordsFailed();
+    // A transient misread: the star damaged in copy 1, and mended on disk between the first read and the read again,
+    // while the copy is still open. Read sound from copy 1 only if the read again reaches the card
+    const uint32_t firstBefore = starNames.firstReadsFailed();
+    const uint32_t againBefore = starNames.readsAgainFailed();
+    const bool transientPlanted = data_copy_path(0, FILE_NAME_STAR_CATALOGUE, transientPath, sizeof(transientPath)) &&
+                                  damage_test_copy(0, DAMAGED_STAR_BYTE);
+    transientMended = false;
+
+    if (check_true(test, "a transient misread planted in copy 1", transientPlanted)) {
+        set_data_read_again_hook(mend_transient);
+        const bool namesRight = star_names_right();
+        set_data_read_again_hook(nullptr);
+
+        check_true(test, "a transient misread: every star by its name", namesRight);
+        check_true(test, "a transient misread: mended between the reads", transientMended);
+        check_near(test, "a transient misread: one first read failed", starNames.firstReadsFailed() - firstBefore, 1,
+                   0, " records");
+        check_near(test, "a transient misread: sound when read again from copy 1",
+                   starNames.readsAgainFailed() - againBefore, 0, 0, " records");
+    }
+
+    // A damaged record: not sound when read again either, read from the next copy, and counted
+    const uint32_t failedBefore = starNames.readsAgainFailed();
     const bool recordDamaged = damage_test_copy(0, DAMAGED_STAR_BYTE);
 
     if (check_true(test, "a star damaged in copy 1", recordDamaged)) {
         check_true(test, "a star damaged in copy 1: every star by its name, that one from copy 2", star_names_right());
-        check_near(test, "a star damaged in copy 1: counted once", starNames.recordsFailed() - failedBefore, 1, 0,
+        check_near(test, "a star damaged in copy 1: counted once", starNames.readsAgainFailed() - failedBefore, 1, 0,
                    " records");
     }
 

@@ -5,6 +5,7 @@
 static bool selfTestFiles = false;
 static bool testDataCopies = false;
 static uint32_t switches = 0;
+static data_read_again_hook_t readAgainHook = nullptr;
 
 // A folder, made if it is not there. On the card, where access() works for folders
 static bool make_folder(const char *folder) {
@@ -131,6 +132,18 @@ bool data_header_copy_path(const uint8_t copy, const uint8_t number, const char 
 
 uint32_t data_copies_switched() {
     return switches;
+}
+
+void set_data_read_again_hook(const data_read_again_hook_t hook) {
+    readAgainHook = hook;
+}
+
+void data_before_read_again(const char *path) {
+    if (!testDataCopies || readAgainHook == nullptr) {
+        return;
+    }
+
+    readAgainHook(path);
 }
 
 bool data_copy_folder(const uint8_t copy, char *path, const size_t size) {
