@@ -262,7 +262,17 @@ void Screen::drawFrame() {
 
 // ************** KeyboardInput
 
+// Serial keys drive the device as its keyboard does, for testing it unattended. Never in a release build
+// (info/release-checklist.md)
+#if NAVIPUTER_SERIAL_KEYS && defined(NAVIPUTER_RELEASE)
+#error "NAVIPUTER_SERIAL_KEYS is for debug builds only: remove it from build_flags for a release"
+#endif
+
 void KeyboardInput::update() {
+#if NAVIPUTER_SERIAL_KEYS
+    updateFromSerial();
+#endif
+
     if (!M5Cardputer.Keyboard.isChange()) {
         return;
     }
@@ -272,17 +282,47 @@ void KeyboardInput::update() {
     }
 
     Keyboard_Class::KeysState status = M5Cardputer.Keyboard.keysState();
+    const key_press_t keys = { status.opt, status.tab, status.del, status.enter, status.word.data(),
+                               status.word.size() };
+    press(keys);
+}
 
-    if (status.opt || !listener) {
+/*
+ * One character from Serial, as a key pressed, so that a script on the PC uses the device as the navigator does and
+ * the screens really change. Enter is CR or LF (CR LF counts once), Tab is TAB, Del is BS or DEL, Esc is ESC or `,
+ * Opt is Ctrl-O; every other printable character is itself. One a call, so the screen keeps up
+ */
+void KeyboardInput::updateFromSerial() {
+    if (Serial.available() <= 0) {
+        return;
+    }
+
+    const int c = Serial.read();
+    const bool feedAfterReturn = c == '\n' && lastSerial == '\r';
+    lastSerial = c;
+
+    if (feedAfterReturn) {
+        return;
+    }
+
+    const char character = c == 0x1B ? '`' : (char) c;
+    const bool printable = character >= 0x20 && character < 0x7F;
+    const key_press_t keys = { c == 0x0F, c == '\t', c == 0x08 || c == 0x7F, c == '\r' || c == '\n', &character,
+                               (size_t) (printable ? 1 : 0) };
+    press(keys);
+}
+
+void KeyboardInput::press(const key_press_t &keys) {
+    if (keys.opt || !listener) {
         root->open(root);
         return;
     }
 
-    if (status.tab) {
+    if (keys.tab) {
         listener->notifyTab();
     }
 
-    if (status.del) {
+    if (keys.del) {
         listener->notifyDel();
 
         if (length > 0) {
@@ -292,11 +332,13 @@ void KeyboardInput::update() {
         }
     }
 
-    if (status.enter) {
+    if (keys.enter) {
         listener->notifyEnter();
     }
 
-    for (char c: status.word) {
+    for (size_t i = 0; i < keys.count; i++) {
+        char c = keys.characters[i];
+
         if (capsLocked && c >= 'a' && c <= 'z') {
             c = c - 'a' + 'A';
         }

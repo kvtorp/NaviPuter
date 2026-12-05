@@ -113,6 +113,9 @@ void setup() {
     Page *root = getRootMenu();
     keys.setRoot(root);
     root->open(root);
+#if NAVIPUTER_SERIAL_KEYS
+    LOG_STATUS("Serial keys on: characters from Serial are pressed as keys. A debug build, never a release");
+#endif
     LOG_STATUS("Init done");
 }
 

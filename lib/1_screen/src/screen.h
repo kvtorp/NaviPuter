@@ -176,6 +176,7 @@ constexpr uint8_t INPUT_MAX_LENGTH = 20;
 
 class KeyboardInput {
 public:
+    // The keys pressed since the last update; in a debug build (NAVIPUTER_SERIAL_KEYS), a character from Serial too
     void update();
 
     void setListener(Page *page);
@@ -202,11 +203,26 @@ public:
     void unlockCaps();
 
 private:
+    // One press of the keys: the special keys, and the characters typed
+    typedef struct key_press_t {
+        bool opt;
+        bool tab;
+        bool del;
+        bool enter;
+        const char *characters;
+        size_t count;
+    } key_press_t;
+
+    void press(const key_press_t &keys);
+
+    void updateFromSerial();
+
     char buffer[INPUT_MAX_LENGTH + 1] = {};
     uint8_t length = 0;
     Page *root = nullptr;
     Page *listener = nullptr;
     bool capsLocked = false;
+    int lastSerial = 0;
 };
 
 
