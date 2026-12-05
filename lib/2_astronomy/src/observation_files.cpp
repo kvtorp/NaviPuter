@@ -187,6 +187,11 @@ bool ObservationList::wrapSetObservation(const uint32_t number, const observatio
         return false;
     }
 
+    // The write mark, at most once a boot: the header is saved only when it changes
+    if (header.markWrite()) {
+        header.saveHeader();
+    }
+
     record.reset();
     record.setObservationNumber(number);
     record.setObservation(observation);
@@ -429,6 +434,11 @@ bool InterceptList::setInUse(const uint32_t number, const bool inUse) {
     if (record.getState() != RecordState::Synced) {
         LOG_ERROR("ER0347", "Intercept read failed for in-use update");
         return false;
+    }
+
+    // The write mark, at most once a boot: the header is saved only when it changes
+    if (header.markWrite()) {
+        header.saveHeader();
     }
 
     record.setInUse(inUse);

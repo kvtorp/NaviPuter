@@ -9,6 +9,7 @@
 #include <stars_types.h>
 #include <Arduino.h>
 #include <logging.h>
+#include <system_store.h>
 #include <fcntl.h>
 
 // What the last check found that the copies do not cover: the body index, rebuilt by repair, and the navigator's own
@@ -293,6 +294,9 @@ static void check_data_file(file_check_counts_t &counts, const char *label, cons
 
         copy_health_t &health = copy_health(fileType, copy);
         health.damaged = health.damaged || result == FILE_CHECK_BAD;
+        health.outOfOrder = health.outOfOrder || joins.broken > 0;
+        health.lastCheckBoot = boot_number();
+        health.lastCheckSound = result == FILE_CHECK_OK;
     }
 }
 

@@ -237,6 +237,12 @@ def types_header(definitions):
     for file_type in definitions.file_types:
         lines.append(f'constexpr const char *FILE_NAME_{file_type.name} = "{file_type.file}";')
 
+    data_files = [t for t in definitions.file_types if t.made_by == "pipeline"]
+    lines += ["", "// The data files, the ones the pipeline makes, in a fixed order: where the device keeps what it knows of each",
+              f"constexpr uint8_t DATA_FILE_COUNT = {len(data_files)};",
+              "constexpr uint8_t DATA_FILE_TYPES[DATA_FILE_COUNT] = {"]
+    lines += [f"    FILE_TYPE_{t.name}," for t in data_files] + ["};"]
+
     lines += ["", "// The copies NaviMeris makes of each data set, each in a numbered folder from 1, and of its headers alone",
               "// (info/file-hardening.md)"]
 

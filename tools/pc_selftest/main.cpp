@@ -4,6 +4,7 @@
 #include <foundation_test.h>
 #include <geodesy_test.h>
 #include <stars_test.h>
+#include <system_store_test.h>
 #include <body_index.h>
 #include <persistence.h>
 #include <string.h>
@@ -12,14 +13,14 @@ typedef void (*test_function_t)(self_test_t *test);
 
 typedef struct suite_t {
     const char *name;
-    test_function_t tests[5];
+    test_function_t tests[6];
 } suite_t;
 
 // As in diagnostics_ui.cpp
 static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
     { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records,
-                test_file_repair } },
+                test_file_repair, test_system_store } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },

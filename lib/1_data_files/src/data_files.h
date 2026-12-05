@@ -177,8 +177,11 @@ public:
      * is first sound; then every record not sound in it, read from another copy where it is sound, given its place in
      * this copy (record.placeAt, law 3), and saved. A copy missing, or of another length than its header says, is
      * rebuilt whole. record is bound to header. translate finds a record in a source copy (sameHeader for files whose
-     * copies all have the same header). Afterwards the copy is opened afresh and every record read: true, and the mark
-     * cleared, if all are sound. The joins are not checked here: the file check does that.
+     * copies all have the same header). A copy marked out of order (its records sound, but not following each other,
+     * found by the joins of the file check) has every record compared with another copy instead, and a record that
+     * differs is a bad record: replaced, never reordered. Copies marked out of order are never a source. Afterwards
+     * the copy is opened afresh and every record read: true, and the marks cleared, if all are sound. The joins are
+     * not checked here: the file check does that, and marks the copy again if they still break.
      */
     template<typename R>
     bool repair(const uint8_t copy, R &record, const translate_t translate) {
@@ -231,6 +234,7 @@ public:
         close();
 
         health.damaged = !sound;
+        health.outOfOrder = false;
         LOG_STATUS("%s: copy %u, %lu records rewritten, %lu in no other copy sound or not written", name,
                    (unsigned) copy + 1, (unsigned long) (health.recordsRepaired - repairedBefore),
                    (unsigned long) (health.repairsFailed - failedBefore));
@@ -513,21 +517,39 @@ private:
         }
 
         const uint32_t count = recordCount(target);
+        const bool compareAll = health.outOfOrder;
         uint32_t failed = 0;
 
         for (uint32_t index = 0; index < count; index++) {
             header = target;
             const bool sound = !rebuild && recordSound(targetDescriptor, index, record);
 
-            if (sound) {
+            if (sound && !compareAll) {
                 continue;
             }
 
+            const R ours = record;
             const bool fetched = fetch(copy, index, record, translate);
             header = target;
 
             if (fetched) {
                 record.placeAt(index);
+            }
+
+            // Out of order: a sound record that differs from another copy's is a bad record
+            const bool agrees = sound && fetched && record.sameFields(ours);
+            const bool kept = sound && (!fetched || agrees);
+
+            if (kept) {
+                continue;
+            }
+
+            if (sound) {
+                LOG_ERROR("ER1121", "%s: record %lu of copy %u sound, but not the record of the other copies: replaced",
+                          name, (unsigned long) index, (unsigned) copy + 1);
+            }
+
+            if (fetched) {
                 record.saveInto(targetDescriptor, false);
             }
 
@@ -574,7 +596,7 @@ private:
     template<typename R>
     bool fetch(const uint8_t copy, const uint32_t index, R &record, const translate_t translate) {
         for (uint8_t source = 0; source < DATA_COPIES; source++) {
-            const bool opened = source != copy && open(source);
+            const bool opened = source != copy && !copy_health(fileType, source).outOfOrder && open(source);
             if (!opened) {
                 continue;
             }

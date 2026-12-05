@@ -15,10 +15,11 @@ static const char *PERSISTENCE_FILE PROGMEM = "/sd/navi/persist.bin";
  * Header:
  * File type 1 byte
  * Version 2 bytes
+ * Write mark 10 bytes: device 6, boot 4 (MarkedHeader, records.h)
  * Checksum 2 bytes
  */
 
-class PersistenceHeader : public HeaderRecord<5> {
+class PersistenceHeader : public MarkedHeader<15> {
 public:
 
     uint8_t getFileType() const {
@@ -36,7 +37,9 @@ public:
         updateShort(1, 2);
     }
 
+    // Every header saved carries the write mark of this boot
     void saveHeader() {
+        markWrite();
         save();
     }
 };

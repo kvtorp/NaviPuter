@@ -64,9 +64,10 @@ typedef struct result_intercept_t {
  * Header of each result log file:
  * File type 1 byte
  * Number of lines 4 bytes
+ * Write mark 10 bytes: device 6, boot 4 (MarkedHeader, records.h)
  * Checksum 2 bytes
  */
-class ArchiveHeader : public HeaderRecord<7> {
+class ArchiveHeader : public MarkedHeader<17> {
 public:
 
     uint8_t getFileType() const {
@@ -83,7 +84,9 @@ public:
         updateInteger(1, count);
     }
 
+    // Every header saved carries the write mark of this boot
     void saveHeader() {
+        markWrite();
         save();
     }
 };

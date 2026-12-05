@@ -21,9 +21,10 @@ static_assert(std::is_trivially_copyable<observation_t>::value, "observation_t i
  * Observations header:
  * File type 1 byte
  * Number of observations 4 bytes
+ * Write mark 10 bytes: device 6, boot 4 (MarkedHeader, records.h)
  * Checksum 2 bytes
  */
-class ObservationsHeader : public HeaderRecord<7> {
+class ObservationsHeader : public MarkedHeader<17> {
 public:
 
     uint8_t getFileType() const {
@@ -40,7 +41,9 @@ public:
         updateInteger(1, count);
     }
 
+    // Every header saved carries the write mark of this boot
     void saveHeader() {
+        markWrite();
         save();
     }
 };
@@ -82,9 +85,10 @@ protected:
  * Intercepts header:
  * File type 1 byte
  * Number of intercepts 4 bytes
+ * Write mark 10 bytes: device 6, boot 4 (MarkedHeader, records.h)
  * Checksum 2 bytes
  */
-class InterceptsHeader : public HeaderRecord<7> {
+class InterceptsHeader : public MarkedHeader<17> {
 public:
 
     uint8_t getFileType() const {
@@ -101,7 +105,9 @@ public:
         updateInteger(1, count);
     }
 
+    // Every header saved carries the write mark of this boot
     void saveHeader() {
+        markWrite();
         save();
     }
 };
@@ -201,9 +207,10 @@ private:
  * Fixes header:
  * File type 1 byte
  * Number of fixes 4 bytes
+ * Write mark 10 bytes: device 6, boot 4 (MarkedHeader, records.h)
  * Checksum 2 bytes
  */
-class FixesHeader : public HeaderRecord<7> {
+class FixesHeader : public MarkedHeader<17> {
 public:
 
     uint8_t getFileType() const {
@@ -220,7 +227,9 @@ public:
         updateInteger(1, count);
     }
 
+    // Every header saved carries the write mark of this boot
     void saveHeader() {
+        markWrite();
         save();
     }
 };

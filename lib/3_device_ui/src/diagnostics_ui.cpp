@@ -3,21 +3,23 @@
 #include <foundation_test.h>
 #include <geodesy_test.h>
 #include <stars_test.h>
+#include <system_store_test.h>
 #include <file_check.h>
 #include <records.h>
+#include <system_store.h>
 
 typedef void (*test_function_t)(self_test_t *test);
 
-// A suite is one line of the summary, and runs up to five test functions
+// A suite is one line of the summary, and runs up to six test functions
 typedef struct suite_t {
     const char *name;
-    test_function_t tests[5];
+    test_function_t tests[6];
 } suite_t;
 
 static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
     { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records,
-                test_file_repair } },
+                test_file_repair, test_system_store } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },
@@ -59,6 +61,7 @@ void SelfTest::enter() {
     }
 
     test_done(&test);
+    record_self_test(test.passed, test.failed);
 
     screen.clearScreen();
 
@@ -110,10 +113,13 @@ void FileCheck::enter() {
     show_working("File check", "Reading every file");
 
     const file_check_counts_t counts = check_files();
+    save_system_store();
 
     if (files_marked()) {
         show_working("File check: damage", "Repairing");
-        show_repair(repair_files());
+        const file_repair_counts_t repaired = repair_files();
+        save_system_store();
+        show_repair(repaired);
         return;
     }
 
@@ -136,5 +142,7 @@ void FileRepair::enter() {
     }
 
     show_working("File repair", "Repairing");
-    show_repair(repair_files());
+    const file_repair_counts_t repaired = repair_files();
+    save_system_store();
+    show_repair(repaired);
 }

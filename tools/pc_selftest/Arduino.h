@@ -41,6 +41,13 @@ struct SerialStub {
 
 static SerialStub Serial __attribute__((unused));
 
+// The chip: a made-up MAC address, the device id of the system store and the write mark
+struct EspStub {
+    uint64_t getEfuseMac() { return 0x0000A1B2C3D4E5F6ULL; }
+};
+
+static EspStub ESP __attribute__((unused));
+
 inline unsigned long millis() {
     using namespace std::chrono;
     return (unsigned long) duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();

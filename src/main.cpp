@@ -14,6 +14,7 @@
 #include <device_clock.h>
 #include <index.h>
 #include <body_index.h>
+#include <system_store.h>
 
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39
@@ -98,6 +99,11 @@ void setup() {
 
     Serial.begin(115200);
 
+#if NAVIPUTER_SERIAL_KEYS
+    // Debug builds: time for the PC to reconnect after a reset, so that the startup lines are not lost
+    delay(3000);
+#endif
+
     SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
     const bool cardMounted = SD.begin(SD_SPI_CS_PIN, SPI, 25000000, "/sd", 20, true);
 
@@ -105,6 +111,11 @@ void setup() {
         LOG_ERROR("ER0710", "Card failed, or not present");
     }
     mount_flash();
+
+    // The decision point of the whole device: without the card, flash-only mode (info/file-hardening.md)
+    set_card_mounted(cardMounted);
+    system_store_begin();
+
     LOG_STATUS("Starting init");
     setup_persistence();
     load_now();

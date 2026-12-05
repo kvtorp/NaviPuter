@@ -3,6 +3,9 @@
 
 PersistenceRecord Persistence = PersistenceRecord();
 
+// Kept for the write mark, which save_persistence() brings up to date
+static PersistenceHeader persistenceHeader = PersistenceHeader();
+
 // A new record with the defaults, not yet saved. All zero is the rest: no positions, nothing set
 static void set_defaults() {
     Persistence.reset();
@@ -12,7 +15,7 @@ static void set_defaults() {
 }
 
 void setup_persistence() {
-    PersistenceHeader header = PersistenceHeader();
+    PersistenceHeader &header = persistenceHeader;
 
     LOG_STATUS("Persistence setup");
 
@@ -32,7 +35,11 @@ void setup_persistence() {
     header.read();
     Persistence.readAt(0);
 
-    if (header.getState() != RecordState::Synced || Persistence.getState() != RecordState::Synced) {
+    // A file of another type, such as one from before the write mark, does not hold this record
+    const bool headerRight = header.getState() == RecordState::Synced &&
+                             header.getFileType() == FILE_TYPE_PERSISTENCE;
+
+    if (!headerRight || Persistence.getState() != RecordState::Synced) {
         header.reset();
         header.setFileType();
         header.setVersion();
@@ -51,6 +58,11 @@ void setup_persistence() {
 }
 
 bool save_persistence() {
+    // The write mark, at most once a boot: the header is saved only when it changes
+    if (persistenceHeader.markWrite()) {
+        persistenceHeader.saveHeader();
+    }
+
     Persistence.saveRecord();
 
     if (Persistence.getState() != RecordState::Synced) {

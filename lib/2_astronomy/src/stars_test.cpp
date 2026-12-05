@@ -693,14 +693,15 @@ static bool make_test_planets(const char *source) {
 }
 
 /*
- * Reads the record at index from the test file and saves it with other key fields, so that it lands where they put
- * it. False if that could not be done. The test header must hold the test file's header
+ * Reads the record at index from a planet file and saves it with other key fields, so that it lands where they put
+ * it. False if that could not be done. The test header must hold the file's header
  */
-static bool move_test_record(const uint32_t index, const uint8_t body, const uint16_t day, uint32_t *landed) {
-    const int fileDescriptor = open(TEST_PLANETS, O_RDWR);
+static bool move_record(const char *path, const uint32_t index, const uint8_t body, const uint16_t day,
+                        uint32_t *landed) {
+    const int fileDescriptor = open(path, O_RDWR);
 
     if (fileDescriptor < 0) {
-        LOG_ERROR("ER1021", "Self test: %s could not be opened to move a record", TEST_PLANETS);
+        LOG_ERROR("ER1021", "Self test: %s could not be opened to move a record", path);
         return false;
     }
 
@@ -719,6 +720,10 @@ static bool move_test_record(const uint32_t index, const uint8_t body, const uin
     close(fileDescriptor);
 
     return moved && testPlanetsRecord.getState() == RecordState::Synced;
+}
+
+static bool move_test_record(const uint32_t index, const uint8_t body, const uint16_t day, uint32_t *landed) {
+    return move_record(TEST_PLANETS, index, body, day, landed);
 }
 
 // Whether the record at index of the test file is read sound: at its index, its key fields within their bounds
@@ -910,6 +915,22 @@ static bool make_repair_copies() {
            make_test_planet_copies(planets);
 }
 
+// The header of a planet file into the test header, for moving its records
+static bool read_test_planets_header(const char *path) {
+    const int fileDescriptor = open(path, O_RDONLY);
+
+    if (fileDescriptor < 0) {
+        return false;
+    }
+
+    testPlanetsHeader.setFileDescriptor(fileDescriptor);
+    testPlanetsHeader.reset();
+    testPlanetsHeader.read();
+    close(fileDescriptor);
+
+    return testPlanetsHeader.getState() == RecordState::Synced;
+}
+
 // The damage the repair test plants, each in its own copy; a header copy damaged where the flash set has one
 static uint32_t damage_repair_copies(uint32_t *headerCopiesDamaged) {
     char path[DATA_PATH_LENGTH];
@@ -937,6 +958,16 @@ static uint32_t damage_repair_copies(uint32_t *headerCopiesDamaged) {
     // A record of the flash set, whose span differs from the card's: repaired by rebasing
     damaged += data_copy_path(flash, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path)) &&
                damage_byte(path, FLASH_PLANET_BYTE) ? 1 : 0;
+
+    // A record out of order: the moon's day 7 holding the series of day 8, sound, at its own index
+    const uint8_t moon = SOLAR_INDEX(SOLAR_MOON);
+    const uint32_t outOfOrderPlace = (uint32_t) moon * REPAIR_SD_DAYS + 7;
+    uint32_t landed = 0;
+    const bool headerRead = data_copy_path(2, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path)) &&
+                            read_test_planets_header(path);
+    const bool outOfOrder = headerRead && move_record(path, outOfOrderPlace + 1, moon, 7, &landed) &&
+                            landed == outOfOrderPlace;
+    damaged += outOfOrder ? 1 : 0;
 
     // A header copy of the flash set
     const bool headerCopyDamaged = data_header_copies(flash) > 0 &&
@@ -968,8 +999,8 @@ static void wrap_test_file_repair(self_test_t *test) {
 
     uint32_t headerCopiesDamaged = 0;
     const uint32_t damaged = damage_repair_copies(&headerCopiesDamaged);
-    check_near(test, "copies damaged: a record, a copy missing, a header, a copy cut short, a flash record",
-               damaged, 5, 0, " copies");
+    check_near(test, "copies damaged: a record, a copy missing, a header, a copy cut short, a flash record, a record "
+               "out of order", damaged, 6, 0, " copies");
 
     const file_check_counts_t found = check_data_files();
     check_near(test, "the file check finds every damaged copy and header copy", found.copiesBad,
@@ -994,6 +1025,8 @@ static void wrap_test_file_repair(self_test_t *test) {
                copies_same(FILE_NAME_SOLAR_EPHEMERIS, 1, 0));
     check_true(test, "the solar catalogue cut short, rebuilt: copy 1 the same as copy 2",
                copies_same(FILE_NAME_SOLAR_CATALOGUE, 0, 1));
+    check_true(test, "the planet record out of order replaced: copy 3 the same as copy 1",
+               copies_same(FILE_NAME_SOLAR_EPHEMERIS, 2, 0));
 
     const bool flashSame = data_copy_path(flash, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path)) &&
                            files_same(path, PRISTINE_FLASH_PLANETS);

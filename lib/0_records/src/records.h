@@ -108,11 +108,42 @@ typedef struct copy_health_t {
     uint32_t recordsRepaired;       // Records rewritten from another copy
     uint32_t repairsFailed;         // Records no copy held sound, or that could not be written
     bool damaged;                   // Marked for repair
+    bool outOfOrder;                // Records sound, but not following each other: compared with another copy
     bool headerCopyDamaged[MOST_HEADER_COPIES];  // The header copies of the copy's set, kept in its first copy
+    uint32_t lastCheckBoot;         // The boot of the last file check of the copy (system store), 0 if none
+    bool lastCheckSound;            // What that check found
 } copy_health_t;
 
-// The health of a copy of the data file of fileType, 0 to DATA_COPIES - 1
+// The health of a copy of the data file of fileType, 0 to DATA_COPIES - 1: of the copies in use, the navigator's or
+// the self test's
 copy_health_t &copy_health(uint8_t fileType, uint8_t copy);
+
+// The health of a copy of the navigator's, whichever copies are in use: for the system store, which keeps it
+copy_health_t &navigator_copy_health(uint8_t fileType, uint8_t copy);
+
+// The place of a data file in DATA_FILE_TYPES; DATA_FILE_COUNT if it is not a data file
+uint8_t data_file_slot(uint8_t fileType);
+
+/*
+ * Whether the card mounted at startup: a decision point of the whole device (info/file-hardening.md). Without it the
+ * device runs in flash-only mode, and nothing tries the card: not reading it, not reporting it missing, not repairing
+ * it. The flash is always mounted, or reported at startup.
+ */
+void set_card_mounted(bool mounted);
+bool card_mounted();
+
+/*
+ * The write mark (info/file-hardening.md): the device and the boot of a write, kept in the header of every file the
+ * device writes of its own. Compared between the card and the flash when the card mounts, it tells which copy is the
+ * newer. Set at startup by the system store; zero until then.
+ */
+typedef struct write_mark_t {
+    uint64_t device;    // The chip's MAC address, 48 bits
+    uint32_t boot;      // The boot number, counted by the system store
+} write_mark_t;
+
+void set_write_mark(const write_mark_t &mark);
+write_mark_t current_write_mark();
 
 // Whether any copy of any data file, or any header copy, is marked damaged
 bool copies_damaged();
@@ -217,6 +248,11 @@ public:
     void saveInto(const int fd, const bool flush = true) {
         setFileDescriptor(fd);
         save(flush);
+    }
+
+    // Whether two records hold the same fields, the checksum left out: one read from another copy and given its place
+    bool sameFields(const FileRecord &other) const {
+        return memcmp(buffer, other.buffer, bufferLength - 2) == 0;
     }
 
     // Whether two records hold the same bytes, checksum included: copies of one header, such as
@@ -475,6 +511,41 @@ public:
 
 protected:
     uint32_t getIndex() const override { return 0; }
+};
+
+/*
+ * A header carrying the write mark, in the ten bytes before its checksum: the device, 48 bits as 16 and 32, then the
+ * boot. markWrite() is called before a write: the header in memory is compared with the current mark, and saved only
+ * when it changes, at most once a boot: a random write costs about 5 ms.
+ */
+template<size_t SIZE>
+class MarkedHeader : public HeaderRecord<SIZE> {
+public:
+    static constexpr size_t MARK_OFFSET = SIZE - 2 - 10;
+
+    write_mark_t getWriteMark() const {
+        write_mark_t mark;
+        mark.device = ((uint64_t) this->template getField<uint16_t>(MARK_OFFSET) << 32) |
+                      this->template getField<uint32_t>(MARK_OFFSET + 2);
+        mark.boot = this->template getField<uint32_t>(MARK_OFFSET + 6);
+
+        return mark;
+    }
+
+    // The current mark into the header, if it holds another: true if it changed, and the header must be saved
+    bool markWrite() {
+        const write_mark_t now = current_write_mark();
+        const write_mark_t held = getWriteMark();
+
+        if (held.device == now.device && held.boot == now.boot) {
+            return false;
+        }
+
+        this->template updateField<uint16_t>(MARK_OFFSET, (uint16_t) (now.device >> 32));
+        this->template updateField<uint32_t>(MARK_OFFSET + 2, (uint32_t) now.device);
+        this->template updateField<uint32_t>(MARK_OFFSET + 6, now.boot);
+        return true;
+    }
 };
 
 template<size_t SIZE, size_t HEADER_SIZE>

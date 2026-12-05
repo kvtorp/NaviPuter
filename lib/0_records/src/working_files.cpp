@@ -8,12 +8,12 @@ static bool testDataCopies = false;
 static uint32_t switches = 0;
 static data_read_again_hook_t readAgainHook = nullptr;
 
-// The data files whose health is kept, by file type, and their health: the navigator's copies, then the self test's
-static constexpr uint8_t MOST_DATA_FILES = 8;
-static uint8_t healthFileTypes[MOST_DATA_FILES] = {};
-static uint8_t healthFileCount = 0;
-static copy_health_t health[2][MOST_DATA_FILES][DATA_COPIES] = {};
+// The health of every copy of every data file, in the order of DATA_FILE_TYPES: the navigator's copies, then the self
+// test's
+static copy_health_t health[2][DATA_FILE_COUNT][DATA_COPIES] = {};
 static copy_health_t healthOverflow = {};
+static bool cardMounted = false;
+static write_mark_t writeMark = {};
 
 
 // A folder, made if it is not there. On the flash, where access() always fails, mkdir finds it there instead
@@ -209,31 +209,57 @@ uint8_t data_set_first_copy(const uint8_t copy) {
     return copy < DATA_SET_SD_COPIES ? 0 : DATA_SET_SD_COPIES;
 }
 
-copy_health_t &copy_health(const uint8_t fileType, const uint8_t copy) {
-    const uint8_t bank = testDataCopies ? 1 : 0;
+uint8_t data_file_slot(const uint8_t fileType) {
     uint8_t slot = 0;
 
-    while (slot < healthFileCount && healthFileTypes[slot] != fileType) {
+    while (slot < DATA_FILE_COUNT && DATA_FILE_TYPES[slot] != fileType) {
         slot++;
     }
 
-    if (slot == MOST_DATA_FILES || copy >= DATA_COPIES) {
+    return slot;
+}
+
+static copy_health_t &health_in(const uint8_t bank, const uint8_t fileType, const uint8_t copy) {
+    const uint8_t slot = data_file_slot(fileType);
+
+    if (slot == DATA_FILE_COUNT || copy >= DATA_COPIES) {
         LOG_ERROR("ER0133", "No health kept for file type %u, copy %u", (unsigned) fileType, (unsigned) copy + 1);
         healthOverflow = {};
         return healthOverflow;
     }
 
-    healthFileTypes[slot] = fileType;
-    healthFileCount += slot == healthFileCount ? 1 : 0;
-
     return health[bank][slot][copy];
+}
+
+copy_health_t &copy_health(const uint8_t fileType, const uint8_t copy) {
+    return health_in(testDataCopies ? 1 : 0, fileType, copy);
+}
+
+copy_health_t &navigator_copy_health(const uint8_t fileType, const uint8_t copy) {
+    return health_in(0, fileType, copy);
+}
+
+void set_card_mounted(const bool mounted) {
+    cardMounted = mounted;
+}
+
+bool card_mounted() {
+    return cardMounted;
+}
+
+void set_write_mark(const write_mark_t &mark) {
+    writeMark = mark;
+}
+
+write_mark_t current_write_mark() {
+    return writeMark;
 }
 
 bool copies_damaged() {
     const uint8_t bank = testDataCopies ? 1 : 0;
     bool damaged = false;
 
-    for (uint8_t slot = 0; slot < healthFileCount; slot++) {
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
             const copy_health_t &copyHealth = health[bank][slot][copy];
             damaged = damaged || copyHealth.damaged;

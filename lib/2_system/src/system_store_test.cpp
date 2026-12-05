@@ -1,0 +1,137 @@
+#include "system_store_test.h"
+#include "system_store.h"
+#include <self_test.h>
+#include <fcntl.h>
+
+static const char *TEST_SYSTEM_A = "/sd/navi/test/system-a.bin";
+static const char *TEST_HEALTH_A = "/sd/navi/test/health-a.bin";
+static const char *TEST_SYSTEM_B = "/sd/navi/test/system-b.bin";
+static const char *TEST_HEALTH_B = "/sd/navi/test/health-b.bin";
+
+static constexpr uint64_t TEST_DEVICE = 0x0000123456789ABCULL;
+static constexpr uint64_t OTHER_DEVICE = 0x0000CBA987654321ULL;
+
+// Kept off the stack
+static system_store_t storeA;
+static system_store_t storeB;
+static system_store_t readBack;
+
+// The second slot and copy: a line in the middle of health.bin
+static constexpr uint8_t TEST_SLOT = 1;
+static constexpr uint8_t TEST_COPY = 1;
+static constexpr uint32_t TEST_LINE = (uint32_t) TEST_SLOT * DATA_COPIES + TEST_COPY;
+
+static void make_store(system_store_t &store, const uint64_t device, const uint32_t boots, const uint32_t firstReads,
+                       const uint32_t readsAgain, const bool damaged) {
+    store = {};
+    store.device = device;
+    store.record.boots = boots;
+    store.record.bootsWithoutCard = 1;
+    store.record.selfTestBoot = boots - 1;
+    store.record.selfTestPassed = 400;
+    store.health[TEST_SLOT][TEST_COPY].firstReadsFailed = firstReads;
+    store.health[TEST_SLOT][TEST_COPY].readsAgainFailed = readsAgain;
+    store.health[TEST_SLOT][TEST_COPY].damaged = damaged;
+    store.health[TEST_SLOT][TEST_COPY].headerCopyDamaged[0] = damaged;
+    store.health[TEST_SLOT][TEST_COPY].lastCheckBoot = boots;
+    store.health[TEST_SLOT][TEST_COPY].lastCheckSound = !damaged;
+}
+
+// Flips every bit of one byte, so that the line holding it fails its checksum
+static bool flip_byte(const char *path, const off_t position) {
+    uint8_t byte = 0;
+    const int fd = open(path, O_RDWR);
+
+    if (fd < 0) {
+        return false;
+    }
+
+    const bool read = lseek(fd, position, SEEK_SET) == position && ::read(fd, &byte, 1) == 1;
+    byte ^= 0xFF;
+    const bool written = read && lseek(fd, position, SEEK_SET) == position && write(fd, &byte, 1) == 1;
+    close(fd);
+
+    return written;
+}
+
+static void remove_test_stores() {
+    unlink(TEST_SYSTEM_A);
+    unlink(TEST_HEALTH_A);
+    unlink(TEST_SYSTEM_B);
+    unlink(TEST_HEALTH_B);
+}
+
+static void wrap_test_system_store(self_test_t *test) {
+    const copy_health_t &line = readBack.health[TEST_SLOT][TEST_COPY];
+
+    make_store(storeA, TEST_DEVICE, 5, 3, 0, true);
+    make_store(storeB, TEST_DEVICE, 7, 1, 2, false);
+
+    const bool writtenA = write_system_store(TEST_SYSTEM_A, TEST_HEALTH_A, storeA);
+    const bool writtenB = write_system_store(TEST_SYSTEM_B, TEST_HEALTH_B, storeB);
+
+    if (!check_true(test, "two stores written", writtenA && writtenB)) {
+        return;
+    }
+
+    // Read back
+    const bool readA = read_system_store(TEST_SYSTEM_A, TEST_HEALTH_A, &readBack);
+    check_true(test, "a store read back", readA);
+    check_true(test, "a store read back: its device", readBack.device == TEST_DEVICE);
+    check_near(test, "a store read back: boots", readBack.record.boots, 5, 0, "");
+    check_near(test, "a store read back: first reads failed", line.firstReadsFailed, 3, 0, "");
+    check_true(test, "a store read back: damaged, and its header copy", line.damaged && line.headerCopyDamaged[0]);
+
+    // Nothing written again when nothing changed
+    const uint32_t writesBefore = system_store_writes();
+    write_system_store(TEST_SYSTEM_A, TEST_HEALTH_A, storeA);
+    check_near(test, "the same store written again: nothing written", system_store_writes() - writesBefore, 0, 0,
+               " lines");
+
+    // One count changed: one line written
+    storeA.health[TEST_SLOT][TEST_COPY].recordsRepaired = 1;
+    const uint32_t writesBeforeChange = system_store_writes();
+    write_system_store(TEST_SYSTEM_A, TEST_HEALTH_A, storeA);
+    check_near(test, "one count changed: one line written", system_store_writes() - writesBeforeChange, 1, 0,
+               " lines");
+
+    // Merged: the larger of each count, either mark, the later check
+    read_system_store(TEST_SYSTEM_A, TEST_HEALTH_A, &readBack);
+    read_system_store(TEST_SYSTEM_B, TEST_HEALTH_B, &storeB);
+    merge_system_store(readBack, storeB);
+    check_near(test, "merged: the larger boot count", readBack.record.boots, 7, 0, "");
+    check_near(test, "merged: the larger first reads failed", line.firstReadsFailed, 3, 0, "");
+    check_near(test, "merged: the larger reads again failed", line.readsAgainFailed, 2, 0, "");
+    check_true(test, "merged: damaged by either", line.damaged);
+    check_true(test, "merged: the later check, sound", line.lastCheckBoot == 7 && line.lastCheckSound);
+
+    // Another device's store: read, but its device tells it apart
+    make_store(storeB, OTHER_DEVICE, 9, 0, 0, false);
+    write_system_store(TEST_SYSTEM_B, TEST_HEALTH_B, storeB);
+    read_system_store(TEST_SYSTEM_B, TEST_HEALTH_B, &readBack);
+    check_true(test, "another device's store: its own device", readBack.device == OTHER_DEVICE);
+
+    // A damaged line: left at zero, the others read
+    const off_t lineByte = StoreHeader::bufferLength + TEST_LINE * HealthLine::bufferLength + 3;
+    const bool damaged = flip_byte(TEST_HEALTH_A, lineByte);
+    test_note(test, "a line of a test store damaged on purpose: the ER0106 and ER1204 lines are expected");
+    const bool readDamaged = damaged && read_system_store(TEST_SYSTEM_A, TEST_HEALTH_A, &readBack);
+    check_true(test, "a damaged line: the store still read", readDamaged);
+    check_true(test, "a damaged line: left at zero", line.firstReadsFailed == 0 && !line.damaged);
+    check_near(test, "a damaged line: the device record still read", readBack.record.boots, 5, 0, "");
+}
+
+void test_system_store(self_test_t *test) {
+    const bool folderMade = use_self_test_files(true);
+    use_self_test_files(false);
+
+    if (!check_true(test, "the self test's folder for the test stores", folderMade)) {
+        return;
+    }
+
+    remove_test_stores();
+    wrap_test_system_store(test);
+    remove_test_stores();
+
+    check_true(test, "the device has a boot number", boot_number() > 0 || device_id() != 0);
+}

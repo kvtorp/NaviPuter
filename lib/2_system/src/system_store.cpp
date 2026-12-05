@@ -1,0 +1,422 @@
+#include "system_store.h"
+#include <fcntl.h>
+
+// The live store's files: the card's, the primary, and the flash's
+static const char *CARD_SYSTEM_FILE = "/sd/navi/system.bin";
+static const char *CARD_HEALTH_FILE = "/sd/navi/health.bin";
+static const char *FLASH_SYSTEM_FILE = "/flash/navi/system.bin";
+static const char *FLASH_HEALTH_FILE = "/flash/navi/health.bin";
+
+static system_store_t live = {};
+static uint32_t writes = 0;
+
+// Kept off the stack
+static StoreHeader storeHeader;
+static DeviceRecord deviceRecord;
+static DeviceRecord deviceOnFile;
+static HealthLine healthLine;
+static HealthLine healthOnFile;
+
+
+// ************** Records
+
+device_record_t DeviceRecord::get() const {
+    device_record_t record;
+    record.boots = getInteger(0);
+    record.bootsWithoutCard = getInteger(4);
+    record.selfTestBoot = getInteger(8);
+    record.selfTestPassed = getInteger(12);
+    record.selfTestFailed = getInteger(16);
+
+    return record;
+}
+
+void DeviceRecord::set(const device_record_t &record) {
+    reset();
+    setField<uint32_t>(0, record.boots);
+    setField<uint32_t>(4, record.bootsWithoutCard);
+    setField<uint32_t>(8, record.selfTestBoot);
+    setField<uint32_t>(12, record.selfTestPassed);
+    setField<uint32_t>(16, record.selfTestFailed);
+}
+
+static constexpr uint8_t MARK_DAMAGED = 1;
+static constexpr uint8_t MARK_OUT_OF_ORDER = 2;
+static constexpr uint8_t MARK_HEADER_COPY = 4;    // Shifted left by the number of the header copy
+
+copy_health_t HealthLine::get() const {
+    copy_health_t health = {};
+    health.firstReadsFailed = getInteger(2);
+    health.readsAgainFailed = getInteger(6);
+    health.recordsRepaired = getInteger(10);
+    health.repairsFailed = getInteger(14);
+
+    const uint8_t marks = getByte(18);
+    health.damaged = (marks & MARK_DAMAGED) != 0;
+    health.outOfOrder = (marks & MARK_OUT_OF_ORDER) != 0;
+
+    for (uint8_t number = 0; number < MOST_HEADER_COPIES; number++) {
+        health.headerCopyDamaged[number] = (marks & (MARK_HEADER_COPY << number)) != 0;
+    }
+
+    health.lastCheckBoot = getInteger(19);
+    health.lastCheckSound = getByte(23) != 0;
+
+    return health;
+}
+
+void HealthLine::set(const uint8_t fileType, const uint8_t copy, const copy_health_t &health) {
+    uint8_t marks = (health.damaged ? MARK_DAMAGED : 0) | (health.outOfOrder ? MARK_OUT_OF_ORDER : 0);
+
+    for (uint8_t number = 0; number < MOST_HEADER_COPIES; number++) {
+        marks |= health.headerCopyDamaged[number] ? MARK_HEADER_COPY << number : 0;
+    }
+
+    reset();
+    setField<uint8_t>(0, fileType);
+    setField<uint8_t>(1, copy);
+    setField<uint32_t>(2, health.firstReadsFailed);
+    setField<uint32_t>(6, health.readsAgainFailed);
+    setField<uint32_t>(10, health.recordsRepaired);
+    setField<uint32_t>(14, health.repairsFailed);
+    setField<uint8_t>(18, marks);
+    setField<uint32_t>(19, health.lastCheckBoot);
+    setField<uint8_t>(23, health.lastCheckSound ? 1 : 0);
+}
+
+
+// ************** Reading
+
+// Whether the file of fd holds the bytes from position on, so that reading them is not an error
+static bool holds(const int fd, const size_t position, const size_t size) {
+    const off_t length = lseek(fd, 0, SEEK_END);
+
+    return length >= (off_t) (position + size);
+}
+
+static bool header_sound(const int fd, const uint8_t fileType) {
+    const bool held = holds(fd, 0, StoreHeader::bufferLength);
+
+    if (!held) {
+        return false;
+    }
+
+    storeHeader.setFileDescriptor(fd);
+    storeHeader.reset();
+    storeHeader.read();
+
+    return storeHeader.getState() == RecordState::Synced && storeHeader.getFileType() == fileType;
+}
+
+static bool wrap_read_system(const int fd, system_store_t *store) {
+    if (!header_sound(fd, FILE_TYPE_SYSTEM)) {
+        LOG_ERROR("ER1201", "System store: system.bin header not sound");
+        return false;
+    }
+
+    store->device = storeHeader.getDevice();
+
+    const bool held = holds(fd, StoreHeader::bufferLength, DeviceRecord::bufferLength);
+    deviceRecord.setFileDescriptor(fd);
+    deviceRecord.reset();
+
+    if (held) {
+        deviceRecord.readAt(0);
+    }
+
+    if (deviceRecord.getState() != RecordState::Synced) {
+        LOG_ERROR("ER1202", "System store: the device record not sound");
+        return false;
+    }
+
+    store->record = deviceRecord.get();
+    return true;
+}
+
+// The sound lines of this device's health.bin; the others stay at zero
+static void wrap_read_health(const int fd, system_store_t *store) {
+    if (!header_sound(fd, FILE_TYPE_COPY_HEALTH) || storeHeader.getDevice() != store->device) {
+        LOG_ERROR("ER1203", "System store: health.bin header not sound, or of another device");
+        return;
+    }
+
+    uint32_t unsound = 0;
+
+    for (uint32_t index = 0; index < HEALTH_LINES; index++) {
+        const bool held = holds(fd, StoreHeader::bufferLength + index * HealthLine::bufferLength,
+                                HealthLine::bufferLength);
+        healthLine.setFileDescriptor(fd);
+        healthLine.reset();
+
+        if (held) {
+            healthLine.readAt(index);
+        }
+
+        const bool sound = healthLine.getState() == RecordState::Synced;
+        unsound += sound ? 0 : 1;
+
+        if (sound) {
+            store->health[index / DATA_COPIES][index % DATA_COPIES] = healthLine.get();
+        }
+    }
+
+    if (unsound > 0) {
+        LOG_ERROR("ER1204", "System store: %lu lines of health.bin missing or not sound", (unsigned long) unsound);
+    }
+}
+
+bool read_system_store(const char *systemPath, const char *healthPath, system_store_t *store) {
+    *store = {};
+
+    const int fd = open(systemPath, O_RDONLY);
+
+    if (fd < 0) {
+        return false;
+    }
+
+    const bool systemRead = wrap_read_system(fd, store);
+    close(fd);
+
+    if (!systemRead) {
+        return false;
+    }
+
+    const int healthFd = open(healthPath, O_RDONLY);
+
+    if (healthFd < 0) {
+        LOG_STATUS("System store: no %s yet", healthPath);
+        return true;
+    }
+
+    wrap_read_health(healthFd, store);
+    close(healthFd);
+
+    return true;
+}
+
+
+// ************** Writing
+
+// A store file opened read-write, made if missing
+static int open_store_file(const char *path) {
+    const bool present = file_exists(path);
+
+    return present ? open(path, O_RDWR) : open(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+}
+
+// The header, unless the file holds it already. True if it is on the file
+static bool write_header(const int fd, const uint8_t fileType, const uint64_t device) {
+    const bool held = header_sound(fd, fileType) && storeHeader.getDevice() == device;
+
+    if (held) {
+        return true;
+    }
+
+    storeHeader.make(fileType, device);
+    storeHeader.saveInto(fd);
+    writes++;
+
+    return storeHeader.getState() == RecordState::Synced;
+}
+
+// A line, unless the file holds it already, the same field for field. True if it is on the file
+template<typename R>
+static bool write_line(const int fd, const uint32_t index, R &line, R &onFile) {
+    const bool held = holds(fd, StoreHeader::bufferLength + index * R::bufferLength, R::bufferLength);
+    onFile.setFileDescriptor(fd);
+    onFile.reset();
+
+    if (held) {
+        onFile.readAt(index);
+    }
+
+    const bool same = onFile.getState() == RecordState::Synced && onFile.sameFields(line);
+
+    if (same) {
+        return true;
+    }
+
+    line.saveInto(fd);
+    writes++;
+
+    return line.getState() == RecordState::Synced;
+}
+
+static bool wrap_write_system(const int fd, const system_store_t &store) {
+    const bool headerWritten = write_header(fd, FILE_TYPE_SYSTEM, store.device);
+
+    deviceRecord.set(store.record);
+    const bool recordWritten = headerWritten && write_line(fd, 0, deviceRecord, deviceOnFile);
+
+    return recordWritten;
+}
+
+static bool wrap_write_health(const int fd, const system_store_t &store) {
+    bool written = write_header(fd, FILE_TYPE_COPY_HEALTH, store.device);
+
+    for (uint32_t index = 0; index < HEALTH_LINES && written; index++) {
+        const uint8_t slot = index / DATA_COPIES;
+        const uint8_t copy = index % DATA_COPIES;
+
+        healthLine.set(DATA_FILE_TYPES[slot], copy, store.health[slot][copy]);
+        written = write_line(fd, index, healthLine, healthOnFile);
+    }
+
+    return written;
+}
+
+bool write_system_store(const char *systemPath, const char *healthPath, const system_store_t &store) {
+    const int fd = open_store_file(systemPath);
+
+    if (fd < 0) {
+        LOG_ERROR("ER1205", "System store: %s could not be opened to write", systemPath);
+        return false;
+    }
+
+    const bool systemWritten = wrap_write_system(fd, store);
+    close(fd);
+
+    const int healthFd = open_store_file(healthPath);
+
+    if (healthFd < 0) {
+        LOG_ERROR("ER1206", "System store: %s could not be opened to write", healthPath);
+        return false;
+    }
+
+    const bool healthWritten = wrap_write_health(healthFd, store);
+    close(healthFd);
+
+    if (!systemWritten || !healthWritten) {
+        LOG_ERROR("ER1207", "System store: not all written to %s and %s", systemPath, healthPath);
+        return false;
+    }
+
+    return true;
+}
+
+uint32_t system_store_writes() {
+    return writes;
+}
+
+
+// ************** Merging
+
+static uint32_t larger(const uint32_t a, const uint32_t b) {
+    return a > b ? a : b;
+}
+
+static void merge_health(copy_health_t &into, const copy_health_t &from) {
+    const bool fromLater = from.lastCheckBoot > into.lastCheckBoot;
+
+    into.firstReadsFailed = larger(into.firstReadsFailed, from.firstReadsFailed);
+    into.readsAgainFailed = larger(into.readsAgainFailed, from.readsAgainFailed);
+    into.recordsRepaired = larger(into.recordsRepaired, from.recordsRepaired);
+    into.repairsFailed = larger(into.repairsFailed, from.repairsFailed);
+    into.damaged = into.damaged || from.damaged;
+    into.outOfOrder = into.outOfOrder || from.outOfOrder;
+
+    for (uint8_t number = 0; number < MOST_HEADER_COPIES; number++) {
+        into.headerCopyDamaged[number] = into.headerCopyDamaged[number] || from.headerCopyDamaged[number];
+    }
+
+    into.lastCheckSound = fromLater ? from.lastCheckSound : into.lastCheckSound;
+    into.lastCheckBoot = fromLater ? from.lastCheckBoot : into.lastCheckBoot;
+}
+
+void merge_system_store(system_store_t &into, const system_store_t &from) {
+    const bool selfTestLater = from.record.selfTestBoot > into.record.selfTestBoot;
+
+    into.record.boots = larger(into.record.boots, from.record.boots);
+    into.record.bootsWithoutCard = larger(into.record.bootsWithoutCard, from.record.bootsWithoutCard);
+    into.record.selfTestPassed = selfTestLater ? from.record.selfTestPassed : into.record.selfTestPassed;
+    into.record.selfTestFailed = selfTestLater ? from.record.selfTestFailed : into.record.selfTestFailed;
+    into.record.selfTestBoot = selfTestLater ? from.record.selfTestBoot : into.record.selfTestBoot;
+
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
+        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            merge_health(into.health[slot][copy], from.health[slot][copy]);
+        }
+    }
+}
+
+
+// ************** The live store
+
+uint64_t device_id() {
+    return ESP.getEfuseMac() & 0xFFFFFFFFFFFFULL;
+}
+
+// One medium's store, merged into the live one if it is this device's
+static void merge_medium(const char *systemPath, const char *healthPath) {
+    system_store_t store;
+    const bool found = read_system_store(systemPath, healthPath, &store);
+
+    if (!found) {
+        LOG_STATUS("System store: none in %s", systemPath);
+        return;
+    }
+
+    if (store.device != live.device) {
+        LOG_ERROR("ER1208", "System store: %s is of another device, %012llx; left out", systemPath,
+                  (unsigned long long) store.device);
+        return;
+    }
+
+    merge_system_store(live, store);
+}
+
+void system_store_begin() {
+    live = {};
+    live.device = device_id();
+
+    if (card_mounted()) {
+        merge_medium(CARD_SYSTEM_FILE, CARD_HEALTH_FILE);
+    }
+
+    merge_medium(FLASH_SYSTEM_FILE, FLASH_HEALTH_FILE);
+
+    live.record.boots++;
+    live.record.bootsWithoutCard += card_mounted() ? 0 : 1;
+
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
+        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            navigator_copy_health(DATA_FILE_TYPES[slot], copy) = live.health[slot][copy];
+        }
+    }
+
+    set_write_mark({ live.device, live.record.boots });
+    LOG_STATUS("Boot %lu of device %012llx, %lu of them without the card", (unsigned long) live.record.boots,
+               (unsigned long long) live.device, (unsigned long) live.record.bootsWithoutCard);
+
+    save_system_store();
+}
+
+void save_system_store() {
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
+        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            live.health[slot][copy] = navigator_copy_health(DATA_FILE_TYPES[slot], copy);
+        }
+    }
+
+    if (card_mounted()) {
+        write_system_store(CARD_SYSTEM_FILE, CARD_HEALTH_FILE, live);
+    }
+
+    write_system_store(FLASH_SYSTEM_FILE, FLASH_HEALTH_FILE, live);
+}
+
+void record_self_test(const uint32_t passed, const uint32_t failed) {
+    live.record.selfTestBoot = live.record.boots;
+    live.record.selfTestPassed = passed;
+    live.record.selfTestFailed = failed;
+
+    save_system_store();
+}
+
+uint32_t boot_number() {
+    return live.record.boots;
+}
+
+const device_record_t &device_record() {
+    return live.record;
+}
