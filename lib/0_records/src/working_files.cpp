@@ -1,18 +1,27 @@
 #include "records.h"
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <errno.h>
 
 static bool selfTestFiles = false;
 static bool testDataCopies = false;
 static uint32_t switches = 0;
 static data_read_again_hook_t readAgainHook = nullptr;
 
-// A folder, made if it is not there. On the card, where access() works for folders
+// The data files whose health is kept, by file type, and their health: the navigator's copies, then the self test's
+static constexpr uint8_t MOST_DATA_FILES = 8;
+static uint8_t healthFileTypes[MOST_DATA_FILES] = {};
+static uint8_t healthFileCount = 0;
+static copy_health_t health[2][MOST_DATA_FILES][DATA_COPIES] = {};
+static copy_health_t healthOverflow = {};
+
+
+// A folder, made if it is not there. On the flash, where access() always fails, mkdir finds it there instead
 static bool make_folder(const char *folder) {
     const bool folderExists = access(folder, F_OK) == 0;
     const int madeFolder = folderExists ? 0 : mkdir(folder, 0777);
 
-    return madeFolder == 0;
+    return madeFolder == 0 || errno == EEXIST;
 }
 
 uint8_t data_header_copies(const uint8_t copy) {
@@ -24,7 +33,8 @@ static bool header_copies_folder(const uint8_t copy, char *path, const size_t si
     const bool onCard = copy < DATA_SET_SD_COPIES;
 
     const int length = testDataCopies
-        ? snprintf(path, size, "%s/headers-%s", SELF_TEST_FOLDER, onCard ? "sd" : "flash")
+        ? snprintf(path, size, "%s/headers-%s", onCard ? SELF_TEST_FOLDER : FLASH_SELF_TEST_FOLDER,
+                   onCard ? "sd" : "flash")
         : snprintf(path, size, "%s", onCard ? "/sd/navi/headers" : "/flash/navi/headers");
 
     return copy < DATA_COPIES && length >= 0 && (size_t) length < size;
@@ -84,6 +94,14 @@ bool use_test_data_copies(const bool selfTest) {
         return false;
     }
 
+    // The flash's test folder, which the numbered ones of the flash set go in
+    const bool flashFolderMade = DATA_SET_FLASH_COPIES == 0 || make_folder(FLASH_SELF_TEST_FOLDER);
+
+    if (!flashFolderMade) {
+        LOG_ERROR("ER0134", "Self test folder %s could not be made", FLASH_SELF_TEST_FOLDER);
+        return false;
+    }
+
     testDataCopies = true;
 
     for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
@@ -111,6 +129,9 @@ bool use_test_data_copies(const bool selfTest) {
             }
         }
     }
+
+    // Fresh copies are made for each test: what was found of the last ones is forgotten
+    memset(health[1], 0, sizeof(health[1]));
 
     switches++;
     return true;
@@ -150,7 +171,8 @@ bool data_copy_folder(const uint8_t copy, char *path, const size_t size) {
     const bool onCard = copy < DATA_SET_SD_COPIES;
     const unsigned number = onCard ? copy + 1 : copy - DATA_SET_SD_COPIES + 1;
 
-    const int length = testDataCopies ? snprintf(path, size, "%s/%u", SELF_TEST_FOLDER, (unsigned) copy + 1)
+    const char *testFolder = onCard ? SELF_TEST_FOLDER : FLASH_SELF_TEST_FOLDER;
+    const int length = testDataCopies ? snprintf(path, size, "%s/%u", testFolder, (unsigned) copy + 1)
                                      : snprintf(path, size, "%s/%u", onCard ? "/sd/navi" : "/flash/navi", number);
 
     if (copy >= DATA_COPIES || length < 0 || (size_t) length >= size) {
@@ -177,6 +199,52 @@ bool data_copy_path(const uint8_t copy, const char *file, char *path, const size
     }
 
     return true;
+}
+
+bool same_data_set(const uint8_t copy, const uint8_t other) {
+    return (copy < DATA_SET_SD_COPIES) == (other < DATA_SET_SD_COPIES);
+}
+
+uint8_t data_set_first_copy(const uint8_t copy) {
+    return copy < DATA_SET_SD_COPIES ? 0 : DATA_SET_SD_COPIES;
+}
+
+copy_health_t &copy_health(const uint8_t fileType, const uint8_t copy) {
+    const uint8_t bank = testDataCopies ? 1 : 0;
+    uint8_t slot = 0;
+
+    while (slot < healthFileCount && healthFileTypes[slot] != fileType) {
+        slot++;
+    }
+
+    if (slot == MOST_DATA_FILES || copy >= DATA_COPIES) {
+        LOG_ERROR("ER0133", "No health kept for file type %u, copy %u", (unsigned) fileType, (unsigned) copy + 1);
+        healthOverflow = {};
+        return healthOverflow;
+    }
+
+    healthFileTypes[slot] = fileType;
+    healthFileCount += slot == healthFileCount ? 1 : 0;
+
+    return health[bank][slot][copy];
+}
+
+bool copies_damaged() {
+    const uint8_t bank = testDataCopies ? 1 : 0;
+    bool damaged = false;
+
+    for (uint8_t slot = 0; slot < healthFileCount; slot++) {
+        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            const copy_health_t &copyHealth = health[bank][slot][copy];
+            damaged = damaged || copyHealth.damaged;
+
+            for (const bool headerCopyDamaged : copyHealth.headerCopyDamaged) {
+                damaged = damaged || headerCopyDamaged;
+            }
+        }
+    }
+
+    return damaged;
 }
 
 bool file_exists(const char *path) {

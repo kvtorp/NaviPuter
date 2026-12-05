@@ -6,6 +6,7 @@
 #include <body_index.h>
 #include <stars_calc.h>
 #include "stars_test.h"
+#include <file_check.h>
 #include <self_test.h>
 #include <vector.h>
 #include <Arduino.h>
@@ -90,428 +91,6 @@ void test_almanac(self_test_t *test) {
 }
 
 
-// ************** File diagnostics
-
-/*
- * Joins: what the file check adds for the data files whose records follow each other in time, to find a record that is
- * sound and at its own index but holds another day or year. The bounds of NaviFication (generation.toml, checks).
- */
-
-// No joins to check: the catalogues and the device's own files
-struct NoJoins {
-    uint32_t broken = 0;
-
-    template<typename R>
-    void check(const char *label, const R &record) { }
-};
-
-// Each day of a body's series begins where the day before ends, t = -1 against t = +1, within twice the series'
-// accuracy: both ends are on the kernel within it. No body moves less than 5e-4 of its distance in a day
-class PlanetJoins {
-public:
-    uint32_t broken = 0;
-
-    void check(const char *label, const PlanetsRecord &record) {
-        double begin[3];
-        double end[3];
-
-        for (int axis = 0; axis < 3; axis++) {
-            begin[axis] = 0;
-            end[axis] = 0;
-
-            for (int order = 0; order <= CHEBYSHEV_DEGREE; order++) {
-                const double coefficient = record.getCoefficient(axis, order);
-                begin[axis] += order % 2 == 0 ? coefficient : -coefficient;
-                end[axis] += coefficient;
-            }
-        }
-
-        const bool follows = record.getBodyIndex() == previousBody && record.getDayOffset() == previousDay + 1;
-
-        if (follows) {
-            const double gap = distance(begin, previousEnd) / length(previousEnd);
-
-            if (gap > 2 * CHECK_SERIES_ACCURACY) {
-                LOG_ERROR("ER0536", "%s: body %u, day %u begins %.1e of its distance from where the day before ends, "
-                          "more than %.0e", label, (unsigned) record.getBodyIndex(), (unsigned) record.getDayOffset(),
-                          gap, 2 * CHECK_SERIES_ACCURACY);
-                broken++;
-            }
-        }
-
-        previousBody = record.getBodyIndex();
-        previousDay = record.getDayOffset();
-        memcpy(previousEnd, end, sizeof(end));
-    }
-
-private:
-    int previousBody = -1;
-    int previousDay = -1;
-    double previousEnd[3] = {};
-
-    static double length(const double *v) {
-        return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    }
-
-    static double distance(const double *a, const double *b) {
-        const double d[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
-        return length(d);
-    }
-};
-
-// The fourth difference of five years of a star's direction, which cancels its slow curvature and leaves the rounding:
-// a year out of place shows in it up to six times over
-class StarSmoothness {
-public:
-    uint32_t broken = 0;
-
-    void check(const char *label, const StarPositionsRecord &record) {
-        const bool sameStar = record.getStarIndex() == star;
-
-        star = record.getStarIndex();
-        years = sameStar ? years + 1 : 1;
-
-        // The last five years, the newest last
-        memmove(directions[0], directions[1], sizeof(directions) - sizeof(directions[0]));
-        directions[4][0] = record.getX();
-        directions[4][1] = record.getY();
-        directions[4][2] = record.getZ();
-
-        if (years < 5) {
-            return;
-        }
-
-        double fourth[3];
-
-        for (int axis = 0; axis < 3; axis++) {
-            fourth[axis] = directions[0][axis] - 4 * directions[1][axis] + 6 * directions[2][axis] -
-                           4 * directions[3][axis] + directions[4][axis];
-        }
-
-        const double arcseconds = sqrt(fourth[0] * fourth[0] + fourth[1] * fourth[1] + fourth[2] * fourth[2]) *
-                                  RAD_TO_DEG * 3600;
-
-        if (arcseconds > CHECK_STAR_SMOOTHNESS) {
-            LOG_ERROR("ER0537", "%s: star %u, years %u to %u not smooth, fourth difference %.3f\", more than %.1f\"",
-                      label, (unsigned) star, (unsigned) record.getYearIndex() - 4, (unsigned) record.getYearIndex(),
-                      arcseconds, CHECK_STAR_SMOOTHNESS);
-            broken++;
-        }
-    }
-
-private:
-    int star = -1;
-    uint32_t years = 0;
-    double directions[5][3] = {};
-};
-
-typedef enum {
-    FILE_CHECK_OK,
-    FILE_CHECK_ABSENT,  // Not present, and allowed to be
-    FILE_CHECK_BAD
-} file_check_t;
-
-// Header, file type and every line of an open file, its length when recordSize is given, and the joins of the lines;
-// the file must be closed by the caller
-template<typename H, typename R, typename C, typename J>
-static file_check_t wrap_check_file(const char *label, const int fileDescriptor, const uint8_t fileType, H &header,
-                                    R &record, C lineCount, const size_t recordSize, J &joins) {
-    if (header.getState() != RecordState::Synced) {
-        LOG_ERROR("ER0510", "%s: header could not be read", label);
-        return FILE_CHECK_BAD;
-    }
-
-    if (header.getFileType() != fileType) {
-        LOG_ERROR("ER0511", "%s: file type %u, expected %u", label, (unsigned) header.getFileType(), (unsigned) fileType);
-        return FILE_CHECK_BAD;
-    }
-
-    const uint32_t lines = lineCount(header);
-    const unsigned long start = micros();
-
-    // A data file holds exactly the lines its header says: a short one is torn or has lost a cluster
-    const off_t expectedLength = (off_t) (H::bufferLength + (size_t) lines * recordSize);
-    const off_t length = recordSize > 0 ? lseek(fileDescriptor, 0, SEEK_END) : expectedLength;
-
-    if (length != expectedLength) {
-        LOG_ERROR("ER0535", "%s: %ld bytes, its header says %ld", label, (long) length, (long) expectedLength);
-        return FILE_CHECK_BAD;
-    }
-
-    for (uint32_t line = 0; line < lines; line++) {
-        record.reset();
-        record.readAt(line);
-
-        if (record.getState() != RecordState::Synced) {
-            LOG_ERROR("ER0512", "%s: line %lu of %lu could not be read", label, (unsigned long) line, (unsigned long) lines);
-            return FILE_CHECK_BAD;
-        }
-
-        joins.check(label, record);
-    }
-
-    if (joins.broken > 0) {
-        LOG_ERROR("ER0538", "%s: every line sound, but %lu do not follow the line before", label,
-                  (unsigned long) joins.broken);
-        return FILE_CHECK_BAD;
-    }
-
-    LOG_STATUS("%s: OK, %lu lines checked in %lu us", label, (unsigned long) lines, micros() - start);
-    return FILE_CHECK_OK;
-}
-
-// lineCount gives the number of lines from the header. recordSize, for a data file, checks its length as well, and
-// joins how its lines follow each other
-template<typename H, typename R, typename C, typename J>
-static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
-                               H &header, R &record, C lineCount, const size_t recordSize, J &joins) {
-    const bool present = file_exists(path);
-
-    if (!present && optional) {
-        LOG_STATUS("%s: absent", label);
-        return FILE_CHECK_ABSENT;
-    }
-
-    if (!present) {
-        LOG_ERROR("ER0513", "%s: missing, %s", label, path);
-        return FILE_CHECK_BAD;
-    }
-
-    const int fileDescriptor = open(path, O_RDONLY);
-
-    if (fileDescriptor < 0) {
-        LOG_ERROR("ER0514", "%s: could not be opened", label);
-        return FILE_CHECK_BAD;
-    }
-
-    header.setFileDescriptor(fileDescriptor);
-    record.setFileDescriptor(fileDescriptor);
-    header.reset();
-    header.read();
-
-    const file_check_t result = wrap_check_file(label, fileDescriptor, fileType, header, record, lineCount, recordSize,
-                                                joins);
-
-    close(fileDescriptor);
-    return result;
-}
-
-template<typename H, typename R, typename C>
-static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
-                               H &header, R &record, C lineCount) {
-    NoJoins joins;
-
-    return check_file(label, path, fileType, optional, header, record, lineCount, 0, joins);
-}
-
-// The count of matches that decides a body index rebuild at startup, reported here as well: the index must hold one
-// name for every body in the catalogues
-static file_check_t check_body_index_matches(const file_check_t contents, IndexHeader &header) {
-    if (contents != FILE_CHECK_OK) {
-        return contents;
-    }
-
-    const uint32_t expectedMatches = BodyIndex.countCatalogueBodies();
-
-    LOG_STATUS("Body index: %lu names, the catalogues %lu, in %lu vertices", (unsigned long) header.getMatchCount(),
-               (unsigned long) expectedMatches, (unsigned long) header.getVertexCount());
-
-    if (header.getMatchCount() != expectedMatches) {
-        LOG_ERROR("ER0534", "Body index: the count of names differs from the catalogues");
-        return FILE_CHECK_BAD;
-    }
-
-    return FILE_CHECK_OK;
-}
-
-// Kept off the stack: an observation line holds a full observation
-static StarCatalogueHeader starCatalogueHeader;
-static StarCatalogueRecord starCatalogueRecord;
-static StarPositionsHeader starPositionsHeader;
-static StarPositionsRecord starPositionsRecord(starPositionsHeader);
-static PlanetsHeader planetsHeader;
-static PlanetsRecord planetsRecord(planetsHeader);
-static SolarCatalogHeader solarCatalogHeader;
-static SolarCatalogBody solarCatalogBody;
-static IndexHeader indexHeader;
-static IndexVertex indexVertex;
-static PersistenceHeader persistenceHeader;
-static PersistenceRecord persistenceRecord;
-static ObservationsHeader observationsHeader;
-static ObservationRecord observationRecord;
-static InterceptsHeader interceptsHeader;
-static InterceptRecord interceptRecord;
-static FixesHeader fixesHeader;
-static FixRecord fixRecord;
-
-static void tally(file_check_counts_t &counts, const file_check_t result, const bool working) {
-    counts.ok += result == FILE_CHECK_OK ? 1 : 0;
-    counts.absent += result == FILE_CHECK_ABSENT ? 1 : 0;
-    counts.bad += result == FILE_CHECK_BAD ? 1 : 0;
-    counts.workingBad += result == FILE_CHECK_BAD && working ? 1 : 0;
-}
-
-// Every copy of a data file, each on its own: present, header, file type, length, every line sound at its index, and
-// the lines following each other (J, as PlanetJoins)
-template<typename J, typename H, typename R, typename C>
-static void check_data_file(file_check_counts_t &counts, const char *label, const char *file, const uint8_t fileType,
-                            H &header, R &record, C lineCount) {
-    char folder[DATA_PATH_LENGTH];
-    char path[DATA_PATH_LENGTH];
-    char name[DATA_PATH_LENGTH + 32];
-
-    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-        const bool pathMade = data_copy_folder(copy, folder, sizeof(folder)) &&
-                              data_copy_path(copy, file, path, sizeof(path));
-        snprintf(name, sizeof(name), "%s in %s", label, pathMade ? folder : "?");
-
-        J joins;
-        const file_check_t result = pathMade
-            ? check_file(name, path, fileType, false, header, record, lineCount, R::bufferLength, joins)
-            : FILE_CHECK_BAD;
-
-        tally(counts, result, false);
-        counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
-    }
-}
-
-// Whether the first length bytes of two files are the same
-static bool same_start(const char *pathA, const char *pathB, const size_t length) {
-    uint8_t a[32];
-    uint8_t b[32];
-
-    const int descriptorA = open(pathA, O_RDONLY);
-    const int descriptorB = open(pathB, O_RDONLY);
-    const ssize_t readA = descriptorA >= 0 && length <= sizeof(a) ? read(descriptorA, a, length) : -1;
-    const ssize_t readB = descriptorB >= 0 && length <= sizeof(b) ? read(descriptorB, b, length) : -1;
-
-    if (descriptorA >= 0) {
-        close(descriptorA);
-    }
-
-    if (descriptorB >= 0) {
-        close(descriptorB);
-    }
-
-    return readA == (ssize_t) length && readB == (ssize_t) length && memcmp(a, b, length) == 0;
-}
-
-// One header copy: its header sound, of its file type, nothing after it, and the header of the set's first copy
-template<typename H>
-static file_check_t wrap_check_header_copy(const char *label, const int fileDescriptor, const uint8_t fileType,
-                                           H &header) {
-    header.setFileDescriptor(fileDescriptor);
-    header.reset();
-    header.read();
-
-    if (header.getState() != RecordState::Synced || header.getFileType() != fileType) {
-        LOG_ERROR("ER0539", "%s: header not sound, or of another file type", label);
-        return FILE_CHECK_BAD;
-    }
-
-    const off_t length = lseek(fileDescriptor, 0, SEEK_END);
-
-    if (length != (off_t) H::bufferLength) {
-        LOG_ERROR("ER0540", "%s: %ld bytes, a header is %u", label, (long) length, (unsigned) H::bufferLength);
-        return FILE_CHECK_BAD;
-    }
-
-    return FILE_CHECK_OK;
-}
-
-// Every header copy of every set of a data file (data_header_copy_path)
-template<typename H>
-static void check_header_copies(file_check_counts_t &counts, const char *label, const char *file,
-                                const uint8_t fileType, H &header) {
-    char path[DATA_PATH_LENGTH];
-    char copyPath[DATA_PATH_LENGTH];
-    char name[DATA_PATH_LENGTH + 32];
-
-    // The first copy of each set: the card's, then the flash's
-    const uint8_t firstCopies[] = { 0, DATA_SET_SD_COPIES };
-
-    for (const uint8_t copy : firstCopies) {
-        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
-            const bool pathMade = data_header_copy_path(copy, number, file, path, sizeof(path)) &&
-                                  data_copy_path(copy, file, copyPath, sizeof(copyPath));
-            snprintf(name, sizeof(name), "%s header in %s", label, pathMade ? path : "?");
-
-            const int fileDescriptor = pathMade ? open(path, O_RDONLY) : -1;
-
-            if (fileDescriptor < 0) {
-                LOG_ERROR("ER0541", "%s: missing", name);
-                tally(counts, FILE_CHECK_BAD, false);
-                counts.copiesBad++;
-                continue;
-            }
-
-            const file_check_t checked = wrap_check_header_copy(name, fileDescriptor, fileType, header);
-            close(fileDescriptor);
-
-            const bool same = same_start(path, copyPath, H::bufferLength);
-
-            if (checked == FILE_CHECK_OK && !same) {
-                LOG_ERROR("ER0542", "%s: not the header of %s", name, copyPath);
-            }
-
-            const file_check_t result = checked == FILE_CHECK_OK && same ? FILE_CHECK_OK : FILE_CHECK_BAD;
-
-            if (result == FILE_CHECK_OK) {
-                LOG_STATUS("%s: OK, the header of %s", name, copyPath);
-            }
-
-            tally(counts, result, false);
-            counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
-        }
-    }
-}
-
-file_check_counts_t check_star_files() {
-    LOG_STATUS("File check started");
-
-    file_check_counts_t counts;
-
-    check_data_file<NoJoins>(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
-        starCatalogueHeader, starCatalogueRecord, star_catalogue_records);
-    check_data_file<StarSmoothness>(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
-        starPositionsHeader, starPositionsRecord, star_positions_records);
-    check_data_file<PlanetJoins>(counts, "Planet ephemeris", FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS,
-        planetsHeader, planetsRecord, planets_records);
-    check_data_file<NoJoins>(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
-        solarCatalogHeader, solarCatalogBody, solar_catalogue_records);
-
-    check_header_copies(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
-        starCatalogueHeader);
-    check_header_copies(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
-        starPositionsHeader);
-    check_header_copies(counts, "Planet ephemeris", FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS,
-        planetsHeader);
-    check_header_copies(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
-        solarCatalogHeader);
-
-    tally(counts, check_body_index_matches(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
-        indexHeader, indexVertex,
-        [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); }), indexHeader), false);
-    tally(counts, check_file("Persistence", PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, false,
-        persistenceHeader, persistenceRecord,
-        [](PersistenceHeader &h) -> uint32_t { return 1; }), false);
-    tally(counts, check_file("Observations", working_path(ASTRO_OBSERVATIONS), FILE_TYPE_OBSERVATIONS, true,
-        observationsHeader, observationRecord,
-        [](ObservationsHeader &h) -> uint32_t { return h.getObservationCount(); }), true);
-    tally(counts, check_file("Intercepts", working_path(ASTRO_INTERCEPTS), FILE_TYPE_INTERCEPTS, true,
-        interceptsHeader, interceptRecord,
-        [](InterceptsHeader &h) -> uint32_t { return h.getInterceptCount(); }), true);
-    tally(counts, check_file("Fixes", working_path(ASTRO_FIXES), FILE_TYPE_FIXES, true,
-        fixesHeader, fixRecord,
-        [](FixesHeader &h) -> uint32_t { return h.getFixCount(); }), true);
-
-    LOG_STATUS("File check done: %d OK, %d absent, %d bad, of them %d copies of the data files", counts.ok,
-               counts.absent, counts.bad, counts.copiesBad);
-
-    return counts;
-}
-
-
 // ************** Files
 
 // The solar system bodies in use, by name, as in the solar catalogue
@@ -524,7 +103,7 @@ static const struct {
 };
 
 void test_files(self_test_t *test) {
-    const file_check_counts_t counts = check_star_files();
+    const file_check_counts_t counts = check_files();
 
     test_note(test, "%d files OK, %d absent, %d bad; the details are in the STATUS and ER lines above", counts.ok,
               counts.absent, counts.bad);
@@ -651,14 +230,14 @@ static void check_rebuilt_index(self_test_t *test, const char *how) {
         return;
     }
 
-    const file_check_t contents = check_file("Test body index", TEST_BODY_INDEX, FILE_TYPE_INDEX, false,
-        indexHeader, indexVertex, [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+    uint32_t matchCount = 0;
+    const file_check_t contents = check_index_file("Test body index", TEST_BODY_INDEX, &matchCount);
 
     snprintf(name, sizeof(name), "%s: every line of the index sound", how);
     check_true(test, name, contents == FILE_CHECK_OK);
 
     snprintf(name, sizeof(name), "%s: one name for every body in the catalogues", how);
-    check_near(test, name, indexHeader.getMatchCount(), BodyIndex.countCatalogueBodies(), 0, " names");
+    check_near(test, name, matchCount, BodyIndex.countCatalogueBodies(), 0, " names");
 
     uint32_t missing = 0;
 
@@ -796,12 +375,12 @@ static bool navigator_star_catalogue(char *path, const size_t size) {
     return false;
 }
 
-// The star catalogue into every copy of the self test's, and its header into every header copy
-static bool make_test_copies(const char *source) {
+// A data file into every copy of the self test's, and its header into every header copy
+static bool make_test_copies(const char *file, const char *source, const size_t headerSize) {
     char path[DATA_PATH_LENGTH];
 
     for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-        const bool pathMade = data_copy_path(copy, FILE_NAME_STAR_CATALOGUE, path, sizeof(path));
+        const bool pathMade = data_copy_path(copy, file, path, sizeof(path));
         const bool copied = pathMade && copy_file(source, path);
 
         if (!copied) {
@@ -809,9 +388,8 @@ static bool make_test_copies(const char *source) {
         }
 
         for (uint8_t number = 0; number < data_header_copies(copy); number++) {
-            const bool headerPathMade = data_header_copy_path(copy, number, FILE_NAME_STAR_CATALOGUE, path,
-                                                              sizeof(path));
-            const bool headerCopied = headerPathMade && copy_file(source, path, StarCatalogueHeader::bufferLength);
+            const bool headerPathMade = data_header_copy_path(copy, number, file, path, sizeof(path));
+            const bool headerCopied = headerPathMade && copy_file(source, path, headerSize);
 
             if (!headerCopied) {
                 return false;
@@ -859,7 +437,7 @@ static void wrap_test_data_copies(self_test_t *test, const char *source) {
     char path[DATA_PATH_LENGTH];
     const uint8_t last = DATA_COPIES - 1;
 
-    const bool made = make_test_copies(source);
+    const bool made = make_test_copies(FILE_NAME_STAR_CATALOGUE, source, StarCatalogueHeader::bufferLength);
 
     if (!check_true(test, "the star catalogue copied into the self test's copies", made)) {
         return;
@@ -1036,38 +614,40 @@ static bool navigator_data_file(const char *file, char *path, const size_t size)
 }
 
 /*
- * Every record of the first TEST_DAYS days, read from the source and saved into the test file. A record is read under
- * the source's header, which the header record is set to, and saved under the test file's: the same record, rebased,
- * by its key fields, as file hardening will repair a copy from another
+ * Every record of days days from firstDay, read from the source and saved into the test file. A record is read under
+ * the source's header, which the header record is set to, and saved under the test file's, given its place there by
+ * its key fields (placeAt): the same record, rebased, as repair rebases a record from one copy into another
  */
-static bool wrap_make_test_planets(const int from, const int to) {
+static bool wrap_make_planet_file(const int from, const int to, const uint16_t firstDay, const uint16_t days) {
     PlanetsHeader source;
     source.setFileDescriptor(from);
     source.reset();
     source.read();
 
-    if (source.getState() != RecordState::Synced || source.getNumDays() < TEST_DAYS) {
-        LOG_ERROR("ER1016", "Self test: the planet file to make the test file from has no sound header of %u days",
-                  (unsigned) TEST_DAYS);
+    if (source.getState() != RecordState::Synced || source.getNumDays() < firstDay + days) {
+        LOG_ERROR("ER1016", "Self test: the planet file to make a test file from has no sound header of %u days",
+                  (unsigned) (firstDay + days));
         return false;
     }
 
     for (uint8_t body = 0; body < EPHEMERIS_BODIES; body++) {
-        for (uint16_t day = 0; day < TEST_DAYS; day++) {
+        for (uint16_t day = 0; day < days; day++) {
             const bool sourceSet = testPlanetsHeader.make(source.getJulianStart(), source.getNumDays());
 
             testPlanetsRecord.setFileDescriptor(from);
             testPlanetsRecord.reset();
-            testPlanetsRecord.readAt((uint32_t) body * source.getNumDays() + day);
+            testPlanetsRecord.readAt((uint32_t) body * source.getNumDays() + firstDay + day);
 
             const bool read = testPlanetsRecord.getState() == RecordState::Synced;
-            const bool testSet = testPlanetsHeader.make(source.getJulianStart(), TEST_DAYS);
+            const bool testSet = testPlanetsHeader.make(source.getJulianStart() + firstDay, days);
 
             if (!sourceSet || !read || !testSet) {
-                LOG_ERROR("ER1017", "Self test: body %u, day %u could not be read for the test planet file",
+                LOG_ERROR("ER1017", "Self test: body %u, day %u could not be read for a test planet file",
                           (unsigned) body, (unsigned) day);
                 return false;
             }
+
+            testPlanetsRecord.placeAt((uint32_t) body * days + day);
 
             // Pointed at the test file, the record is no longer known to be there: Updated, so saving writes it
             testPlanetsRecord.write(to);
@@ -1085,27 +665,31 @@ static bool wrap_make_test_planets(const int from, const int to) {
     return testPlanetsHeader.getState() == RecordState::Synced;
 }
 
-static bool make_test_planets(const char *source) {
+static bool make_planet_file(const char *source, const char *path, const uint16_t firstDay, const uint16_t days) {
     const int from = open(source, O_RDONLY);
 
     if (from < 0) {
-        LOG_ERROR("ER1019", "Self test: %s could not be opened to make the test planet file", source);
+        LOG_ERROR("ER1019", "Self test: %s could not be opened to make a test planet file", source);
         return false;
     }
 
-    const int to = open(TEST_PLANETS, O_RDWR | O_CREAT | O_TRUNC);
+    const int to = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
 
     if (to < 0) {
         close(from);
-        LOG_ERROR("ER1020", "Self test: %s could not be made", TEST_PLANETS);
+        LOG_ERROR("ER1020", "Self test: %s could not be made", path);
         return false;
     }
 
-    const bool made = wrap_make_test_planets(from, to);
+    const bool made = wrap_make_planet_file(from, to, firstDay, days);
     close(to);
     close(from);
 
     return made;
+}
+
+static bool make_test_planets(const char *source) {
+    return make_planet_file(source, TEST_PLANETS, 0, TEST_DAYS);
 }
 
 /*
@@ -1153,12 +737,8 @@ static bool test_record_sound(const uint32_t index) {
     return testPlanetsRecord.getState() == RecordState::Synced;
 }
 
-static file_check_t check_test_planets(PlanetJoins &joins) {
-    PlanetsHeader header;
-    PlanetsRecord record(header);
-
-    return check_file("Test planet file", TEST_PLANETS, FILE_TYPE_SOLAR_EPHEMERIS, false, header, record,
-                      planets_records, PlanetsRecord::bufferLength, joins);
+static file_check_t check_test_planets(uint32_t *joinsBroken) {
+    return check_planet_file("Test planet file", TEST_PLANETS, joinsBroken);
 }
 
 static void wrap_test_misplaced_records(self_test_t *test, const char *source) {
@@ -1171,9 +751,9 @@ static void wrap_test_misplaced_records(self_test_t *test, const char *source) {
         return;
     }
 
-    PlanetJoins madeJoins;
+    uint32_t madeBroken = 0;
     check_true(test, "the test planet file: every line sound, and every day beginning where the day before ends",
-               check_test_planets(madeJoins) == FILE_CHECK_OK);
+               check_test_planets(&madeBroken) == FILE_CHECK_OK);
 
     test_note(test, "records moved on purpose in %s: the ER0103, ER0536 and ER0538 lines are expected", TEST_PLANETS);
 
@@ -1184,11 +764,11 @@ static void wrap_test_misplaced_records(self_test_t *test, const char *source) {
              (unsigned) MOVED_DAY, (unsigned) MOVED_DAY + 1);
 
     if (check_true(test, name, dayMoved && landed == movedPlace)) {
-        PlanetJoins joins;
-        const file_check_t result = check_test_planets(joins);
+        uint32_t broken = 0;
+        const file_check_t result = check_test_planets(&broken);
 
         check_true(test, "a day of another day: read sound, at its own index", test_record_sound(movedPlace));
-        check_true(test, "a day of another day: found by the joins", result == FILE_CHECK_BAD && joins.broken > 0);
+        check_true(test, "a day of another day: found by the joins", result == FILE_CHECK_BAD && broken > 0);
     }
 
     // A day beyond its bound: body MOVED_BODY - 1, day TEST_DAYS + 2 has the index of body MOVED_BODY, day 2
@@ -1223,4 +803,214 @@ void test_misplaced_records(self_test_t *test) {
     }
 
     wrap_test_misplaced_records(test, source);
+}
+
+
+// ************** File repair
+
+// The planet test copies: the card's set over REPAIR_SD_DAYS days from the start of the navigator's, the flash set's
+// over REPAIR_FLASH_DAYS from REPAIR_FLASH_FIRST_DAY, so that its records are rebased when repaired from the card's
+static constexpr uint16_t REPAIR_SD_DAYS = 20;
+static constexpr uint16_t REPAIR_FLASH_FIRST_DAY = 5;
+static constexpr uint16_t REPAIR_FLASH_DAYS = 10;
+static const char *PRISTINE_FLASH_PLANETS = "/sd/navi/test/pristine-flash-solar.bin";
+
+// A moon record of the flash set's planet copy, damaged in its coefficients
+static constexpr off_t FLASH_PLANET_BYTE =
+    PlanetsHeader::bufferLength + ((off_t) SOLAR_INDEX(SOLAR_MOON) * REPAIR_FLASH_DAYS + 2) * PlanetsRecord::bufferLength
+    + 10;
+
+// Whether two files hold the same bytes
+static bool wrap_files_same(const int a, const int b) {
+    uint8_t bufferA[128];
+    uint8_t bufferB[128];
+
+    while (true) {
+        const ssize_t readA = read(a, bufferA, sizeof(bufferA));
+        const ssize_t readB = read(b, bufferB, sizeof(bufferB));
+
+        if (readA != readB || readA < 0) {
+            return false;
+        }
+
+        if (readA == 0) {
+            return true;
+        }
+
+        if (memcmp(bufferA, bufferB, readA) != 0) {
+            return false;
+        }
+    }
+}
+
+static bool files_same(const char *pathA, const char *pathB) {
+    const int a = open(pathA, O_RDONLY);
+    const int b = open(pathB, O_RDONLY);
+    const bool same = a >= 0 && b >= 0 && wrap_files_same(a, b);
+
+    if (a >= 0) {
+        close(a);
+    }
+
+    if (b >= 0) {
+        close(b);
+    }
+
+    return same;
+}
+
+// The planet file into the self test's copies: each set its own span, and the flash set's header copies
+static bool make_test_planet_copies(const char *source) {
+    char path[DATA_PATH_LENGTH];
+    bool made = true;
+
+    for (uint8_t copy = 0; copy < DATA_COPIES && made; copy++) {
+        const bool onCard = copy < DATA_SET_SD_COPIES;
+        made = data_copy_path(copy, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path)) &&
+               make_planet_file(source, path, onCard ? 0 : REPAIR_FLASH_FIRST_DAY,
+                                onCard ? REPAIR_SD_DAYS : REPAIR_FLASH_DAYS);
+
+        for (uint8_t number = 0; number < data_header_copies(copy) && made; number++) {
+            char headerPath[DATA_PATH_LENGTH];
+            made = data_header_copy_path(copy, number, FILE_NAME_SOLAR_EPHEMERIS, headerPath, sizeof(headerPath)) &&
+                   copy_file(path, headerPath, PlanetsHeader::bufferLength);
+        }
+    }
+
+    // The flash set's copy as made, to compare the repaired one with
+    const bool pristineMade = made && data_copy_path(DATA_SET_SD_COPIES, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path))
+                              && copy_file(path, PRISTINE_FLASH_PLANETS);
+
+    return made && pristineMade;
+}
+
+static bool make_repair_copies() {
+    char source[DATA_PATH_LENGTH];
+    char planets[DATA_PATH_LENGTH];
+    char positions[DATA_PATH_LENGTH];
+    char solar[DATA_PATH_LENGTH];
+
+    // The navigator's files, found before switching to the test's copies
+    const bool found = navigator_data_file(FILE_NAME_STAR_CATALOGUE, source, sizeof(source)) &&
+                       navigator_data_file(FILE_NAME_SOLAR_EPHEMERIS, planets, sizeof(planets)) &&
+                       navigator_data_file(FILE_NAME_STAR_POSITIONS, positions, sizeof(positions)) &&
+                       navigator_data_file(FILE_NAME_SOLAR_CATALOGUE, solar, sizeof(solar));
+
+    if (!found) {
+        LOG_ERROR("ER1022", "Self test: the navigator's data files to make the repair test's copies from");
+        return false;
+    }
+
+    const bool switched = use_test_data_copies(true);
+
+    return switched &&
+           make_test_copies(FILE_NAME_STAR_CATALOGUE, source, StarCatalogueHeader::bufferLength) &&
+           make_test_copies(FILE_NAME_STAR_POSITIONS, positions, StarPositionsHeader::bufferLength) &&
+           make_test_copies(FILE_NAME_SOLAR_CATALOGUE, solar, SolarCatalogHeader::bufferLength) &&
+           make_test_planet_copies(planets);
+}
+
+// The damage the repair test plants, each in its own copy; a header copy damaged where the flash set has one
+static uint32_t damage_repair_copies(uint32_t *headerCopiesDamaged) {
+    char path[DATA_PATH_LENGTH];
+    uint32_t damaged = 0;
+    const uint8_t flash = DATA_SET_SD_COPIES;
+
+    // A record
+    damaged += damage_test_copy(0, DAMAGED_STAR_BYTE) ? 1 : 0;
+
+    // A copy missing
+    damaged += data_copy_path(1, FILE_NAME_STAR_POSITIONS, path, sizeof(path)) && unlink(path) == 0 ? 1 : 0;
+
+    // A header
+    damaged += data_copy_path(1, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path)) &&
+               damage_byte(path, CATALOGUE_HEADER_BYTE) ? 1 : 0;
+
+    // A copy cut short, as by a write torn off: its first bytes copied aside, and back over it
+    char wholePath[DATA_PATH_LENGTH + 8];
+    const bool cut = data_copy_path(0, FILE_NAME_SOLAR_CATALOGUE, path, sizeof(path)) &&
+                     snprintf(wholePath, sizeof(wholePath), "%s.cut", path) > 0 && copy_file(path, wholePath) &&
+                     copy_file(wholePath, path, SolarCatalogHeader::bufferLength + 2 * SolarCatalogBody::bufferLength);
+    unlink(wholePath);
+    damaged += cut ? 1 : 0;
+
+    // A record of the flash set, whose span differs from the card's: repaired by rebasing
+    damaged += data_copy_path(flash, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path)) &&
+               damage_byte(path, FLASH_PLANET_BYTE) ? 1 : 0;
+
+    // A header copy of the flash set
+    const bool headerCopyDamaged = data_header_copies(flash) > 0 &&
+                                   data_header_copy_path(flash, 0, FILE_NAME_STAR_POSITIONS, path, sizeof(path)) &&
+                                   damage_byte(path, CATALOGUE_HEADER_BYTE);
+    *headerCopiesDamaged = headerCopyDamaged ? 1 : 0;
+
+    return damaged;
+}
+
+// Whether copy of file holds the same bytes as copy other
+static bool copies_same(const char *file, const uint8_t copy, const uint8_t other) {
+    char path[DATA_PATH_LENGTH];
+    char otherPath[DATA_PATH_LENGTH];
+
+    return data_copy_path(copy, file, path, sizeof(path)) && data_copy_path(other, file, otherPath, sizeof(otherPath))
+           && files_same(path, otherPath);
+}
+
+static void wrap_test_file_repair(self_test_t *test) {
+    char path[DATA_PATH_LENGTH];
+    const uint8_t flash = DATA_SET_SD_COPIES;
+
+    const file_check_counts_t made = check_data_files();
+    check_true(test, "the repair test's copies made: every copy and header copy whole", made.copiesBad == 0);
+
+    test_note(test, "the repair test's copies in %s, damaged on purpose: the ER lines up to File repair done are "
+              "expected", SELF_TEST_FOLDER);
+
+    uint32_t headerCopiesDamaged = 0;
+    const uint32_t damaged = damage_repair_copies(&headerCopiesDamaged);
+    check_near(test, "copies damaged: a record, a copy missing, a header, a copy cut short, a flash record",
+               damaged, 5, 0, " copies");
+
+    const file_check_counts_t found = check_data_files();
+    check_near(test, "the file check finds every damaged copy and header copy", found.copiesBad,
+               damaged + headerCopiesDamaged, 0, " copies");
+    check_true(test, "the damaged copies marked", copies_damaged());
+
+    const file_repair_counts_t repaired = repair_files();
+    check_near(test, "file repair: every damaged copy repaired", repaired.copiesRepaired, damaged, 0, " copies");
+    check_near(test, "file repair: no copy failed", repaired.copiesFailed, 0, 0, " copies");
+    check_near(test, "file repair: the damaged header copies written afresh", repaired.headerSetsRepaired,
+               headerCopiesDamaged, 0, " sets");
+    check_near(test, "file repair: checked again, no copy bad, joins included", repaired.copiesStillBad, 0, 0,
+               " copies");
+    check_true(test, "file repair: no copy marked damaged any more", !copies_damaged());
+
+    // Byte for byte: the copies of a set are the same, and the flash copy is as made, its records rebased
+    check_true(test, "the star catalogue repaired: copy 1 the same as copy 2",
+               copies_same(FILE_NAME_STAR_CATALOGUE, 0, 1));
+    check_true(test, "the star positions rebuilt: copy 2 the same as copy 1",
+               copies_same(FILE_NAME_STAR_POSITIONS, 1, 0));
+    check_true(test, "the planet header repaired: copy 2 the same as copy 1",
+               copies_same(FILE_NAME_SOLAR_EPHEMERIS, 1, 0));
+    check_true(test, "the solar catalogue cut short, rebuilt: copy 1 the same as copy 2",
+               copies_same(FILE_NAME_SOLAR_CATALOGUE, 0, 1));
+
+    const bool flashSame = data_copy_path(flash, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path)) &&
+                           files_same(path, PRISTINE_FLASH_PLANETS);
+    check_true(test, "the flash planet record repaired from the card's span, rebased: the copy as made", flashSame);
+}
+
+void test_file_repair(self_test_t *test) {
+    if (!check_true(test, "a copy on the card to repair from, and one in flash",
+                    DATA_SET_SD_COPIES >= 2 && DATA_SET_FLASH_COPIES >= 1)) {
+        return;
+    }
+
+    const bool made = make_repair_copies();
+
+    if (check_true(test, "the repair test's copies made from the navigator's data files", made)) {
+        wrap_test_file_repair(test);
+    }
+
+    use_test_data_copies(false);
 }

@@ -28,6 +28,11 @@ void test_data_copies(self_test_t *test);
 // a day holding the series of another day, which the joins find, and a day beyond its bound, which reading refuses
 void test_misplaced_records(self_test_t *test);
 
+// File check and file repair on test copies of every data file, the flash set over another span than the card's:
+// a record damaged, a copy missing, a header damaged, a copy cut short, a flash record, a header copy. Every one must
+// be found, marked, repaired, and the copies afterwards the same byte for byte as they were made
+void test_file_repair(self_test_t *test);
+
 // The apparent geocentric place of the sun, moon, planets and stars against the references
 void test_almanac(self_test_t *test);
 
@@ -38,20 +43,6 @@ void test_horizon(self_test_t *test);
 // Stationary and running fixes from sights made up for a known position and track, in the self test's own working
 // files: the navigator's observations and results are not touched
 void test_fixes(self_test_t *test);
-
-
-// The outcome of the file check, a count per verdict. The working files, which the device makes itself, may be
-// absent; one that is bad, such as one written before a change of its layout, is started over when next used
-typedef struct file_check_counts_t {
-    int ok = 0;
-    int absent = 0;
-    int bad = 0;
-    int workingBad = 0;     // Of the bad ones, the working files
-    int copiesBad = 0;      // Of the bad ones, copies of the data files
-} file_check_counts_t;
-
-// Checks the header and every line of each file, and of every copy of the data files; the details go to Serial
-file_check_counts_t check_star_files();
 
 
 /*

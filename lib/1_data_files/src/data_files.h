@@ -1,8 +1,8 @@
 //
 // The data files NaviMeris makes, in all their copies: a file that reads each record from the first copy holding it
-// sound (file hardening, info/file-hardening.md). Where the copies are is in records.h, data_copy_path. The copies of a
-// file form one whole; the file classes built on DataFile choose among them, so what reads their content never has to
-// know there are copies.
+// sound, and repairs a damaged copy from the others (file hardening, info/file-hardening.md). Where the copies are is
+// in records.h, data_copy_path. The copies of a file form one whole; the file classes built on DataFile choose among
+// them, so what reads their content never has to know there are copies.
 //
 
 #ifndef NAVIPUTER_DATA_FILES_H
@@ -18,12 +18,19 @@ constexpr uint32_t NOT_IN_COPY = UINT32_MAX;
  * sound, its file type, and its length what its header says, so a torn or truncated copy is caught before any record
  * is read. A header that is not sound is taken from a header copy of the copy's set, where it has one, and must then
  * fit the length as well. A copy that does not check out is passed over until the copies in use change
- * (use_test_data_copies).
+ * (use_test_data_copies), or it is repaired. Whatever is found wrong marks the copy damaged (copy_health).
  */
 template<typename H>
 class DataFile {
 public:
     typedef uint32_t (*record_count_t)(const H &header);
+
+    /*
+     * For repair: the index in a source copy of the record at index in the target copy, each by its header, or
+     * NOT_IN_COPY when the source does not hold it. The same record is the same body and day, or star and year,
+     * wherever the copy's span begins.
+     */
+    typedef uint32_t (*translate_t)(const H &target, uint32_t index, const H &source);
 
     // name: the file's name in every copy. recordCount: how many records a header says its file holds
     DataFile(const char *name, const uint8_t fileType, const size_t recordSize, const record_count_t recordCount)
@@ -39,12 +46,13 @@ public:
     template<typename R, typename L>
     RecordState read(R &record, L locate) {
         bool covered = false;
+        const int first = openCopy;
 
         for (int attempt = -1; attempt < DATA_COPIES; attempt++) {
             // The open copy first, then the copies in order
-            const int copy = attempt < 0 ? openCopy : attempt;
+            const int copy = attempt < 0 ? first : attempt;
 
-            if (copy < 0 || (attempt >= 0 && copy == openCopy)) {
+            if (copy < 0 || (attempt >= 0 && copy == first)) {
                 continue;
             }
 
@@ -67,7 +75,8 @@ public:
                 return RecordState::Synced;
             }
 
-            firstReadsFailed[copy]++;
+            copy_health_t &health = copy_health(fileType, copy);
+            health.firstReadsFailed++;
             LOG_ERROR("ER1110", "%s: record %lu of copy %d is not sound, reading it again", name,
                       (unsigned long) index, copy + 1);
 
@@ -81,13 +90,12 @@ public:
             record.readAt(index);
 
             if (record.getState() == RecordState::Synced) {
-                // TODO repair (info/file-hardening.md): rewrite this record from the good read
                 LOG_STATUS("%s: record %lu of copy %d sound when read again", name, (unsigned long) index, copy + 1);
                 return RecordState::Synced;
             }
 
-            // TODO repair (info/file-hardening.md): rewrite this record from a copy holding it sound, rebased
-            readsAgainFailed[copy]++;
+            health.readsAgainFailed++;
+            health.damaged = true;
             LOG_ERROR("ER1101", "%s: record %lu of copy %d is not sound, read again either", name,
                       (unsigned long) index, copy + 1);
         }
@@ -132,7 +140,6 @@ public:
         fileDescriptor = pathMade ? ::open(path, O_RDONLY) : -1;
 
         if (fileDescriptor < 0) {
-            // TODO repair (info/file-hardening.md): rebuild this copy from another
             LOG_ERROR("ER1103", "%s: copy %u is missing, %s", name, (unsigned) copy + 1, path);
             refuse(copy);
             return false;
@@ -148,6 +155,7 @@ public:
         }
 
         openCopy = copy;
+        openHeader = header;
         return true;
     }
 
@@ -164,24 +172,117 @@ public:
         return openCopy >= 0;
     }
 
-    // The header of the open copy; read it only while isOpen()
-    H header;
+    /*
+     * Repairs a copy from the others: its header from its own, another copy of its set, or a header copy, whichever
+     * is first sound; then every record not sound in it, read from another copy where it is sound, given its place in
+     * this copy (record.placeAt, law 3), and saved. A copy missing, or of another length than its header says, is
+     * rebuilt whole. record is bound to header. translate finds a record in a source copy (sameHeader for files whose
+     * copies all have the same header). Afterwards the copy is opened afresh and every record read: true, and the mark
+     * cleared, if all are sound. The joins are not checked here: the file check does that.
+     */
+    template<typename R>
+    bool repair(const uint8_t copy, R &record, const translate_t translate) {
+        char path[DATA_PATH_LENGTH];
+
+        forgetIfCopiesChanged();
+        close();
+
+        const bool pathMade = copy < DATA_COPIES && data_copy_path(copy, name, path, sizeof(path));
+        if (!pathMade) {
+            return false;
+        }
+
+        copy_health_t &health = copy_health(fileType, copy);
+        const bool targetFound = findTarget(copy);
+
+        if (!targetFound) {
+            LOG_ERROR("ER1112", "%s: no sound header for copy %u, in it, in its set, or in a header copy", name,
+                      (unsigned) copy + 1);
+            return false;
+        }
+
+        const bool rebuild = !lengthRight(path);
+        const bool present = file_exists(path);
+
+        if (rebuild && present) {
+            LOG_STATUS("%s: copy %u is not the length its header says, rebuilding it, %s", name, (unsigned) copy + 1,
+                       path);
+            unlink(path);
+        }
+
+        const int targetDescriptor = rebuild ? ::open(path, O_RDWR | O_CREAT | O_EXCL, 0666) : ::open(path, O_RDWR);
+
+        if (targetDescriptor < 0) {
+            LOG_ERROR("ER1113", "%s: copy %u could not be opened for repair, %s", name, (unsigned) copy + 1, path);
+            return false;
+        }
+
+        const uint32_t repairedBefore = health.recordsRepaired;
+        const uint32_t failedBefore = health.repairsFailed;
+
+        wrapRepair(copy, targetDescriptor, rebuild, record, translate, health);
+        ::close(targetDescriptor);
+        close();
+
+        // Read afresh, from the medium: what was refused or taken is forgotten
+        refused &= ~(1u << copy);
+        headersTaken &= ~(1u << copy);
+        const bool sound = copySound(copy, record);
+        close();
+
+        health.damaged = !sound;
+        LOG_STATUS("%s: copy %u, %lu records rewritten, %lu in no other copy sound or not written", name,
+                   (unsigned) copy + 1, (unsigned long) (health.recordsRepaired - repairedBefore),
+                   (unsigned long) (health.repairsFailed - failedBefore));
+
+        if (!sound) {
+            LOG_ERROR("ER1114", "%s: copy %u still not sound after repair, %s", name, (unsigned) copy + 1, path);
+            return false;
+        }
+
+        LOG_STATUS("%s: copy %u repaired, every record sound, %s", name, (unsigned) copy + 1, path);
+        return true;
+    }
 
     /*
-     * Counts since the device started, for the system store to come (info/file-hardening.md), by copy: records not
-     * sound on the first read, and those still not sound when read again. The difference is the transient misreads;
-     * a rising count of the second is a medium getting worse.
+     * Writes the header copies of the set of copy that are marked damaged afresh, from the header of the first copy of
+     * the set holding it sound. True if every one marked is written and read back the same
      */
-    uint32_t firstReadsFailed[DATA_COPIES] = {};
-    uint32_t readsAgainFailed[DATA_COPIES] = {};
-    uint32_t copiesRefused = 0;
+    bool repairHeaderCopies(const uint8_t copy) {
+        char path[DATA_PATH_LENGTH];
+        copy_health_t &health = copy_health(fileType, data_set_first_copy(copy));
+        bool allRepaired = true;
 
-    // The counts of every copy together
+        // The header is used for writing: no copy stays open under it
+        forgetIfCopiesChanged();
+        close();
+
+        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+            if (!health.headerCopyDamaged[number]) {
+                continue;
+            }
+
+            const bool pathMade = data_header_copy_path(copy, number, name, path, sizeof(path));
+            const bool repaired = pathMade && repairHeaderCopy(copy, number, path);
+
+            health.headerCopyDamaged[number] = !repaired;
+            allRepaired = allRepaired && repaired;
+        }
+
+        return allRepaired;
+    }
+
+    // For translate: the same index, where the two copies have the same header, as copies of one set do
+    static uint32_t sameHeader(const H &target, const uint32_t index, const H &source) {
+        return target.sameContent(source) ? index : NOT_IN_COPY;
+    }
+
+    // The counts of every copy together, since the device started (copy_health)
     uint32_t allFirstReadsFailed() const {
         uint32_t total = 0;
 
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-            total += firstReadsFailed[copy];
+            total += copy_health(fileType, copy).firstReadsFailed;
         }
 
         return total;
@@ -191,11 +292,17 @@ public:
         uint32_t total = 0;
 
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-            total += readsAgainFailed[copy];
+            total += copy_health(fileType, copy).readsAgainFailed;
         }
 
         return total;
     }
+
+    // The header of the open copy; read it only while isOpen()
+    H header;
+
+    // Copies refused since the device started
+    uint32_t copiesRefused = 0;
 
 private:
     const char *name;
@@ -208,6 +315,8 @@ private:
     uint32_t refused = 0;           // A bit for each copy that did not check out
     uint32_t headersTaken = 0;      // A bit for each copy whose header is taken from a header copy
     uint32_t switchesSeen = 0;      // data_copies_switched() when refused was last cleared
+    H openHeader;                   // The header of the open copy, as it was opened
+    H target;                       // The header a copy under repair must have
 
     /*
      * Closes the open copy and opens it again, for the read again: FatFs keeps a sector buffer for each open file, and
@@ -242,7 +351,6 @@ private:
         const bool headerSound = header.getState() == RecordState::Synced || headerFromCopies(copy, path);
 
         if (!headerSound) {
-            // TODO repair (info/file-hardening.md): rewrite the header from another copy
             LOG_ERROR("ER1104", "%s: header not sound, %s", name, path);
             return false;
         }
@@ -266,7 +374,7 @@ private:
 
     /*
      * Reads the header from the first header copy of the set of copy that holds it sound. The header then points at
-     * that closed file, and is only read: DataFile never saves a header
+     * that closed file, and is only read: the copy is marked damaged, and its header rewritten by repair
      */
     bool headerFromCopies(const uint8_t copy, const char *path) {
         char headerPath[DATA_PATH_LENGTH];
@@ -286,7 +394,6 @@ private:
             ::close(headerDescriptor);
 
             if (header.getState() == RecordState::Synced) {
-                // TODO repair (info/file-hardening.md): rewrite the header of the copy from this one
                 reportHeaderTaken(copy, number, path);
                 return true;
             }
@@ -299,6 +406,8 @@ private:
 
     // Once for each copy, as a copy refused is: the copy is opened again for every read outside a session
     void reportHeaderTaken(const uint8_t copy, const uint8_t number, const char *path) {
+        copy_health(fileType, copy).damaged = true;
+
         if ((headersTaken & (1u << copy)) != 0) {
             return;
         }
@@ -310,6 +419,7 @@ private:
     void refuse(const uint8_t copy) {
         refused |= 1u << copy;
         copiesRefused++;
+        copy_health(fileType, copy).damaged = true;
     }
 
     // After a switch between the navigator's copies and the self test's, the copies are others: what was refused is
@@ -323,6 +433,235 @@ private:
         refused = 0;
         headersTaken = 0;
         switchesSeen = data_copies_switched();
+    }
+
+    // The header in the file at path into target: true if it is sound and of this file's type
+    bool targetAt(const char *path) {
+        const int descriptor = ::open(path, O_RDONLY);
+
+        if (descriptor < 0) {
+            return false;
+        }
+
+        target.setFileDescriptor(descriptor);
+        target.reset();
+        target.read();
+        ::close(descriptor);
+
+        return target.getState() == RecordState::Synced && target.getFileType() == fileType;
+    }
+
+    // The header copy must have, into target: its own, else another copy's of its set, else a header copy's
+    bool findTarget(const uint8_t copy) {
+        char path[DATA_PATH_LENGTH];
+
+        const bool ownFound = data_copy_path(copy, name, path, sizeof(path)) && targetAt(path);
+        if (ownFound) {
+            return true;
+        }
+
+        for (uint8_t other = 0; other < DATA_COPIES; other++) {
+            const bool siblingFound = other != copy && same_data_set(copy, other) &&
+                                      data_copy_path(other, name, path, sizeof(path)) && targetAt(path);
+            if (siblingFound) {
+                LOG_STATUS("%s: the header of copy %u from copy %u", name, (unsigned) copy + 1, (unsigned) other + 1);
+                return true;
+            }
+        }
+
+        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+            const bool headerCopyFound = data_header_copy_path(copy, number, name, path, sizeof(path)) &&
+                                         targetAt(path);
+            if (headerCopyFound) {
+                LOG_STATUS("%s: the header of copy %u from header copy %u", name, (unsigned) copy + 1,
+                           (unsigned) number + 1);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Whether the file at path is there, and of the length target says
+    bool lengthRight(const char *path) const {
+        const int descriptor = ::open(path, O_RDONLY);
+
+        if (descriptor < 0) {
+            return false;
+        }
+
+        const off_t length = lseek(descriptor, 0, SEEK_END);
+        ::close(descriptor);
+
+        return length == (off_t) (H::bufferLength + (size_t) recordCount(target) * recordSize);
+    }
+
+    template<typename R>
+    void wrapRepair(const uint8_t copy, const int targetDescriptor, const bool rebuild, R &record,
+                    const translate_t translate, copy_health_t &health) {
+        // The header, where the copy's is not the one it must have; a copy rebuilt is empty
+        const bool headerRight = !rebuild && headerSound(targetDescriptor) && header.sameContent(target);
+
+        if (!headerRight) {
+            header = target;
+            header.saveInto(targetDescriptor, false);
+        }
+
+        if (header.getState() != RecordState::Synced) {
+            LOG_ERROR("ER1115", "%s: the header of copy %u could not be written", name, (unsigned) copy + 1);
+            return;
+        }
+
+        const uint32_t count = recordCount(target);
+        uint32_t failed = 0;
+
+        for (uint32_t index = 0; index < count; index++) {
+            header = target;
+            const bool sound = !rebuild && recordSound(targetDescriptor, index, record);
+
+            if (sound) {
+                continue;
+            }
+
+            const bool fetched = fetch(copy, index, record, translate);
+            header = target;
+
+            if (fetched) {
+                record.placeAt(index);
+                record.saveInto(targetDescriptor, false);
+            }
+
+            const bool written = fetched && record.getState() == RecordState::Synced;
+            health.recordsRepaired += written ? 1 : 0;
+            health.repairsFailed += written ? 0 : 1;
+            failed += written ? 0 : 1;
+
+            // The first only: a copy rebuilt with no source would give one for every record
+            if (!written && failed == 1) {
+                LOG_ERROR("ER1116", "%s: record %lu of copy %u: in no other copy sound, or not written", name,
+                          (unsigned long) index, (unsigned) copy + 1);
+            }
+        }
+
+        const int synced = fsync(targetDescriptor);
+
+        if (synced != 0) {
+            LOG_ERROR("ER1117", "%s: copy %u could not be synced after repair", name, (unsigned) copy + 1);
+        }
+    }
+
+    // The header of the file under repair into header: true if sound
+    bool headerSound(const int descriptor) {
+        header.setFileDescriptor(descriptor);
+        header.reset();
+        header.read();
+
+        return header.getState() == RecordState::Synced;
+    }
+
+    // The record at index of the file under repair, read under target: true if sound
+    template<typename R>
+    bool recordSound(const int descriptor, const uint32_t index, R &record) {
+        record.setFileDescriptor(descriptor);
+        record.reset();
+        record.readAt(index);
+
+        return record.getState() == RecordState::Synced;
+    }
+
+    // The record at index of copy, read into record from the first other copy holding it sound; header is then the
+    // source's
+    template<typename R>
+    bool fetch(const uint8_t copy, const uint32_t index, R &record, const translate_t translate) {
+        for (uint8_t source = 0; source < DATA_COPIES; source++) {
+            const bool opened = source != copy && open(source);
+            if (!opened) {
+                continue;
+            }
+
+            header = openHeader;
+            const uint32_t sourceIndex = translate(target, index, header);
+
+            if (sourceIndex == NOT_IN_COPY || sourceIndex >= recordCount(header)) {
+                continue;
+            }
+
+            record.setFileDescriptor(fileDescriptor);
+            record.reset();
+            record.readAt(sourceIndex);
+
+            if (record.getState() == RecordState::Synced) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Opens copy afresh and reads every record: true if it checks out and all are sound
+    template<typename R>
+    bool copySound(const uint8_t copy, R &record) {
+        const bool opened = open(copy);
+        if (!opened) {
+            return false;
+        }
+
+        uint32_t failed = 0;
+        const uint32_t count = recordCount(header);
+
+        for (uint32_t index = 0; index < count; index++) {
+            record.setFileDescriptor(fileDescriptor);
+            record.reset();
+            record.readAt(index);
+            failed += record.getState() == RecordState::Synced ? 0 : 1;
+        }
+
+        return failed == 0;
+    }
+
+    // One header copy written afresh from the first copy of its set holding a sound header, and read back
+    bool repairHeaderCopy(const uint8_t copy, const uint8_t number, const char *path) {
+        char copyPath[DATA_PATH_LENGTH];
+        bool found = false;
+
+        for (uint8_t source = 0; source < DATA_COPIES && !found; source++) {
+            found = same_data_set(copy, source) && data_copy_path(source, name, copyPath, sizeof(copyPath)) &&
+                    targetAt(copyPath);
+        }
+
+        if (!found) {
+            LOG_ERROR("ER1118", "%s: no copy of the set holds a sound header for header copy %u", name,
+                      (unsigned) number + 1);
+            return false;
+        }
+
+        const bool present = file_exists(path);
+
+        if (present) {
+            unlink(path);
+        }
+
+        const int descriptor = ::open(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+
+        if (descriptor < 0) {
+            LOG_ERROR("ER1119", "%s: header copy %u could not be made, %s", name, (unsigned) number + 1, path);
+            return false;
+        }
+
+        const H written = target;
+        header = target;
+        header.saveInto(descriptor);
+        ::close(descriptor);
+
+        const bool readBack = targetAt(path) && target.sameContent(written);
+
+        if (!readBack) {
+            LOG_ERROR("ER1120", "%s: header copy %u not read back as written, %s", name, (unsigned) number + 1, path);
+            return false;
+        }
+
+        LOG_STATUS("%s: header copy %u written afresh, %s", name, (unsigned) number + 1, path);
+        return true;
     }
 };
 

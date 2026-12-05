@@ -3,18 +3,21 @@
 #include <foundation_test.h>
 #include <geodesy_test.h>
 #include <stars_test.h>
+#include <file_check.h>
+#include <records.h>
 
 typedef void (*test_function_t)(self_test_t *test);
 
-// A suite is one line of the summary, and runs up to four test functions
+// A suite is one line of the summary, and runs up to five test functions
 typedef struct suite_t {
     const char *name;
-    test_function_t tests[4];
+    test_function_t tests[5];
 } suite_t;
 
 static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
-    { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records } },
+    { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records,
+                test_file_repair } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },
@@ -78,4 +81,60 @@ void SelfTest::enter() {
     }
 
     screen.update();
+}
+
+
+// ************** File check and repair
+
+static void show_working(const char *title, const char *doing) {
+    screen.clearScreen();
+    screen.canvas->println(title);
+    screen.canvas->println(doing);
+    screen.canvas->println("Details on Serial");
+    screen.update();
+}
+
+// What a repair did, in six lines; the last without a newline, which would scroll the heading off
+static void show_repair(const file_repair_counts_t &counts) {
+    screen.clearScreen();
+    screen.canvas->println(counts.copiesFailed + counts.copiesStillBad == 0 ? "Repair: done" : "Repair: NOT ALL");
+    screen.canvas->printf("Copies %d fixed\n", counts.copiesRepaired);
+    screen.canvas->printf("Failed %d, bad %d\n", counts.copiesFailed, counts.copiesStillBad);
+    screen.canvas->printf("Header copies %d\n", counts.headerSetsRepaired);
+    screen.canvas->printf("Body index %s\n", counts.bodyIndexRebuilt > 0 ? "rebuilt" : "-");
+    screen.canvas->printf("Own files bad %d", counts.userFilesDamaged);
+    screen.update();
+}
+
+void FileCheck::enter() {
+    show_working("File check", "Reading every file");
+
+    const file_check_counts_t counts = check_files();
+
+    if (files_marked()) {
+        show_working("File check: damage", "Repairing");
+        show_repair(repair_files());
+        return;
+    }
+
+    screen.clearScreen();
+    screen.canvas->println(counts.bad == 0 ? "File check: all OK" : "File check: BAD");
+    screen.canvas->printf("%d OK, %d absent\n", counts.ok, counts.absent);
+    screen.canvas->printf("Copies bad %d\n", counts.copiesBad);
+    screen.canvas->printf("Own files bad %d", counts.userBad);
+    screen.update();
+}
+
+void FileRepair::enter() {
+    if (!files_marked()) {
+        screen.clearScreen();
+        screen.canvas->println("File repair");
+        screen.canvas->println("Nothing marked");
+        screen.canvas->print("Run File check first");
+        screen.update();
+        return;
+    }
+
+    show_working("File repair", "Repairing");
+    show_repair(repair_files());
 }

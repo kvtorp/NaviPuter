@@ -59,6 +59,11 @@ public:
     // From the first copy whose span holds the date, and holds the record sound. OutOfBounds when no copy spans it
     void getCoefficients(uint8_t body, timepoint_t timepoint, coefficient_result *result);
 
+    // Repairs a copy from the others, each record rebased to its day in this copy's span (DataFile::repair), and the
+    // header copies of its set that are marked damaged
+    bool repair(uint8_t copy);
+    bool repairHeaderCopies(uint8_t copy);
+
 private:
     DataFile<PlanetsHeader> file;
     PlanetsRecord record;
@@ -74,6 +79,11 @@ public:
 
     // From the first copy whose span holds the year, and holds the record sound. OutOfBounds when no copy spans it
     position_result getPosition(uint8_t star, uint32_t year);
+
+    // Repairs a copy from the others, each record rebased to its year in this copy's span (DataFile::repair), and the
+    // header copies of its set that are marked damaged
+    bool repair(uint8_t copy);
+    bool repairHeaderCopies(uint8_t copy);
 
 private:
     DataFile<StarPositionsHeader> file;
@@ -101,6 +111,12 @@ public:
     // Records found not sound in a copy since the device started: on the first read, and when read again
     uint32_t firstReadsFailed() const;
     uint32_t readsAgainFailed() const;
+
+    // Repairs a copy of a catalogue from the others, which hold it the same (DataFile::repair), and the header copies of
+    // its set that are marked damaged
+    bool repairStars(uint8_t copy);
+    bool repairSolar(uint8_t copy);
+    bool repairHeaderCopies(uint8_t copy);
 
 private:
     DataFile<StarCatalogueHeader> stars;

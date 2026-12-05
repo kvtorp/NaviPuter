@@ -67,4 +67,26 @@ protected:
     void enter() override;
 };
 
+/*
+ * Reads every file through, every copy of the data files on its own (file_check.h). Copies found damaged are marked,
+ * and repaired at once, as File repair does. The screen shows the counts, Serial the details
+ */
+class FileCheck : public CalculationBase {
+public:
+    FileCheck() : CalculationBase("File check") { }
+
+protected:
+    void enter() override;
+};
+
+
+// Repairs what the last file check, or a read, marked damaged, and nothing else
+class FileRepair : public CalculationBase {
+public:
+    FileRepair() : CalculationBase("File repair") { }
+
+protected:
+    void enter() override;
+};
+
 #endif //NAVIPUTER_DEVICE_UI_H

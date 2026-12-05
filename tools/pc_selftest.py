@@ -35,7 +35,7 @@ BUILD = os.path.join(PROJECT, ".pio", "pc_selftest")
 
 # The libraries the self test reaches, the screens left out
 LIBRARIES = ["0_foundation", "0_geodesy", "0_records", "1_data_files", "1_file_formats", "2_index", "2_persistence",
-             "2_astronomy", "2_astro_logging", "3_body_index"]
+             "2_astronomy", "2_astro_logging", "3_body_index", "3_file_check"]
 ERFA = "0_erfa"
 
 SUITES = ["Maths", "Files", "Almanac", "Horizon", "Fixes"]

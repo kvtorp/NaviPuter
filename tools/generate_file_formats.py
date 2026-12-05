@@ -13,7 +13,8 @@ written only when its text changes, so an unchanged definition costs no rebuild.
   alone, and CHECK_<NAME>, how far the data may stray.
 - lib/1_file_formats/src/file_formats.h, a foundational header (info/layering.md): <Format>HeaderLayout and
   <Format>RecordLayout, on HeaderRecord and LineRecord. Each field has a named getter, and a record's getIndex() comes
-  from its index rule; isAt() adds the bounds of its key fields, so that a record read has one place only. A field
+  from its index rule; isAt() adds the bounds of its key fields, so that a record read has one place only, and
+  placeAt() gives it the key fields of a place, for repair to rebase it into another copy. A field
   removed or renamed in the definitions removes its getter, and the code that used it stops compiling. The behaviour
   stays handwritten, in classes built on the layouts (lib/2_astronomy/src/ephemeris_files.h).
 Only the Python standard library is used, and the loader of NaviFication.
@@ -131,6 +132,51 @@ def position_check(rule):
     return lines + ["    }"]
 
 
+def key_setter(field):
+    """A setter for a key field, for placeAt(): protected, as a record changes its place only as a whole."""
+    if field.base not in ("u8", "u16", "u24", "u32") or field.dimensions:
+        raise GenerationError(f"key field {field.name}: {field.type}, but a key field must be an unsigned integer")
+
+    name = "set" + camel(field.name)
+    cpp_type = CPP_TYPES[field.base]
+    write = f"update24BitInteger({field.offset}, value)" if field.base == "u24" else         f"updateField<{cpp_type}>({field.offset}, value)"
+
+    return [f"    void {name}(const {cpp_type} value) {{",
+            f"        {write};",
+            "    }"]
+
+
+def place_at(rule, fields):
+    """
+    placeAt(): the key fields of the place index, the index rule taken apart term by term, the slowest first, like the
+    digits of a number. For rebasing a record into a copy whose header differs (law 3: read, given the target's
+    position fields, saved). A step of 0, from a header of no span, leaves the record as it is.
+    """
+    types = {f.name: CPP_TYPES[f.base] for f in fields if f.key}
+    lines = ["", "    // Gives the record the key fields of its place index in this file, by the header; saved, it lands there",
+             "    void placeAt(const uint32_t index) {",
+             "        uint32_t rest = index;"]
+
+    for n, term in enumerate(rule.terms):
+        key = next(o for o in term if o.kind == "record")
+        steps = [o for o in term if o.kind != "record"]
+
+        if not steps:
+            lines += ["", f"        set{camel(key.name)}(({types[key.name]}) rest);"]
+            continue
+
+        step = " * ".join(operand_expression(o) for o in steps)
+        lines += ["",
+                  f"        const uint32_t step{n} = {step};",
+                  f"        if (step{n} == 0) {{",
+                  "            return;",
+                  "        }",
+                  f"        set{camel(key.name)}(({types[key.name]}) (rest / step{n}));",
+                  f"        rest = rest % step{n};"]
+
+    return lines + ["    }"]
+
+
 def uses_header(rule):
     return any(operand.kind == "header" for term in rule.terms for operand in term)
 
@@ -155,8 +201,13 @@ def format_classes(file_format):
         lines += [f"    explicit {record_class}({header_class} &header) : header(&header) {{ }}", ""]
 
     lines += getters(file_format.record.fields)
+    lines += place_at(file_format.index, file_format.record.fields)
 
     lines += ["", "protected:"]
+
+    for field in file_format.record.fields:
+        if field.key:
+            lines += key_setter(field) + [""]
 
     if uses_header(file_format.index):
         lines += [f"    {header_class} *header;", ""]

@@ -26,6 +26,10 @@ typedef struct working_path_t {
 
 constexpr const char *SELF_TEST_FOLDER = "/sd/navi/test";
 
+// The self test's folder in the flash, for its copies of the flash set's data files: repair is tested on the medium
+// the copies are on
+constexpr const char *FLASH_SELF_TEST_FOLDER = "/flash/navi/test";
+
 // Switches to the self test's set of working files, making its folder if there is none, or back to the navigator's.
 // False if the folder cannot be made; the navigator's set is then kept
 bool use_self_test_files(bool selfTest);
@@ -55,7 +59,8 @@ void data_before_read_again(const char *path);
  * the SD set's, each in a numbered folder, /sd/navi/1/ to /sd/navi/<DATA_SET_SD_COPIES>/, then the flash set's,
  * /flash/navi/1/ ... How many is NaviFication's decision (generation.toml). The SD copies span more years; the flash
  * copy survives losing the card. While the self test uses its own copies (use_test_data_copies), every copy is a
- * numbered folder in the self test's folder instead, /sd/navi/test/1/ ...
+ * numbered folder in the self test's folder on its medium instead: /sd/navi/test/1/ ... for the SD set's, and
+ * /flash/navi/test/<n>/ for the flash set's, n counting on from the SD copies
  */
 constexpr uint8_t DATA_COPIES = DATA_SET_SD_COPIES + DATA_SET_FLASH_COPIES;
 
@@ -75,12 +80,42 @@ bool data_copy_path(uint8_t copy, const char *file, char *path, size_t size);
  * Derived files, such as the body index, have none: the device rebuilds them.
  */
 
-// How many header copies the set of a data copy has
+// How many header copies the set of a data copy has, and the most a set may have
 uint8_t data_header_copies(uint8_t copy);
+constexpr uint8_t MOST_HEADER_COPIES = 4;
+static_assert(DATA_SET_SD_HEADER_COPIES <= MOST_HEADER_COPIES && DATA_SET_FLASH_HEADER_COPIES <= MOST_HEADER_COPIES,
+              "MOST_HEADER_COPIES holds the header copies of every set");
+
+// The first copy of the set of copy: header copy marks are kept there
+uint8_t data_set_first_copy(uint8_t copy);
 
 // The path of a data file in header copy number, 0 to data_header_copies(copy) - 1, of the set of copy. False if
 // there is no such header copy, or the path does not fit
 bool data_header_copy_path(uint8_t copy, uint8_t number, const char *file, char *path, size_t size);
+
+// Whether two copies belong to the same data set, the card's or the flash's: their headers are then the same
+bool same_data_set(uint8_t copy, uint8_t other);
+
+/*
+ * What the device has found of each copy of each data file since it started (info/file-hardening.md), kept here until
+ * the system store keeps it across restarts. The self test's copies have their own, so that its planted faults never
+ * mark the navigator's. A copy is marked damaged when a record of it fails twice, its header or length is wrong, or it
+ * is missing; repair clears the mark once the copy checks out.
+ */
+typedef struct copy_health_t {
+    uint32_t firstReadsFailed;      // Records not sound on the first read
+    uint32_t readsAgainFailed;      // Of them, still not sound when read again
+    uint32_t recordsRepaired;       // Records rewritten from another copy
+    uint32_t repairsFailed;         // Records no copy held sound, or that could not be written
+    bool damaged;                   // Marked for repair
+    bool headerCopyDamaged[MOST_HEADER_COPIES];  // The header copies of the copy's set, kept in its first copy
+} copy_health_t;
+
+// The health of a copy of the data file of fileType, 0 to DATA_COPIES - 1
+copy_health_t &copy_health(uint8_t fileType, uint8_t copy);
+
+// Whether any copy of any data file, or any header copy, is marked damaged
+bool copies_damaged();
 
 // Whether a file is there, on any medium. access() is not implemented by the LittleFS of the flash, where it always
 // fails, as if nothing were there; opening the file works on the card and the flash alike
@@ -175,6 +210,18 @@ public:
         }
 
         state = RecordState::Synced;
+    }
+
+    // Saves the record into the file of fd, where its fields and the header put it: for repair, a record read from one
+    // copy and written into another (law 3). Pointed at another file, it is no longer known to be there: Updated
+    void saveInto(const int fd, const bool flush = true) {
+        setFileDescriptor(fd);
+        save(flush);
+    }
+
+    // Whether two records hold the same bytes, checksum included: copies of one header, such as
+    bool sameContent(const FileRecord &other) const {
+        return memcmp(buffer, other.buffer, bufferLength) == 0;
     }
 
     void reset() {

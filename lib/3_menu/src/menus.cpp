@@ -80,6 +80,8 @@ Page *getRootMenu() {
 
     MenuBase *device = mainMenu->add(new MenuBase("Device"));
     device->add(new SelfTest());
+    device->add(new FileCheck());
+    device->add(new FileRepair());
 
     return new Welcome(mainMenu);
 }

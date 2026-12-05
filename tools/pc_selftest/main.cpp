@@ -12,13 +12,14 @@ typedef void (*test_function_t)(self_test_t *test);
 
 typedef struct suite_t {
     const char *name;
-    test_function_t tests[4];
+    test_function_t tests[5];
 } suite_t;
 
 // As in diagnostics_ui.cpp
 static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
-    { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records } },
+    { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records,
+                test_file_repair } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },

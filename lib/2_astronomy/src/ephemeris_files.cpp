@@ -109,6 +109,30 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
 }
 
 
+// The same body and day in the source copy, the day counted from the source's start: the spans may differ
+static uint32_t planets_translate(const PlanetsHeader &target, const uint32_t index, const PlanetsHeader &source) {
+    const uint32_t targetDays = target.getNumDays();
+
+    if (targetDays == 0) {
+        return NOT_IN_COPY;
+    }
+
+    const uint32_t body = index / targetDays;
+    const int64_t day = (int64_t) target.getJulianStart() + index % targetDays - (int64_t) source.getJulianStart();
+    const bool spanned = day >= 0 && day < (int64_t) source.getNumDays();
+
+    return spanned ? body * source.getNumDays() + (uint32_t) day : NOT_IN_COPY;
+}
+
+bool SolarSystemEphemeris::repair(const uint8_t copy) {
+    return file.repair(copy, record, planets_translate);
+}
+
+bool SolarSystemEphemeris::repairHeaderCopies(const uint8_t copy) {
+    return file.repairHeaderCopies(copy);
+}
+
+
 SolarSystemEphemeris solarSystemEphemeris = SolarSystemEphemeris();
 
 
@@ -167,6 +191,31 @@ position_result StarPositions::getPosition(const uint8_t star, const uint32_t ye
     result.distance = record.getDistance();
 
     return result;
+}
+
+
+// The same star and year in the source copy, the year counted from the source's start: the spans may differ
+static uint32_t star_positions_translate(const StarPositionsHeader &target, const uint32_t index,
+                                         const StarPositionsHeader &source) {
+    const uint32_t targetYears = target.getNumYears();
+
+    if (targetYears == 0) {
+        return NOT_IN_COPY;
+    }
+
+    const uint32_t star = index / targetYears;
+    const int64_t year = (int64_t) target.getStartYear() + index % targetYears - (int64_t) source.getStartYear();
+    const bool spanned = star < source.getNumStars() && year >= 0 && year < (int64_t) source.getNumYears();
+
+    return spanned ? star * source.getNumYears() + (uint32_t) year : NOT_IN_COPY;
+}
+
+bool StarPositions::repair(const uint8_t copy) {
+    return file.repair(copy, record, star_positions_translate);
+}
+
+bool StarPositions::repairHeaderCopies(const uint8_t copy) {
+    return file.repairHeaderCopies(copy);
 }
 
 
@@ -238,6 +287,21 @@ bool HeavenlyBodies::readSolarBody(const uint8_t solarIndex, SolarCatalogBody &r
     }
 
     return true;
+}
+
+bool HeavenlyBodies::repairStars(const uint8_t copy) {
+    return stars.repair(copy, starRecord, DataFile<StarCatalogueHeader>::sameHeader);
+}
+
+bool HeavenlyBodies::repairSolar(const uint8_t copy) {
+    return solar.repair(copy, solarRecord, DataFile<SolarCatalogHeader>::sameHeader);
+}
+
+bool HeavenlyBodies::repairHeaderCopies(const uint8_t copy) {
+    const bool starsRepaired = stars.repairHeaderCopies(copy);
+    const bool solarRepaired = solar.repairHeaderCopies(copy);
+
+    return starsRepaired && solarRepaired;
 }
 
 uint32_t HeavenlyBodies::firstReadsFailed() const {

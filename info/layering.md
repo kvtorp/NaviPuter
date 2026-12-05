@@ -119,6 +119,9 @@ flowchart TD
         subgraph l3b[3_body_index]
             bidx[body_index.h]
         end
+        subgraph l3f[3_file_check]
+            fchk["file_check.h<br/>file check and repair"]
+        end
         subgraph l3u[3_astro_ui]
             sui["stars_ui.h<br/>one source per screen"]
         end
@@ -127,7 +130,7 @@ flowchart TD
             calc["calculations.h<br/>calculations, guided course offset"]
         end
         subgraph l3d[3_device_ui]
-            dui["device_ui.h<br/>clock, self test"]
+            dui["device_ui.h<br/>clock, self test,<br/>file check and repair"]
         end
         subgraph l3m[3_menu]
             men["menus.h<br/>the menu tree"]
@@ -166,6 +169,7 @@ flowchart TD
     st --> alog
     bt --> nav
     idx --> bidx
+    bidx --> fchk
     scr --> sui
     idx --> sui
     res --> sui
@@ -381,3 +385,11 @@ Bodies in a header are limited to field accessors and one-line delegations. Thes
 | Choosing the copy to read | | `1_data_files/data_files.h`, `DataFile` | The copies of a file form one whole, and the file class chooses among them, so what reads the content never has to know there are copies. A library of its own: it builds on `records.h`, and `ephemeris_files.h` builds on it |
 | Reading the catalogues for the body index | `body_index.cpp`, opening the files itself | `starNames` (`HeavenlyBodies`), `readStar` and `readSolarBody` | Through the file class, like every other reader |
 
+### File check and repair, 2026-12-05
+
+| What | From | To | Why |
+|---|---|---|---|
+| The file check, joins included | `2_astronomy/stars_test.cpp`, test code | `3_file_check/file_check.h/.cpp`, `check_files` | A menu entry now runs it, not only the self test, and it marks the damaged copies for repair. Layer 3: it checks the body index too. `device_ui` and the self test use it from their sources |
+| Repairing a copy | | `DataFile::repair` in `1_data_files`, called through the file classes; `repair_files` in `3_file_check` | The copies of a file form one whole, so the class that reads them repairs them. Each file class gives the translation of an index between copies whose spans differ |
+| Giving a record its place | | `placeAt`, generated from the index rule, with protected setters for the key fields | Law 3: a record from one copy is given the target's position fields and saved |
+| What is known of each copy | | `copy_health` in `records.h` | Kept with the copies' paths, until the system store keeps it across restarts |

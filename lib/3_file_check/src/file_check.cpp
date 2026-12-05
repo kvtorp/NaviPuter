@@ -1,0 +1,555 @@
+#include "file_check.h"
+#include <file_formats.h>
+#include <data_files.h>
+#include <persistence.h>
+#include <ephemeris_files.h>
+#include <observation_files.h>
+#include <index.h>
+#include <body_index.h>
+#include <stars_types.h>
+#include <Arduino.h>
+#include <logging.h>
+#include <fcntl.h>
+
+// What the last check found that the copies do not cover: the body index, rebuilt by repair, and the navigator's own
+// files, which have no copies yet
+static bool bodyIndexDamaged = false;
+static int userFilesDamaged = 0;
+
+/*
+ * Joins: what the file check adds for the data files whose records follow each other in time, to find a record that is
+ * sound and at its own index but holds another day or year. The bounds of NaviFication (generation.toml, checks).
+ */
+
+// No joins to check: the catalogues and the device's own files
+struct NoJoins {
+    uint32_t broken = 0;
+
+    template<typename R>
+    void check(const char *label, const R &record) { }
+};
+
+// Each day of a body's series begins where the day before ends, t = -1 against t = +1, within twice the series'
+// accuracy: both ends are on the kernel within it. No body moves less than 5e-4 of its distance in a day
+class PlanetJoins {
+public:
+    uint32_t broken = 0;
+
+    void check(const char *label, const PlanetsRecord &record) {
+        double begin[3];
+        double end[3];
+
+        for (int axis = 0; axis < 3; axis++) {
+            begin[axis] = 0;
+            end[axis] = 0;
+
+            for (int order = 0; order <= CHEBYSHEV_DEGREE; order++) {
+                const double coefficient = record.getCoefficient(axis, order);
+                begin[axis] += order % 2 == 0 ? coefficient : -coefficient;
+                end[axis] += coefficient;
+            }
+        }
+
+        const bool follows = record.getBodyIndex() == previousBody && record.getDayOffset() == previousDay + 1;
+
+        if (follows) {
+            const double gap = distance(begin, previousEnd) / length(previousEnd);
+
+            if (gap > 2 * CHECK_SERIES_ACCURACY) {
+                LOG_ERROR("ER0536", "%s: body %u, day %u begins %.1e of its distance from where the day before ends, "
+                          "more than %.0e", label, (unsigned) record.getBodyIndex(), (unsigned) record.getDayOffset(),
+                          gap, 2 * CHECK_SERIES_ACCURACY);
+                broken++;
+            }
+        }
+
+        previousBody = record.getBodyIndex();
+        previousDay = record.getDayOffset();
+        memcpy(previousEnd, end, sizeof(end));
+    }
+
+private:
+    int previousBody = -1;
+    int previousDay = -1;
+    double previousEnd[3] = {};
+
+    static double length(const double *v) {
+        return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    }
+
+    static double distance(const double *a, const double *b) {
+        const double d[3] = { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+        return length(d);
+    }
+};
+
+// The fourth difference of five years of a star's direction, which cancels its slow curvature and leaves the rounding:
+// a year out of place shows in it up to six times over
+class StarSmoothness {
+public:
+    uint32_t broken = 0;
+
+    void check(const char *label, const StarPositionsRecord &record) {
+        const bool sameStar = record.getStarIndex() == star;
+
+        star = record.getStarIndex();
+        years = sameStar ? years + 1 : 1;
+
+        // The last five years, the newest last
+        memmove(directions[0], directions[1], sizeof(directions) - sizeof(directions[0]));
+        directions[4][0] = record.getX();
+        directions[4][1] = record.getY();
+        directions[4][2] = record.getZ();
+
+        if (years < 5) {
+            return;
+        }
+
+        double fourth[3];
+
+        for (int axis = 0; axis < 3; axis++) {
+            fourth[axis] = directions[0][axis] - 4 * directions[1][axis] + 6 * directions[2][axis] -
+                           4 * directions[3][axis] + directions[4][axis];
+        }
+
+        const double arcseconds = sqrt(fourth[0] * fourth[0] + fourth[1] * fourth[1] + fourth[2] * fourth[2]) *
+                                  RAD_TO_DEG * 3600;
+
+        if (arcseconds > CHECK_STAR_SMOOTHNESS) {
+            LOG_ERROR("ER0537", "%s: star %u, years %u to %u not smooth, fourth difference %.3f\", more than %.1f\"",
+                      label, (unsigned) star, (unsigned) record.getYearIndex() - 4, (unsigned) record.getYearIndex(),
+                      arcseconds, CHECK_STAR_SMOOTHNESS);
+            broken++;
+        }
+    }
+
+private:
+    int star = -1;
+    uint32_t years = 0;
+    double directions[5][3] = {};
+};
+
+// Header, file type and every line of an open file, its length when recordSize is given, and the joins of the lines;
+// the file must be closed by the caller
+template<typename H, typename R, typename C, typename J>
+static file_check_t wrap_check_file(const char *label, const int fileDescriptor, const uint8_t fileType, H &header,
+                                    R &record, C lineCount, const size_t recordSize, J &joins) {
+    if (header.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0510", "%s: header could not be read", label);
+        return FILE_CHECK_BAD;
+    }
+
+    if (header.getFileType() != fileType) {
+        LOG_ERROR("ER0511", "%s: file type %u, expected %u", label, (unsigned) header.getFileType(), (unsigned) fileType);
+        return FILE_CHECK_BAD;
+    }
+
+    const uint32_t lines = lineCount(header);
+    const unsigned long start = micros();
+
+    // A data file holds exactly the lines its header says: a short one is torn or has lost a cluster
+    const off_t expectedLength = (off_t) (H::bufferLength + (size_t) lines * recordSize);
+    const off_t length = recordSize > 0 ? lseek(fileDescriptor, 0, SEEK_END) : expectedLength;
+
+    if (length != expectedLength) {
+        LOG_ERROR("ER0535", "%s: %ld bytes, its header says %ld", label, (long) length, (long) expectedLength);
+        return FILE_CHECK_BAD;
+    }
+
+    for (uint32_t line = 0; line < lines; line++) {
+        record.reset();
+        record.readAt(line);
+
+        if (record.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0512", "%s: line %lu of %lu could not be read", label, (unsigned long) line, (unsigned long) lines);
+            return FILE_CHECK_BAD;
+        }
+
+        joins.check(label, record);
+    }
+
+    if (joins.broken > 0) {
+        LOG_ERROR("ER0538", "%s: every line sound, but %lu do not follow the line before", label,
+                  (unsigned long) joins.broken);
+        return FILE_CHECK_BAD;
+    }
+
+    LOG_STATUS("%s: OK, %lu lines checked in %lu us", label, (unsigned long) lines, micros() - start);
+    return FILE_CHECK_OK;
+}
+
+// lineCount gives the number of lines from the header. recordSize, for a data file, checks its length as well, and
+// joins how its lines follow each other
+template<typename H, typename R, typename C, typename J>
+static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
+                               H &header, R &record, C lineCount, const size_t recordSize, J &joins) {
+    const bool present = file_exists(path);
+
+    if (!present && optional) {
+        LOG_STATUS("%s: absent", label);
+        return FILE_CHECK_ABSENT;
+    }
+
+    if (!present) {
+        LOG_ERROR("ER0513", "%s: missing, %s", label, path);
+        return FILE_CHECK_BAD;
+    }
+
+    const int fileDescriptor = open(path, O_RDONLY);
+
+    if (fileDescriptor < 0) {
+        LOG_ERROR("ER0514", "%s: could not be opened", label);
+        return FILE_CHECK_BAD;
+    }
+
+    header.setFileDescriptor(fileDescriptor);
+    record.setFileDescriptor(fileDescriptor);
+    header.reset();
+    header.read();
+
+    const file_check_t result = wrap_check_file(label, fileDescriptor, fileType, header, record, lineCount, recordSize,
+                                                joins);
+
+    close(fileDescriptor);
+    return result;
+}
+
+template<typename H, typename R, typename C>
+static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
+                               H &header, R &record, C lineCount) {
+    NoJoins joins;
+
+    return check_file(label, path, fileType, optional, header, record, lineCount, 0, joins);
+}
+
+// The count of matches that decides a body index rebuild at startup, reported here as well: the index must hold one
+// name for every body in the catalogues
+static file_check_t check_body_index_matches(const file_check_t contents, IndexHeader &header) {
+    if (contents != FILE_CHECK_OK) {
+        return contents;
+    }
+
+    const uint32_t expectedMatches = BodyIndex.countCatalogueBodies();
+
+    LOG_STATUS("Body index: %lu names, the catalogues %lu, in %lu vertices", (unsigned long) header.getMatchCount(),
+               (unsigned long) expectedMatches, (unsigned long) header.getVertexCount());
+
+    if (header.getMatchCount() != expectedMatches) {
+        LOG_ERROR("ER0534", "Body index: the count of names differs from the catalogues");
+        return FILE_CHECK_BAD;
+    }
+
+    return FILE_CHECK_OK;
+}
+
+// Kept off the stack: an observation line holds a full observation
+static StarCatalogueHeader starCatalogueHeader;
+static StarCatalogueRecord starCatalogueRecord;
+static StarPositionsHeader starPositionsHeader;
+static StarPositionsRecord starPositionsRecord(starPositionsHeader);
+static PlanetsHeader planetsHeader;
+static PlanetsRecord planetsRecord(planetsHeader);
+static SolarCatalogHeader solarCatalogHeader;
+static SolarCatalogBody solarCatalogBody;
+static IndexHeader indexHeader;
+static IndexVertex indexVertex;
+static PersistenceHeader persistenceHeader;
+static PersistenceRecord persistenceRecord;
+static ObservationsHeader observationsHeader;
+static ObservationRecord observationRecord;
+static InterceptsHeader interceptsHeader;
+static InterceptRecord interceptRecord;
+static FixesHeader fixesHeader;
+static FixRecord fixRecord;
+
+static void tally(file_check_counts_t &counts, const file_check_t result, const bool working) {
+    counts.ok += result == FILE_CHECK_OK ? 1 : 0;
+    counts.absent += result == FILE_CHECK_ABSENT ? 1 : 0;
+    counts.bad += result == FILE_CHECK_BAD ? 1 : 0;
+    counts.workingBad += result == FILE_CHECK_BAD && working ? 1 : 0;
+}
+
+// Every copy of a data file, each on its own: present, header, file type, length, every line sound at its index, and
+// the lines following each other (J, as PlanetJoins)
+template<typename J, typename H, typename R, typename C>
+static void check_data_file(file_check_counts_t &counts, const char *label, const char *file, const uint8_t fileType,
+                            H &header, R &record, C lineCount) {
+    char folder[DATA_PATH_LENGTH];
+    char path[DATA_PATH_LENGTH];
+    char name[DATA_PATH_LENGTH + 32];
+
+    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        const bool pathMade = data_copy_folder(copy, folder, sizeof(folder)) &&
+                              data_copy_path(copy, file, path, sizeof(path));
+        snprintf(name, sizeof(name), "%s in %s", label, pathMade ? folder : "?");
+
+        J joins;
+        const file_check_t result = pathMade
+            ? check_file(name, path, fileType, false, header, record, lineCount, R::bufferLength, joins)
+            : FILE_CHECK_BAD;
+
+        tally(counts, result, false);
+        counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
+
+        copy_health_t &health = copy_health(fileType, copy);
+        health.damaged = health.damaged || result == FILE_CHECK_BAD;
+    }
+}
+
+// Whether the first length bytes of two files are the same
+static bool same_start(const char *pathA, const char *pathB, const size_t length) {
+    uint8_t a[32];
+    uint8_t b[32];
+
+    const int descriptorA = open(pathA, O_RDONLY);
+    const int descriptorB = open(pathB, O_RDONLY);
+    const ssize_t readA = descriptorA >= 0 && length <= sizeof(a) ? read(descriptorA, a, length) : -1;
+    const ssize_t readB = descriptorB >= 0 && length <= sizeof(b) ? read(descriptorB, b, length) : -1;
+
+    if (descriptorA >= 0) {
+        close(descriptorA);
+    }
+
+    if (descriptorB >= 0) {
+        close(descriptorB);
+    }
+
+    return readA == (ssize_t) length && readB == (ssize_t) length && memcmp(a, b, length) == 0;
+}
+
+// One header copy: its header sound, of its file type, nothing after it, and the header of the set's first copy
+template<typename H>
+static file_check_t wrap_check_header_copy(const char *label, const int fileDescriptor, const uint8_t fileType,
+                                           H &header) {
+    header.setFileDescriptor(fileDescriptor);
+    header.reset();
+    header.read();
+
+    if (header.getState() != RecordState::Synced || header.getFileType() != fileType) {
+        LOG_ERROR("ER0539", "%s: header not sound, or of another file type", label);
+        return FILE_CHECK_BAD;
+    }
+
+    const off_t length = lseek(fileDescriptor, 0, SEEK_END);
+
+    if (length != (off_t) H::bufferLength) {
+        LOG_ERROR("ER0540", "%s: %ld bytes, a header is %u", label, (long) length, (unsigned) H::bufferLength);
+        return FILE_CHECK_BAD;
+    }
+
+    return FILE_CHECK_OK;
+}
+
+// Every header copy of every set of a data file (data_header_copy_path)
+template<typename H>
+static void check_header_copies(file_check_counts_t &counts, const char *label, const char *file,
+                                const uint8_t fileType, H &header) {
+    char path[DATA_PATH_LENGTH];
+    char copyPath[DATA_PATH_LENGTH];
+    char name[DATA_PATH_LENGTH + 32];
+
+    // The first copy of each set: the card's, then the flash's
+    const uint8_t firstCopies[] = { 0, DATA_SET_SD_COPIES };
+
+    for (const uint8_t copy : firstCopies) {
+        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+            const bool pathMade = data_header_copy_path(copy, number, file, path, sizeof(path)) &&
+                                  data_copy_path(copy, file, copyPath, sizeof(copyPath));
+            snprintf(name, sizeof(name), "%s header in %s", label, pathMade ? path : "?");
+
+            const int fileDescriptor = pathMade ? open(path, O_RDONLY) : -1;
+
+            copy_health_t &health = copy_health(fileType, copy);
+
+            if (fileDescriptor < 0) {
+                LOG_ERROR("ER0541", "%s: missing", name);
+                tally(counts, FILE_CHECK_BAD, false);
+                counts.copiesBad++;
+                health.headerCopyDamaged[number] = true;
+                continue;
+            }
+
+            const file_check_t checked = wrap_check_header_copy(name, fileDescriptor, fileType, header);
+            close(fileDescriptor);
+
+            const bool same = same_start(path, copyPath, H::bufferLength);
+
+            if (checked == FILE_CHECK_OK && !same) {
+                LOG_ERROR("ER0542", "%s: not the header of %s", name, copyPath);
+            }
+
+            const file_check_t result = checked == FILE_CHECK_OK && same ? FILE_CHECK_OK : FILE_CHECK_BAD;
+
+            if (result == FILE_CHECK_OK) {
+                LOG_STATUS("%s: OK, the header of %s", name, copyPath);
+            }
+
+            tally(counts, result, false);
+            counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
+            health.headerCopyDamaged[number] = health.headerCopyDamaged[number] || result == FILE_CHECK_BAD;
+        }
+    }
+}
+
+file_check_counts_t check_data_files() {
+    file_check_counts_t counts;
+
+    check_data_file<NoJoins>(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
+        starCatalogueHeader, starCatalogueRecord, star_catalogue_records);
+    check_data_file<StarSmoothness>(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
+        starPositionsHeader, starPositionsRecord, star_positions_records);
+    check_data_file<PlanetJoins>(counts, "Planet ephemeris", FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS,
+        planetsHeader, planetsRecord, planets_records);
+    check_data_file<NoJoins>(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
+        solarCatalogHeader, solarCatalogBody, solar_catalogue_records);
+
+    check_header_copies(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
+        starCatalogueHeader);
+    check_header_copies(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
+        starPositionsHeader);
+    check_header_copies(counts, "Planet ephemeris", FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS,
+        planetsHeader);
+    check_header_copies(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
+        solarCatalogHeader);
+
+    return counts;
+}
+
+file_check_counts_t check_files() {
+    LOG_STATUS("File check started");
+
+    file_check_counts_t counts = check_data_files();
+    const int badBefore = counts.bad;
+
+    tally(counts, check_body_index_matches(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
+        indexHeader, indexVertex,
+        [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); }), indexHeader), false);
+    counts.bodyIndexBad = counts.bad - badBefore;
+    bodyIndexDamaged = counts.bodyIndexBad > 0;
+
+    tally(counts, check_file("Persistence", PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, false,
+        persistenceHeader, persistenceRecord,
+        [](PersistenceHeader &h) -> uint32_t { return 1; }), false);
+    tally(counts, check_file("Observations", working_path(ASTRO_OBSERVATIONS), FILE_TYPE_OBSERVATIONS, true,
+        observationsHeader, observationRecord,
+        [](ObservationsHeader &h) -> uint32_t { return h.getObservationCount(); }), true);
+    tally(counts, check_file("Intercepts", working_path(ASTRO_INTERCEPTS), FILE_TYPE_INTERCEPTS, true,
+        interceptsHeader, interceptRecord,
+        [](InterceptsHeader &h) -> uint32_t { return h.getInterceptCount(); }), true);
+    tally(counts, check_file("Fixes", working_path(ASTRO_FIXES), FILE_TYPE_FIXES, true,
+        fixesHeader, fixRecord,
+        [](FixesHeader &h) -> uint32_t { return h.getFixCount(); }), true);
+
+    counts.userBad = counts.bad - counts.copiesBad - counts.bodyIndexBad;
+    userFilesDamaged = counts.userBad;
+
+    LOG_STATUS("File check done: %d OK, %d absent, %d bad, of them %d copies of the data files", counts.ok,
+               counts.absent, counts.bad, counts.copiesBad);
+
+    return counts;
+}
+
+
+
+file_check_t check_planet_file(const char *label, const char *path, uint32_t *joinsBroken) {
+    PlanetsHeader header;
+    PlanetsRecord record(header);
+    PlanetJoins joins;
+
+    const file_check_t result = check_file(label, path, FILE_TYPE_SOLAR_EPHEMERIS, false, header, record,
+                                           planets_records, PlanetsRecord::bufferLength, joins);
+    *joinsBroken = joins.broken;
+
+    return result;
+}
+
+file_check_t check_index_file(const char *label, const char *path, uint32_t *matchCount) {
+    const file_check_t result = check_file(label, path, FILE_TYPE_INDEX, false, indexHeader, indexVertex,
+                                           [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+    *matchCount = result == FILE_CHECK_OK ? indexHeader.getMatchCount() : 0;
+
+    return result;
+}
+
+
+// ************** Repair
+
+bool files_marked() {
+    return copies_damaged() || bodyIndexDamaged;
+}
+
+typedef bool (*copy_repair_t)(uint8_t copy);
+
+// Every copy of one data file marked damaged, and the header copies of each set marked damaged
+static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileType, const copy_repair_t repair,
+                             const copy_repair_t repairHeaderCopies) {
+    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        if (!copy_health(fileType, copy).damaged) {
+            continue;
+        }
+
+        const bool repaired = repair(copy);
+        counts.copiesRepaired += repaired ? 1 : 0;
+        counts.copiesFailed += repaired ? 0 : 1;
+    }
+
+    // The first copy of each set keeps the marks of the set's header copies
+    const uint8_t firstCopies[] = { 0, DATA_SET_SD_COPIES };
+
+    for (const uint8_t copy : firstCopies) {
+        bool marked = false;
+
+        for (const bool headerCopyDamaged : copy_health(fileType, copy).headerCopyDamaged) {
+            marked = marked || headerCopyDamaged;
+        }
+
+        if (!marked) {
+            continue;
+        }
+
+        const bool repaired = repairHeaderCopies(copy);
+        counts.headerSetsRepaired += repaired ? 1 : 0;
+        counts.headerSetsFailed += repaired ? 0 : 1;
+    }
+}
+
+file_repair_counts_t repair_files() {
+    file_repair_counts_t counts;
+    LOG_STATUS("File repair started");
+
+    repair_data_file(counts, FILE_TYPE_STAR_CATALOGUE,
+                     [](const uint8_t copy) -> bool { return starNames.repairStars(copy); },
+                     [](const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_STAR_POSITIONS,
+                     [](const uint8_t copy) -> bool { return starPositions.repair(copy); },
+                     [](const uint8_t copy) -> bool { return starPositions.repairHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_SOLAR_EPHEMERIS,
+                     [](const uint8_t copy) -> bool { return solarSystemEphemeris.repair(copy); },
+                     [](const uint8_t copy) -> bool { return solarSystemEphemeris.repairHeaderCopies(copy); });
+    // The solar catalogue's header copies are repaired with the star catalogue's, by HeavenlyBodies
+    repair_data_file(counts, FILE_TYPE_SOLAR_CATALOGUE,
+                     [](const uint8_t copy) -> bool { return starNames.repairSolar(copy); },
+                     [](const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
+
+    // The body index is derived: rebuilt from the catalogues
+    if (bodyIndexDamaged) {
+        BodyIndex.initialise();
+        counts.bodyIndexRebuilt = BodyIndex.getState() == RecordState::Synced ? 1 : 0;
+        bodyIndexDamaged = counts.bodyIndexRebuilt == 0;
+    }
+
+    counts.userFilesDamaged = userFilesDamaged;
+
+    // The copies checked again, joins and header copies included: a copy whose records are sound, but do not follow
+    // each other, is marked again
+    const bool anyTried = counts.copiesRepaired + counts.copiesFailed + counts.headerSetsRepaired +
+                          counts.headerSetsFailed > 0;
+    const file_check_counts_t after = anyTried ? check_data_files() : file_check_counts_t();
+    counts.copiesStillBad = after.copiesBad;
+
+    LOG_STATUS("File repair done: %d copies repaired, %d failed, %d sets of header copies repaired, %d failed, "
+               "%d copies still bad", counts.copiesRepaired, counts.copiesFailed, counts.headerSetsRepaired,
+               counts.headerSetsFailed, counts.copiesStillBad);
+
+    return counts;
+}
