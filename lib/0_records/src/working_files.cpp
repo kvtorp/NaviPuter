@@ -6,6 +6,43 @@ static bool selfTestFiles = false;
 static bool testDataCopies = false;
 static uint32_t switches = 0;
 
+// A folder, made if it is not there. On the card, where access() works for folders
+static bool make_folder(const char *folder) {
+    const bool folderExists = access(folder, F_OK) == 0;
+    const int madeFolder = folderExists ? 0 : mkdir(folder, 0777);
+
+    return madeFolder == 0;
+}
+
+uint8_t data_header_copies(const uint8_t copy) {
+    return copy < DATA_SET_SD_COPIES ? DATA_SET_SD_HEADER_COPIES : DATA_SET_FLASH_HEADER_COPIES;
+}
+
+// The folder of the header copies of the set of copy, such as "/flash/navi/headers"
+static bool header_copies_folder(const uint8_t copy, char *path, const size_t size) {
+    const bool onCard = copy < DATA_SET_SD_COPIES;
+
+    const int length = testDataCopies
+        ? snprintf(path, size, "%s/headers-%s", SELF_TEST_FOLDER, onCard ? "sd" : "flash")
+        : snprintf(path, size, "%s", onCard ? "/sd/navi/headers" : "/flash/navi/headers");
+
+    return copy < DATA_COPIES && length >= 0 && (size_t) length < size;
+}
+
+// The folder of header copy number of the set of copy, such as "/flash/navi/headers/1"
+static bool header_copy_folder(const uint8_t copy, const uint8_t number, char *path, const size_t size) {
+    const bool setFolderMade = number < data_header_copies(copy) && header_copies_folder(copy, path, size);
+
+    if (!setFolderMade) {
+        return false;
+    }
+
+    const size_t setLength = strlen(path);
+    const int length = snprintf(path + setLength, size - setLength, "/%u", (unsigned) number + 1);
+
+    return length >= 0 && (size_t) length < size - setLength;
+}
+
 bool use_self_test_files(const bool selfTest) {
     if (!selfTest) {
         selfTestFiles = false;
@@ -50,17 +87,45 @@ bool use_test_data_copies(const bool selfTest) {
 
     for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
         const bool folderNamed = data_copy_folder(copy, folder, sizeof(folder));
-        const bool folderExists = folderNamed && access(folder, F_OK) == 0;
-        const int madeFolder = folderExists ? 0 : mkdir(folder, 0777);
+        const bool folderMade = folderNamed && make_folder(folder);
 
-        if (!folderNamed || madeFolder != 0) {
+        if (!folderMade) {
             LOG_ERROR("ER0130", "Self test data copy folder %s could not be made", folder);
             testDataCopies = false;
             return false;
         }
     }
 
+    // The header copies' folders, of each set that has them: headers-<set>, then the numbered ones in it
+    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+            const bool setFolderMade = header_copies_folder(copy, folder, sizeof(folder)) && make_folder(folder);
+            const bool folderMade = setFolderMade && header_copy_folder(copy, number, folder, sizeof(folder)) &&
+                                    make_folder(folder);
+
+            if (!folderMade) {
+                LOG_ERROR("ER0131", "Self test header copy folder %s could not be made", folder);
+                testDataCopies = false;
+                return false;
+            }
+        }
+    }
+
     switches++;
+    return true;
+}
+
+bool data_header_copy_path(const uint8_t copy, const uint8_t number, const char *file, char *path, const size_t size) {
+    const bool folderMade = header_copy_folder(copy, number, path, size);
+    const size_t folderLength = folderMade ? strlen(path) : 0;
+    const int length = folderMade ? snprintf(path + folderLength, size - folderLength, "/%s", file) : -1;
+
+    if (length < 0 || (size_t) length >= size - folderLength) {
+        LOG_ERROR("ER0132", "No path for %s in header copy %u of data copy %u", file, (unsigned) number + 1,
+                  (unsigned) copy + 1);
+        return false;
+    }
+
     return true;
 }
 

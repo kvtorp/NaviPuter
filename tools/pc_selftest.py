@@ -10,7 +10,8 @@ and in .pio/pc_selftest/selftest.log. The exit code is 1 if a check failed, 2 if
 The card is a folder holding the files of /sd/navi, by default info/navi: one copy of the data files, and the
 device's own files. It is copied afresh into .pio/pc_selftest/card for every run, so the run never changes it: the
 data files into every copy the device reads (sd/navi/1 ... and flash/navi/1 ..., as many as NaviFication decides),
-the device's files into sd/navi. The fix tests write in the copy's sd/navi/test.
+their headers alone into every header copy (flash/navi/headers/1 ...), the device's files into sd/navi. The fix tests
+write in the copy's sd/navi/test.
 
 The compiler is g++ of MinGW-w64: --compiler, else NAVIPUTER_GPP, else the one that comes with CLion, else g++ on the
 PATH. gcc is taken from the same folder, for ERFA. Only the Python standard library is used.
@@ -59,13 +60,20 @@ def compiler_environment(compiler):
 
 
 def generated_types():
-    """The data files' names and the number of copies on each medium, from the generated types header."""
+    """
+    From the generated types header: the data files' names, the number of copies and of header copies on each medium,
+    and each data file's header size.
+    """
     with open(os.path.join(PROJECT, "lib", "0_records", "src", "file_formats_types.h"), encoding="utf-8") as f:
         text = f.read()
 
     data_files = set(re.findall(r"// ([\w.-]+), made by the pipeline", text))
-    copies = {medium.lower(): int(count) for medium, count in re.findall(r"DATA_SET_(\w+)_COPIES = (\d+);", text)}
-    return data_files, copies
+    copies = {medium.lower(): int(count) for medium, count in re.findall(r"DATA_SET_([A-Z]+)_COPIES = (\d+);", text)}
+    header_copies = {medium.lower(): int(count)
+                     for medium, count in re.findall(r"DATA_SET_([A-Z]+)_HEADER_COPIES = (\d+);", text)}
+    header_sizes = dict(re.findall(r"// ([\w.-]+): header and record.*\nconstexpr size_t \w+_HEADER_SIZE = (\d+);",
+                                   text))
+    return data_files, copies, header_copies, {name: int(size) for name, size in header_sizes.items()}
 
 
 def copy_card(card):
@@ -78,16 +86,27 @@ def copy_card(card):
     if not files:
         sys.exit(f"No card files (*.bin, *.idx) in {card}")
 
-    data_files, copies = generated_types()
+    data_files, copies, header_copies, header_sizes = generated_types()
     folders = [os.path.join(copy, medium, "navi", str(n)) for medium in ("sd", "flash")
                for n in range(1, copies[medium] + 1)]
+    header_folders = [os.path.join(copy, medium, "navi", "headers", str(n)) for medium in ("sd", "flash")
+                      for n in range(1, header_copies[medium] + 1)]
 
-    for folder in folders:
+    for folder in folders + header_folders:
         os.makedirs(folder)
 
     for f in files:
         for folder in folders if os.path.basename(f) in data_files else [navi]:
             shutil.copy2(f, folder)
+
+    # The header copies: each data file's header alone, as NaviMeris writes them
+    for f in (f for f in files if os.path.basename(f) in data_files):
+        with open(f, "rb") as source:
+            header = source.read(header_sizes[os.path.basename(f)])
+
+        for folder in header_folders:
+            with open(os.path.join(folder, os.path.basename(f)), "wb") as out:
+                out.write(header)
 
     return copy
 

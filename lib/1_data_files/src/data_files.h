@@ -16,7 +16,9 @@ constexpr uint32_t NOT_IN_COPY = UINT32_MAX;
 /*
  * One data file, in all its copies. H is the header's class. A copy is opened only when it checks out: its header
  * sound, its file type, and its length what its header says, so a torn or truncated copy is caught before any record
- * is read. A copy that does not check out is passed over until the copies in use change (use_test_data_copies).
+ * is read. A header that is not sound is taken from a header copy of the copy's set, where it has one, and must then
+ * fit the length as well. A copy that does not check out is passed over until the copies in use change
+ * (use_test_data_copies).
  */
 template<typename H>
 class DataFile {
@@ -116,7 +118,7 @@ public:
             return false;
         }
 
-        const bool checked = wrapCheck(path);
+        const bool checked = wrapCheck(copy, path);
 
         if (!checked) {
             ::close(fileDescriptor);
@@ -158,14 +160,18 @@ private:
     int fileDescriptor = -1;
     int openCopy = -1;
     uint32_t refused = 0;           // A bit for each copy that did not check out
+    uint32_t headersTaken = 0;      // A bit for each copy whose header is taken from a header copy
     uint32_t switchesSeen = 0;      // data_copies_switched() when refused was last cleared
 
-    bool wrapCheck(const char *path) {
+    bool wrapCheck(const uint8_t copy, const char *path) {
         header.setFileDescriptor(fileDescriptor);
         header.reset();
         header.read();
 
-        if (header.getState() != RecordState::Synced) {
+        // The header from a header copy of the set instead: the length check below then shows whether it fits
+        const bool headerSound = header.getState() == RecordState::Synced || headerFromCopies(copy, path);
+
+        if (!headerSound) {
             // TODO repair (info/file-hardening.md): rewrite the header from another copy
             LOG_ERROR("ER1104", "%s: header not sound, %s", name, path);
             return false;
@@ -188,6 +194,49 @@ private:
         return true;
     }
 
+    /*
+     * Reads the header from the first header copy of the set of copy that holds it sound. The header then points at
+     * that closed file, and is only read: DataFile never saves a header
+     */
+    bool headerFromCopies(const uint8_t copy, const char *path) {
+        char headerPath[DATA_PATH_LENGTH];
+
+        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+            const bool pathMade = data_header_copy_path(copy, number, name, headerPath, sizeof(headerPath));
+            const int headerDescriptor = pathMade ? ::open(headerPath, O_RDONLY) : -1;
+
+            if (headerDescriptor < 0) {
+                LOG_ERROR("ER1107", "%s: header copy %u is missing, %s", name, (unsigned) number + 1, headerPath);
+                continue;
+            }
+
+            header.setFileDescriptor(headerDescriptor);
+            header.reset();
+            header.read();
+            ::close(headerDescriptor);
+
+            if (header.getState() == RecordState::Synced) {
+                // TODO repair (info/file-hardening.md): rewrite the header of the copy from this one
+                reportHeaderTaken(copy, number, path);
+                return true;
+            }
+
+            LOG_ERROR("ER1109", "%s: header copy %u not sound either, %s", name, (unsigned) number + 1, headerPath);
+        }
+
+        return false;
+    }
+
+    // Once for each copy, as a copy refused is: the copy is opened again for every read outside a session
+    void reportHeaderTaken(const uint8_t copy, const uint8_t number, const char *path) {
+        if ((headersTaken & (1u << copy)) != 0) {
+            return;
+        }
+
+        LOG_ERROR("ER1108", "%s: header not sound, taken from header copy %u, %s", name, (unsigned) number + 1, path);
+        headersTaken |= 1u << copy;
+    }
+
     void refuse(const uint8_t copy) {
         refused |= 1u << copy;
         copiesRefused++;
@@ -202,6 +251,7 @@ private:
 
         close();
         refused = 0;
+        headersTaken = 0;
         switchesSeen = data_copies_switched();
     }
 };

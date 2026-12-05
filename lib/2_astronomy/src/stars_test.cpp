@@ -375,6 +375,97 @@ static void check_data_file(file_check_counts_t &counts, const char *label, cons
     }
 }
 
+// Whether the first length bytes of two files are the same
+static bool same_start(const char *pathA, const char *pathB, const size_t length) {
+    uint8_t a[32];
+    uint8_t b[32];
+
+    const int descriptorA = open(pathA, O_RDONLY);
+    const int descriptorB = open(pathB, O_RDONLY);
+    const ssize_t readA = descriptorA >= 0 && length <= sizeof(a) ? read(descriptorA, a, length) : -1;
+    const ssize_t readB = descriptorB >= 0 && length <= sizeof(b) ? read(descriptorB, b, length) : -1;
+
+    if (descriptorA >= 0) {
+        close(descriptorA);
+    }
+
+    if (descriptorB >= 0) {
+        close(descriptorB);
+    }
+
+    return readA == (ssize_t) length && readB == (ssize_t) length && memcmp(a, b, length) == 0;
+}
+
+// One header copy: its header sound, of its file type, nothing after it, and the header of the set's first copy
+template<typename H>
+static file_check_t wrap_check_header_copy(const char *label, const int fileDescriptor, const uint8_t fileType,
+                                           H &header) {
+    header.setFileDescriptor(fileDescriptor);
+    header.reset();
+    header.read();
+
+    if (header.getState() != RecordState::Synced || header.getFileType() != fileType) {
+        LOG_ERROR("ER0539", "%s: header not sound, or of another file type", label);
+        return FILE_CHECK_BAD;
+    }
+
+    const off_t length = lseek(fileDescriptor, 0, SEEK_END);
+
+    if (length != (off_t) H::bufferLength) {
+        LOG_ERROR("ER0540", "%s: %ld bytes, a header is %u", label, (long) length, (unsigned) H::bufferLength);
+        return FILE_CHECK_BAD;
+    }
+
+    return FILE_CHECK_OK;
+}
+
+// Every header copy of every set of a data file (data_header_copy_path)
+template<typename H>
+static void check_header_copies(file_check_counts_t &counts, const char *label, const char *file,
+                                const uint8_t fileType, H &header) {
+    char path[DATA_PATH_LENGTH];
+    char copyPath[DATA_PATH_LENGTH];
+    char name[DATA_PATH_LENGTH + 32];
+
+    // The first copy of each set: the card's, then the flash's
+    const uint8_t firstCopies[] = { 0, DATA_SET_SD_COPIES };
+
+    for (const uint8_t copy : firstCopies) {
+        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+            const bool pathMade = data_header_copy_path(copy, number, file, path, sizeof(path)) &&
+                                  data_copy_path(copy, file, copyPath, sizeof(copyPath));
+            snprintf(name, sizeof(name), "%s header in %s", label, pathMade ? path : "?");
+
+            const int fileDescriptor = pathMade ? open(path, O_RDONLY) : -1;
+
+            if (fileDescriptor < 0) {
+                LOG_ERROR("ER0541", "%s: missing", name);
+                tally(counts, FILE_CHECK_BAD, false);
+                counts.copiesBad++;
+                continue;
+            }
+
+            const file_check_t checked = wrap_check_header_copy(name, fileDescriptor, fileType, header);
+            close(fileDescriptor);
+
+            const bool same = same_start(path, copyPath, H::bufferLength);
+
+            if (checked == FILE_CHECK_OK && !same) {
+                LOG_ERROR("ER0542", "%s: not the header of %s", name, copyPath);
+            }
+
+            const file_check_t result = checked == FILE_CHECK_OK && same ? FILE_CHECK_OK : FILE_CHECK_BAD;
+
+            if (result == FILE_CHECK_OK) {
+                LOG_STATUS("%s: OK, the header of %s", name, copyPath);
+            }
+
+            tally(counts, result, false);
+            counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
+        }
+    }
+}
+
 file_check_counts_t check_star_files() {
     LOG_STATUS("File check started");
 
@@ -388,6 +479,15 @@ file_check_counts_t check_star_files() {
         planetsHeader, planetsRecord, planets_records);
     check_data_file<NoJoins>(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
         solarCatalogHeader, solarCatalogBody, solar_catalogue_records);
+
+    check_header_copies(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
+        starCatalogueHeader);
+    check_header_copies(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
+        starPositionsHeader);
+    check_header_copies(counts, "Planet ephemeris", FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS,
+        planetsHeader);
+    check_header_copies(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
+        solarCatalogHeader);
 
     tally(counts, check_body_index_matches(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
         indexHeader, indexVertex,
@@ -428,9 +528,11 @@ void test_files(self_test_t *test) {
 
     test_note(test, "%d files OK, %d absent, %d bad; the details are in the STATUS and ER lines above", counts.ok,
               counts.absent, counts.bad);
-    test_note(test, "the data files in %u copies each: %u on the card, %u in flash", (unsigned) DATA_COPIES,
-              (unsigned) DATA_SET_SD_COPIES, (unsigned) DATA_SET_FLASH_COPIES);
-    check_true(test, "every copy of every data file present and whole", counts.copiesBad == 0);
+    test_note(test, "the data files in %u copies each: %u on the card, %u in flash; their headers alone in %u on the "
+              "card, %u in flash", (unsigned) DATA_COPIES, (unsigned) DATA_SET_SD_COPIES,
+              (unsigned) DATA_SET_FLASH_COPIES, (unsigned) DATA_SET_SD_HEADER_COPIES,
+              (unsigned) DATA_SET_FLASH_HEADER_COPIES);
+    check_true(test, "every copy and header copy of every data file present and whole", counts.copiesBad == 0);
     check_true(test, "the body index and the persistence record whole",
                counts.bad - counts.workingBad - counts.copiesBad == 0);
 
@@ -630,11 +732,11 @@ static constexpr off_t DAMAGED_STAR_BYTE =
 // A byte of the header, so that it fails its checksum
 static constexpr off_t CATALOGUE_HEADER_BYTE = 1;
 
-static bool wrap_copy_file(const int from, const int to) {
+static bool wrap_copy_file(const int from, const int to, size_t length) {
     uint8_t buffer[256];
 
     while (true) {
-        const ssize_t bytesRead = read(from, buffer, sizeof(buffer));
+        const ssize_t bytesRead = read(from, buffer, length < sizeof(buffer) ? length : sizeof(buffer));
 
         if (bytesRead < 0) {
             LOG_ERROR("ER1011", "Self test: a file to copy could not be read");
@@ -651,11 +753,14 @@ static bool wrap_copy_file(const int from, const int to) {
             LOG_ERROR("ER1012", "Self test: a copy could not be written");
             return false;
         }
+
+        length -= bytesRead;
     }
 }
 
-// A test fixture, byte for byte: the test copies are of the same set, at the same places
-static bool copy_file(const char *from, const char *to) {
+// A test fixture, byte for byte: the test copies are of the same set, at the same places. length: the first bytes
+// only, such as the header alone
+static bool copy_file(const char *from, const char *to, const size_t length = SIZE_MAX) {
     const int fromDescriptor = open(from, O_RDONLY);
 
     if (fromDescriptor < 0) {
@@ -671,7 +776,7 @@ static bool copy_file(const char *from, const char *to) {
         return false;
     }
 
-    const bool copied = wrap_copy_file(fromDescriptor, toDescriptor);
+    const bool copied = wrap_copy_file(fromDescriptor, toDescriptor, length);
     close(toDescriptor);
     close(fromDescriptor);
 
@@ -691,7 +796,7 @@ static bool navigator_star_catalogue(char *path, const size_t size) {
     return false;
 }
 
-// The star catalogue into every copy of the self test's
+// The star catalogue into every copy of the self test's, and its header into every header copy
 static bool make_test_copies(const char *source) {
     char path[DATA_PATH_LENGTH];
 
@@ -701,6 +806,16 @@ static bool make_test_copies(const char *source) {
 
         if (!copied) {
             return false;
+        }
+
+        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+            const bool headerPathMade = data_header_copy_path(copy, number, FILE_NAME_STAR_CATALOGUE, path,
+                                                              sizeof(path));
+            const bool headerCopied = headerPathMade && copy_file(source, path, StarCatalogueHeader::bufferLength);
+
+            if (!headerCopied) {
+                return false;
+            }
         }
     }
 
@@ -770,6 +885,15 @@ static void wrap_test_data_copies(self_test_t *test, const char *source) {
              (unsigned) last, (unsigned) last + 1);
 
     if (check_true(test, "headers damaged", headersDamaged == last - 1)) {
+        check_true(test, name, star_names_right());
+    }
+
+    // The last copy's header damaged as well: taken from its set's header copy, where it has one
+    const bool lastHeaderDamaged = data_header_copies(last) > 0 && damage_test_copy(last, CATALOGUE_HEADER_BYTE);
+    snprintf(name, sizeof(name), "the header of copy %u damaged too: every star, the header from a header copy",
+             (unsigned) last + 1);
+
+    if (data_header_copies(last) > 0 && check_true(test, "the last copy's header damaged", lastHeaderDamaged)) {
         check_true(test, name, star_names_right());
     }
 

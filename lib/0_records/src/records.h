@@ -59,6 +59,20 @@ bool data_copy_folder(uint8_t copy, char *path, size_t size);
 // The path of a data file in a copy, written into path, such as "/sd/navi/2/solar.bin". False if it does not fit
 bool data_copy_path(uint8_t copy, const char *file, char *path, size_t size);
 
+/*
+ * The header copies of a data set (info/file-hardening.md): each card file's header alone, where a damaged header is
+ * taken from. The set is that of a copy: /sd/navi/headers/<n>/ for the SD set's, /flash/navi/headers/<n>/ for the
+ * flash set's; while the self test uses its own copies, /sd/navi/test/headers-sd/<n>/ and .../headers-flash/<n>/.
+ * Derived files, such as the body index, have none: the device rebuilds them.
+ */
+
+// How many header copies the set of a data copy has
+uint8_t data_header_copies(uint8_t copy);
+
+// The path of a data file in header copy number, 0 to data_header_copies(copy) - 1, of the set of copy. False if
+// there is no such header copy, or the path does not fit
+bool data_header_copy_path(uint8_t copy, uint8_t number, const char *file, char *path, size_t size);
+
 // Whether a file is there, on any medium. access() is not implemented by the LittleFS of the flash, where it always
 // fails, as if nothing were there; opening the file works on the card and the flash alike
 bool file_exists(const char *path);
