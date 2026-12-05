@@ -1,0 +1,209 @@
+//
+// The data files NaviMeris makes, in all their copies: a file that reads each record from the first copy holding it
+// sound (file hardening, info/file-hardening.md). Where the copies are is in records.h, data_copy_path. The copies of a
+// file form one whole; the file classes built on DataFile choose among them, so what reads their content never has to
+// know there are copies.
+//
+
+#ifndef NAVIPUTER_DATA_FILES_H
+#define NAVIPUTER_DATA_FILES_H
+#include <records.h>
+#include <fcntl.h>
+
+// Returned by a locate function when the copy does not cover the record asked for, such as a date outside its span
+constexpr uint32_t NOT_IN_COPY = UINT32_MAX;
+
+/*
+ * One data file, in all its copies. H is the header's class. A copy is opened only when it checks out: its header
+ * sound, its file type, and its length what its header says, so a torn or truncated copy is caught before any record
+ * is read. A copy that does not check out is passed over until the copies in use change (use_test_data_copies).
+ */
+template<typename H>
+class DataFile {
+public:
+    typedef uint32_t (*record_count_t)(const H &header);
+
+    // name: the file's name in every copy. recordCount: how many records a header says its file holds
+    DataFile(const char *name, const uint8_t fileType, const size_t recordSize, const record_count_t recordCount)
+        : name(name), fileType(fileType), recordSize(recordSize), recordCount(recordCount) { }
+
+    /*
+     * Reads a record from the first copy holding it sound, the open copy first. locate gives the record's index in a
+     * copy, from that copy's header, or NOT_IN_COPY when the copy does not cover it. Returns Synced when read,
+     * OutOfBounds when no copy covers it, and Corrupt when no copy that covers it holds it sound. The copy it came from
+     * stays open; close() closes it.
+     */
+    template<typename R, typename L>
+    RecordState read(R &record, L locate) {
+        bool covered = false;
+
+        for (int attempt = -1; attempt < DATA_COPIES; attempt++) {
+            // The open copy first, then the copies in order
+            const int copy = attempt < 0 ? openCopy : attempt;
+
+            if (copy < 0 || (attempt >= 0 && copy == openCopy)) {
+                continue;
+            }
+
+            const bool opened = open(copy);
+            if (!opened) {
+                continue;
+            }
+
+            const uint32_t index = locate(header);
+            if (index == NOT_IN_COPY) {
+                continue;
+            }
+
+            covered = true;
+            record.setFileDescriptor(fileDescriptor);
+            record.reset();
+            record.readAt(index);
+
+            if (record.getState() == RecordState::Synced) {
+                return RecordState::Synced;
+            }
+
+            // TODO repair (info/file-hardening.md): rewrite this record from a copy holding it sound, rebased
+            LOG_ERROR("ER1101", "%s: record %lu of copy %d is not sound", name,
+                      (unsigned long) index, copy + 1);
+            recordsFailed++;
+        }
+
+        return covered ? RecordState::Corrupt : RecordState::OutOfBounds;
+    }
+
+    // Opens the first copy that checks out, unless one is open. False if none does
+    bool openAny() {
+        if (isOpen()) {
+            return true;
+        }
+
+        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            const bool opened = open(copy);
+
+            if (opened) {
+                return true;
+            }
+        }
+
+        LOG_ERROR("ER1102", "%s: no copy can be read", name);
+        return false;
+    }
+
+    // Opens a copy and checks it, closing the one open. True if it checks out, and stays open
+    bool open(const uint8_t copy) {
+        forgetIfCopiesChanged();
+
+        if (copy == openCopy) {
+            return true;
+        }
+
+        close();
+
+        if (copy >= DATA_COPIES || (refused & (1u << copy)) != 0) {
+            return false;
+        }
+
+        char path[DATA_PATH_LENGTH];
+        const bool pathMade = data_copy_path(copy, name, path, sizeof(path));
+        fileDescriptor = pathMade ? ::open(path, O_RDONLY) : -1;
+
+        if (fileDescriptor < 0) {
+            // TODO repair (info/file-hardening.md): rebuild this copy from another
+            LOG_ERROR("ER1103", "%s: copy %u is missing, %s", name, (unsigned) copy + 1, path);
+            refuse(copy);
+            return false;
+        }
+
+        const bool checked = wrapCheck(path);
+
+        if (!checked) {
+            ::close(fileDescriptor);
+            fileDescriptor = -1;
+            refuse(copy);
+            return false;
+        }
+
+        openCopy = copy;
+        return true;
+    }
+
+    void close() {
+        if (fileDescriptor >= 0) {
+            ::close(fileDescriptor);
+        }
+
+        fileDescriptor = -1;
+        openCopy = -1;
+    }
+
+    bool isOpen() const {
+        return openCopy >= 0;
+    }
+
+    // The header of the open copy; read it only while isOpen()
+    H header;
+
+    // Counts since the device started, for the health menu to come: records not sound in a copy, and copies refused
+    uint32_t recordsFailed = 0;
+    uint32_t copiesRefused = 0;
+
+private:
+    const char *name;
+    const uint8_t fileType;
+    const size_t recordSize;
+    const record_count_t recordCount;
+
+    int fileDescriptor = -1;
+    int openCopy = -1;
+    uint32_t refused = 0;           // A bit for each copy that did not check out
+    uint32_t switchesSeen = 0;      // data_copies_switched() when refused was last cleared
+
+    bool wrapCheck(const char *path) {
+        header.setFileDescriptor(fileDescriptor);
+        header.reset();
+        header.read();
+
+        if (header.getState() != RecordState::Synced) {
+            // TODO repair (info/file-hardening.md): rewrite the header from another copy
+            LOG_ERROR("ER1104", "%s: header not sound, %s", name, path);
+            return false;
+        }
+
+        if (header.getFileType() != fileType) {
+            LOG_ERROR("ER1105", "%s: file type %u, expected %u, %s", name, (unsigned) header.getFileType(),
+                      (unsigned) fileType, path);
+            return false;
+        }
+
+        const off_t expected = (off_t) (H::bufferLength + (size_t) recordCount(header) * recordSize);
+        const off_t length = lseek(fileDescriptor, 0, SEEK_END);
+
+        if (length != expected) {
+            LOG_ERROR("ER1106", "%s: %ld bytes, its header says %ld, %s", name, (long) length, (long) expected, path);
+            return false;
+        }
+
+        return true;
+    }
+
+    void refuse(const uint8_t copy) {
+        refused |= 1u << copy;
+        copiesRefused++;
+    }
+
+    // After a switch between the navigator's copies and the self test's, the copies are others: what was refused is
+    // forgotten
+    void forgetIfCopiesChanged() {
+        if (switchesSeen == data_copies_switched()) {
+            return;
+        }
+
+        close();
+        refused = 0;
+        switchesSeen = data_copies_switched();
+    }
+};
+
+#endif //NAVIPUTER_DATA_FILES_H

@@ -8,7 +8,8 @@ The headers are generated, and not kept in git: change the definitions in NaviFi
 written only when its text changes, so an unchanged definition costs no rebuild.
 
 - lib/0_records/src/file_formats_types.h, the definitions header of the record machinery, included by records.h:
-  FILE_TYPE_<NAME> for every active file type, the size of each header and record, and each format's constants.
+  FILE_TYPE_<NAME> and FILE_NAME_<NAME> for every active file type, the size of each header and record, each
+  format's constants, and DATA_SET_<NAME>_COPIES, the copies of each data set.
 - lib/1_file_formats/src/file_formats.h, a foundational header (info/layering.md): <Format>HeaderLayout and
   <Format>RecordLayout, on HeaderRecord and LineRecord. Each field has a named getter, and a record's getIndex() comes
   from its index rule. A field removed or renamed in the definitions removes its getter, and the code that used it
@@ -165,6 +166,16 @@ def types_header(definitions):
     for file_type in definitions.file_types:
         lines.append(f"constexpr uint8_t FILE_TYPE_{file_type.name} = {file_type.id};"
                      f"  // {file_type.file}, made by the {file_type.made_by}")
+
+    lines += ["", "// File names, the same on every medium and in every copy"]
+
+    for file_type in definitions.file_types:
+        lines.append(f'constexpr const char *FILE_NAME_{file_type.name} = "{file_type.file}";')
+
+    lines += ["", "// The copies NaviMeris makes of each data set, each in a numbered folder from 1 (info/file-hardening.md)"]
+
+    for data_set in definitions.data_sets:
+        lines.append(f"constexpr uint8_t DATA_SET_{upper(data_set.name)}_COPIES = {data_set.copies};")
 
     for file_format in definitions.formats.values():
         prefix = upper(file_format.name)

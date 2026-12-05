@@ -22,7 +22,7 @@ public:
 
     /*
      * The number of names a complete index holds: every star of the star catalogue, and every solar system body in
-     * use. A solar catalogue record that cannot be read counts too, as its use is unknown: a damaged catalogue then
+     * use. A solar catalogue record that no copy holds sound counts too, as its use is unknown: a damaged catalogue then
      * shows as an index that does not match, rather than hiding.
      */
     uint32_t countCatalogueBodies();
@@ -32,14 +32,11 @@ private:
     void wrapRebuild();
 
     uint32_t countStars();
-    uint32_t wrapCountStars(int fileDescriptor);
     uint32_t countSolarBodies();
-    uint32_t wrapCountSolarBodies(int fileDescriptor);
 
+    // From the catalogues, through starNames: every record from the first copy holding it sound
     bool addStars();
-    bool wrapAddStars(int fileDescriptor);
     bool addSolarBodies();
-    bool wrapAddSolarBodies(int fileDescriptor);
 };
 
 

@@ -12,12 +12,17 @@
 
 struct self_test_t;
 
-// Every file on the card read through, and the names of the bodies in the catalogues
+// Every file read through, every copy of the data files on its own, and the names of the bodies in the catalogues
 void test_files(self_test_t *test);
 
 // The body index rebuilt from the catalogues in the self test's folder: when missing, with a damaged header, and with a
 // damaged vertex 0. Each time every line must be sound, the index complete, and every body found by its name
 void test_body_index_rebuild(self_test_t *test);
+
+// Reading from the copies: test copies of the star catalogue, made in the self test's folder, damaged one after the
+// other: a record, a missing copy, headers. Every star must still be read by its name until one is in no copy, and
+// then only that star is lost. The navigator's copies are not touched
+void test_data_copies(self_test_t *test);
 
 // The apparent geocentric place of the sun, moon, planets and stars against the references
 void test_almanac(self_test_t *test);
@@ -38,9 +43,10 @@ typedef struct file_check_counts_t {
     int absent = 0;
     int bad = 0;
     int workingBad = 0;     // Of the bad ones, the working files
+    int copiesBad = 0;      // Of the bad ones, copies of the data files
 } file_check_counts_t;
 
-// Checks the header and every line of each file on the card; the details go to Serial
+// Checks the header and every line of each file, and of every copy of the data files; the details go to Serial
 file_check_counts_t check_star_files();
 
 

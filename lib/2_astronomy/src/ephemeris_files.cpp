@@ -2,42 +2,6 @@
 
 // Record bodies
 
-void StarPositionsRecord::readRecord(uint8_t star, uint8_t yearIndex) {
-    this->readAt( STAR_INDEX(star) * header->getNumYears() + yearIndex );
-
-    if (this->getState() != RecordState::Synced) {
-        LOG_ERROR("ER0301", "Star position record %u read failed", (unsigned) (STAR_INDEX(star) * header->getNumYears() + yearIndex));
-        return;
-    }
-
-    if (STAR_INDEX(star) != getStarIndex() || yearIndex != getYearIndex()) {
-        LOG_ERROR("ER0302", "Unaligned star position read");
-        this->state = RecordState::Corrupt;
-        return;
-    }
-
-    this->state = RecordState::Synced;
-
-}
-
-
-void PlanetsRecord::readRecord(uint8_t bodyIndex, uint16_t dayOffset) {
-    this->readAt(bodyIndex * header->getNumDays() + dayOffset);
-
-    if (this->state != RecordState::Synced) {
-        return;
-    }
-
-    if (bodyIndex != getBodyIndex() || dayOffset != getDayOffset()) {
-        LOG_ERROR("ER0303", "Unaligned planet position read");
-        this->state = RecordState::Corrupt;
-        return;
-    }
-
-    this->state = RecordState::Synced;
-}
-
-
 float PlanetsRecord::getXCoefficient(const int order) const {
     if (order < 0 || order > CHEBYSHEV_DEGREE) {
         return 0;
@@ -65,56 +29,43 @@ float PlanetsRecord::getZCoefficient(const int order) const {
 }
 
 
+// Record counts
+
+uint32_t star_catalogue_records(const StarCatalogueHeader &header) {
+    return header.getNumStars();
+}
+
+uint32_t star_positions_records(const StarPositionsHeader &header) {
+    return (uint32_t) header.getNumStars() * header.getNumYears();
+}
+
+uint32_t solar_catalogue_records(const SolarCatalogHeader &header) {
+    return header.getNumObjects();
+}
+
+uint32_t planets_records(const PlanetsHeader &header) {
+    return EPHEMERIS_BODIES * header.getNumDays();
+}
+
+
 // Files
 
-SolarSystemEphemeris::SolarSystemEphemeris() : header(), record(header) {
+SolarSystemEphemeris::SolarSystemEphemeris()
+    : file(FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS, PlanetsRecord::bufferLength, planets_records),
+      record(file.header) {
 }
 
 
 void SolarSystemEphemeris::begin() {
-    state = RecordState::Corrupt;
-
-    // TODO self-heal (info/verification-and-integrity.md): choose the copy to read, flash or SD, by availability and span
-    fileDescriptor = open(ASTRO_SOLAR_SYSTEM_EPHEMERIS, O_RDONLY);
-
-    if (fileDescriptor < 0) {
-        LOG_ERROR("ER0305", "No planet positions");
-        return;
-    }
-
-    header.setFileDescriptor(fileDescriptor);
-    record.setFileDescriptor(fileDescriptor);
-
-    header.reset();
-    record.reset();
-
-    header.read();
-
-    if (header.getState() != RecordState::Synced) {
-        close(fileDescriptor);
-        // TODO self-heal (info/verification-and-integrity.md): header bad: switch to another copy, and heal this one from it
-        LOG_ERROR("ER0306", "Planet positions header could not be read");
-        return;
-    }
-
-    if (header.getFileType() != FILE_TYPE_SOLAR_EPHEMERIS) {
-        close(fileDescriptor);
-        LOG_ERROR("ER0307", "Planet positions file is not a planet positions file");
-        return;
-    }
-
-    state = RecordState::Synced;
+    session = true;
 }
 
 void SolarSystemEphemeris::end() {
-    close(fileDescriptor);
-    fileDescriptor = -1;
-    state = RecordState::Empty;
+    file.close();
+    session = false;
 }
 
 void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t timepoint, coefficient_result *result) {
-    bool lazy = false;
-
     *result = {};
     result->state = RecordState::Empty;
 
@@ -123,41 +74,28 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
         return;
     }
 
-    if (state == RecordState::Empty) {
-        begin();
-        lazy = true;
+    const uint32_t day = timepoint.julianDay;
+    const RecordState found = file.read(record, [body, day](const PlanetsHeader &header) -> uint32_t {
+        const uint32_t start = header.getJulianStart();
+        const bool spanned = day >= start && day - start < header.getNumDays();
+
+        return spanned ? (uint32_t) SOLAR_INDEX(body) * header.getNumDays() + (day - start) : NOT_IN_COPY;
+    });
+
+    if (!session) {
+        file.close();
     }
 
-    if (state == RecordState::Corrupt) {
-        result->state = RecordState::Corrupt;
-        return;
-    }
-
-    const uint32_t startDay = header.getJulianStart();
-    const uint16_t numberOfDays = header.getNumDays();
-
-    if (timepoint.julianDay < startDay || timepoint.julianDay > startDay + numberOfDays - 1) {
-        if (lazy)
-            end();
-
+    if (found == RecordState::OutOfBounds) {
+        LOG_ERROR("ER0308", "Day %lu is outside the span of every copy of the planet file", (unsigned long) day);
         result->state = RecordState::OutOfBounds;
-
-        // TODO self-heal (info/verification-and-integrity.md): date outside this copy's span: try a copy covering it (the SD set spans more)
-        LOG_ERROR("ER0308", "Date outside planet file range: day %lu, file starts %lu and has %u days", (unsigned long) timepoint.julianDay, (unsigned long) startDay, (unsigned) numberOfDays);
         return;
     }
 
-    record.reset();
-    record.readRecord(body, timepoint.julianDay - startDay);
-
-    if (lazy)
-        end();
-
-    if (record.getState() != RecordState::Synced) {
-        // TODO self-heal (info/verification-and-integrity.md): record bad: read it from another copy, and heal this one by rebasing that record
-        state = RecordState::Corrupt;
+    if (found != RecordState::Synced) {
+        LOG_ERROR("ER0309", "Planet record of body %u, day %lu: no copy holds it sound", (unsigned) body,
+                  (unsigned long) day);
         result->state = RecordState::Corrupt;
-        LOG_ERROR("ER0309", "Planet record read failed");
         return;
     }
 
@@ -174,56 +112,24 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
 SolarSystemEphemeris solarSystemEphemeris = SolarSystemEphemeris();
 
 
-StarPositions::StarPositions() : header(), record(header) {
+StarPositions::StarPositions()
+    : file(FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS, StarPositionsRecord::bufferLength,
+           star_positions_records),
+      record(file.header) {
 }
 
 
 void StarPositions::begin() {
-    state = RecordState::Corrupt;
-
-    // TODO self-heal (info/verification-and-integrity.md): choose the copy to read, flash or SD, by availability and span
-    fileDescriptor = open(ASTRO_STAR_EPHEMERIS, O_RDONLY);
-
-    if (fileDescriptor < 0) {
-        LOG_ERROR("ER0310", "No star positions");
-        return;
-    }
-
-    header.setFileDescriptor(fileDescriptor);
-    record.setFileDescriptor(fileDescriptor);
-
-    header.reset();
-    record.reset();
-
-    header.read();
-
-    if (header.getState() != RecordState::Synced) {
-        close(fileDescriptor);
-        // TODO self-heal (info/verification-and-integrity.md): header bad: switch to another copy, and heal this one from it
-        LOG_ERROR("ER0311", "Star positions header could not be read");
-        return;
-    }
-
-    if (header.getFileType() != FILE_TYPE_STAR_POSITIONS) {
-        close(fileDescriptor);
-        LOG_ERROR("ER0312", "Star positions file is not a star positions file");
-        return;
-    }
-
-    state = RecordState::Synced;
+    session = true;
 }
 
 void StarPositions::end() {
-    close(fileDescriptor);
-    fileDescriptor = -1;
-    state = RecordState::Empty;
+    file.close();
+    session = false;
 }
 
-position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
+position_result StarPositions::getPosition(const uint8_t star, const uint32_t year) {
     position_result result = {};
-    bool lazy = false;
-
-    result = {};
     result.state = RecordState::Corrupt;
 
     if (!IS_STAR(star)) {
@@ -231,57 +137,28 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
         return result;
     }
 
-    if (state == RecordState::Empty) {
-        begin();
-        lazy = true;
+    const uint8_t starIndex = STAR_INDEX(star);
+    const RecordState found = file.read(record, [starIndex, year](const StarPositionsHeader &header) -> uint32_t {
+        const uint32_t start = header.getStartYear();
+        const bool spanned = starIndex < header.getNumStars() && year >= start && year - start < header.getNumYears();
+
+        return spanned ? (uint32_t) starIndex * header.getNumYears() + (year - start) : NOT_IN_COPY;
+    });
+
+    if (!session) {
+        file.close();
     }
 
-    if (state == RecordState::Corrupt) {
+    if (found == RecordState::OutOfBounds) {
+        LOG_ERROR("ER0314", "Star %u, year %lu: in no copy of the star positions", (unsigned) starIndex,
+                  (unsigned long) year);
+        result.state = RecordState::OutOfBounds;
         return result;
     }
 
-    result.state = RecordState::OutOfBounds;
-
-    const uint8_t numberOfStars = header.getNumStars();
-    const uint32_t startYear = header.getStartYear();
-    const uint8_t numberOfYears = header.getNumYears();
-
-    if (STAR_INDEX(star) >= numberOfStars) {
-        if (lazy)
-            end();
-
-        LOG_ERROR("ER0314", "Star not in position file");
-        return result;
-    }
-
-    if (startYear > year) {
-        if (lazy)
-            end();
-
-        LOG_ERROR("ER0315", "Year before start of position file");
-        return result;
-    }
-
-    if (year > startYear + numberOfYears - 1) {
-        if (lazy)
-            end();
-
-        LOG_ERROR("ER0316", "Year after end of position file");
-        return result;
-    }
-
-    result.state = RecordState::Corrupt;
-
-    record.reset();
-    record.readRecord(star, year - startYear);
-
-    if (lazy)
-        end();
-
-    if (record.getState() != RecordState::Synced) {
-        // TODO self-heal (info/verification-and-integrity.md): record bad: read it from another copy, and heal this one by rebasing that record
-        result.state = RecordState::Corrupt;
-        LOG_ERROR("ER0317", "Star record read failed");
+    if (found != RecordState::Synced) {
+        LOG_ERROR("ER0317", "Star position of star %u, year %lu: no copy holds it sound", (unsigned) starIndex,
+                  (unsigned long) year);
         return result;
     }
 
@@ -292,55 +169,79 @@ position_result StarPositions::getPosition(uint8_t star, uint32_t year) {
     return result;
 }
 
-file_string HeavenlyBodies::getName(uint8_t body) {
-    file_string result;
 
-    if (IS_STAR(body)) {
-        openStarFile();
-        result = getStarName(STAR_INDEX(body));
+HeavenlyBodies::HeavenlyBodies()
+    : stars(FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE, StarCatalogueRecord::bufferLength,
+            star_catalogue_records),
+      solar(FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE, SolarCatalogBody::bufferLength,
+            solar_catalogue_records) {
+}
+
+file_string HeavenlyBodies::getName(const uint8_t body) {
+    file_string result = {};
+    strncpy(result.buffer, "?", FILE_STRING_LENGTH);
+
+    const bool starFound = IS_STAR(body) && readStar(STAR_INDEX(body), starRecord);
+
+    if (starFound) {
+        result = starRecord.getStarName();
     }
 
-    if (IS_SOLAR(body)) {
-        openSolarFile();
-        result = getSolarName(SOLAR_INDEX(body));
-    }
+    const bool solarFound = IS_SOLAR(body) && readSolarBody(SOLAR_INDEX(body), solarRecord);
 
-    closeFile();
+    if (solarFound) {
+        result = solarRecord.getName();
+    }
 
     return result;
 }
 
-file_string HeavenlyBodies::getStarName(uint8_t body) {
-    star.reset();
-    star.readAt(body);
+uint32_t HeavenlyBodies::countStars() {
+    const bool opened = stars.openAny();
+    const uint32_t count = opened ? stars.header.getNumStars() : 0;
+    stars.close();
 
-    // TODO self-heal (info/verification-and-integrity.md): the state is not checked: a bad record gives a bad name. Check it, then read the name
-    // from another copy and heal this one
-    return star.getStarName();
+    return count;
 }
 
-file_string HeavenlyBodies::getSolarName(uint8_t body) {
-    solar.reset();
-    solar.readAt(body);
+uint32_t HeavenlyBodies::countSolarBodies() {
+    const bool opened = solar.openAny();
+    const uint32_t count = opened ? solar.header.getNumObjects() : 0;
+    solar.close();
 
-    // TODO self-heal (info/verification-and-integrity.md): the state is not checked: a bad record gives a bad name. Check it, then read the name
-    // from another copy and heal this one
-    return  solar.getName();
+    return count;
 }
 
-void HeavenlyBodies::openStarFile() {
-    fileDescriptor = open(ASTRO_STAR_CATALOGUE, O_RDONLY);
-    star.setFileDescriptor(fileDescriptor);
+bool HeavenlyBodies::readStar(const uint8_t starIndex, StarCatalogueRecord &record) {
+    const RecordState found = stars.read(record, [starIndex](const StarCatalogueHeader &header) -> uint32_t {
+        return starIndex < header.getNumStars() ? starIndex : NOT_IN_COPY;
+    });
+    stars.close();
+
+    if (found != RecordState::Synced) {
+        LOG_ERROR("ER0395", "Star %u: no copy of the star catalogue holds it sound", (unsigned) starIndex);
+        return false;
+    }
+
+    return true;
 }
 
-void HeavenlyBodies::openSolarFile() {
-    fileDescriptor = open(ASTRO_SOLAR_SYSTEM_CATALOGUE, O_RDONLY);
-    solar.setFileDescriptor(fileDescriptor);
+bool HeavenlyBodies::readSolarBody(const uint8_t solarIndex, SolarCatalogBody &record) {
+    const RecordState found = solar.read(record, [solarIndex](const SolarCatalogHeader &header) -> uint32_t {
+        return solarIndex < header.getNumObjects() ? solarIndex : NOT_IN_COPY;
+    });
+    solar.close();
+
+    if (found != RecordState::Synced) {
+        LOG_ERROR("ER0396", "Solar system body %u: no copy of the solar catalogue holds it sound", (unsigned) solarIndex);
+        return false;
+    }
+
+    return true;
 }
 
-void HeavenlyBodies::closeFile() {
-    close(fileDescriptor);
-    fileDescriptor = -1;
+uint32_t HeavenlyBodies::recordsFailed() const {
+    return stars.recordsFailed + solar.recordsFailed;
 }
 
 

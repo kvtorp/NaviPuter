@@ -7,8 +7,10 @@ compiler, against a copy of the card. For checking a change to the calculations 
 Suites are Maths, Files, Almanac, Horizon and Fixes; none given runs all. The log is the device's, on standard output
 and in .pio/pc_selftest/selftest.log. The exit code is 1 if a check failed, 2 if the build failed.
 
-The card is a folder holding the files of /sd/navi, by default info/navi. It is copied afresh into
-.pio/pc_selftest/card for every run, so the run never changes it; the fix tests write in the copy's navi/test.
+The card is a folder holding the files of /sd/navi, by default info/navi: one copy of the data files, and the
+device's own files. It is copied afresh into .pio/pc_selftest/card for every run, so the run never changes it: the
+data files into every copy the device reads (sd/navi/1 ... and flash/navi/1 ..., as many as NaviFication decides),
+the device's files into sd/navi. The fix tests write in the copy's sd/navi/test.
 
 The compiler is g++ of MinGW-w64: --compiler, else NAVIPUTER_GPP, else the one that comes with CLion, else g++ on the
 PATH. gcc is taken from the same folder, for ERFA. Only the Python standard library is used.
@@ -21,6 +23,7 @@ to the last bits or close to it. The screens, the keyboard and the card's driver
 import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,8 +33,8 @@ STUB = os.path.join(PROJECT, "tools", "pc_selftest")
 BUILD = os.path.join(PROJECT, ".pio", "pc_selftest")
 
 # The libraries the self test reaches, the screens left out
-LIBRARIES = ["0_foundation", "0_geodesy", "0_records", "1_file_formats", "2_index", "2_persistence", "2_astronomy",
-             "2_astro_logging", "3_body_index"]
+LIBRARIES = ["0_foundation", "0_geodesy", "0_records", "1_data_files", "1_file_formats", "2_index", "2_persistence",
+             "2_astronomy", "2_astro_logging", "3_body_index"]
 ERFA = "0_erfa"
 
 SUITES = ["Maths", "Files", "Almanac", "Horizon", "Fixes"]
@@ -55,6 +58,16 @@ def compiler_environment(compiler):
     return environment
 
 
+def generated_types():
+    """The data files' names and the number of copies on each medium, from the generated types header."""
+    with open(os.path.join(PROJECT, "lib", "0_records", "src", "file_formats_types.h"), encoding="utf-8") as f:
+        text = f.read()
+
+    data_files = set(re.findall(r"// ([\w.-]+), made by the pipeline", text))
+    copies = {medium.lower(): int(count) for medium, count in re.findall(r"DATA_SET_(\w+)_COPIES = (\d+);", text)}
+    return data_files, copies
+
+
 def copy_card(card):
     copy = os.path.join(BUILD, "card")
     navi = os.path.join(copy, "sd", "navi")
@@ -64,8 +77,17 @@ def copy_card(card):
     files = [f for f in glob.glob(os.path.join(card, "*")) if os.path.isfile(f) and f.endswith((".bin", ".idx"))]
     if not files:
         sys.exit(f"No card files (*.bin, *.idx) in {card}")
+
+    data_files, copies = generated_types()
+    folders = [os.path.join(copy, medium, "navi", str(n)) for medium in ("sd", "flash")
+               for n in range(1, copies[medium] + 1)]
+
+    for folder in folders:
+        os.makedirs(folder)
+
     for f in files:
-        shutil.copy2(f, navi)
+        for folder in folders if os.path.basename(f) in data_files else [navi]:
+            shutil.copy2(f, folder)
 
     return copy
 
@@ -95,7 +117,6 @@ def generate_file_formats():
 
 
 def build(compiler, card_copy):
-    generate_file_formats()
     gcc = os.path.join(os.path.dirname(compiler), "gcc.exe" if compiler.endswith(".exe") else "gcc")
     gcc = gcc if os.path.exists(gcc) else shutil.which("gcc")
     erfa_objects = compile_erfa(gcc)
@@ -132,6 +153,7 @@ def main():
 
     os.makedirs(BUILD, exist_ok=True)
     compiler = find_compiler(arguments.compiler)
+    generate_file_formats()
     card_copy = copy_card(arguments.card)
     program = build(compiler, card_copy)
 

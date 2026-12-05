@@ -98,10 +98,11 @@ typedef enum {
     FILE_CHECK_BAD
 } file_check_t;
 
-// Header, file type and every line of an open file; the file must be closed by the caller
+// Header, file type and every line of an open file, and its length when recordSize is given; the file must be closed
+// by the caller
 template<typename H, typename R, typename C>
-static file_check_t wrap_check_file(const char *label, const uint8_t fileType, H &header, R &record,
-                                    C lineCount) {
+static file_check_t wrap_check_file(const char *label, const int fileDescriptor, const uint8_t fileType, H &header,
+                                    R &record, C lineCount, const size_t recordSize) {
     if (header.getState() != RecordState::Synced) {
         LOG_ERROR("ER0510", "%s: header could not be read", label);
         return FILE_CHECK_BAD;
@@ -114,6 +115,15 @@ static file_check_t wrap_check_file(const char *label, const uint8_t fileType, H
 
     const uint32_t lines = lineCount(header);
     const unsigned long start = micros();
+
+    // A data file holds exactly the lines its header says: a short one is torn or has lost a cluster
+    const off_t expectedLength = (off_t) (H::bufferLength + (size_t) lines * recordSize);
+    const off_t length = recordSize > 0 ? lseek(fileDescriptor, 0, SEEK_END) : expectedLength;
+
+    if (length != expectedLength) {
+        LOG_ERROR("ER0535", "%s: %ld bytes, its header says %ld", label, (long) length, (long) expectedLength);
+        return FILE_CHECK_BAD;
+    }
 
     for (uint32_t line = 0; line < lines; line++) {
         record.reset();
@@ -129,10 +139,10 @@ static file_check_t wrap_check_file(const char *label, const uint8_t fileType, H
     return FILE_CHECK_OK;
 }
 
-// lineCount gives the number of lines from the header
+// lineCount gives the number of lines from the header. recordSize, for a data file, checks its length as well
 template<typename H, typename R, typename C>
 static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
-                               H &header, R &record, C lineCount) {
+                               H &header, R &record, C lineCount, const size_t recordSize = 0) {
     const bool present = access(path, F_OK) == 0;
 
     if (!present && optional) {
@@ -157,7 +167,7 @@ static file_check_t check_file(const char *label, const char *path, const uint8_
     header.reset();
     header.read();
 
-    const file_check_t result = wrap_check_file(label, fileType, header, record, lineCount);
+    const file_check_t result = wrap_check_file(label, fileDescriptor, fileType, header, record, lineCount, recordSize);
 
     close(fileDescriptor);
     return result;
@@ -203,53 +213,67 @@ static InterceptRecord interceptRecord;
 static FixesHeader fixesHeader;
 static FixRecord fixRecord;
 
-// The planet ephemeris holds this many bodies, each for every day of its span
-constexpr uint32_t EPHEMERIS_BODIES = 8;
+static void tally(file_check_counts_t &counts, const file_check_t result, const bool working) {
+    counts.ok += result == FILE_CHECK_OK ? 1 : 0;
+    counts.absent += result == FILE_CHECK_ABSENT ? 1 : 0;
+    counts.bad += result == FILE_CHECK_BAD ? 1 : 0;
+    counts.workingBad += result == FILE_CHECK_BAD && working ? 1 : 0;
+}
+
+// Every copy of a data file, each on its own: present, header, file type, length, and every line sound at its index
+template<typename H, typename R, typename C>
+static void check_data_file(file_check_counts_t &counts, const char *label, const char *file, const uint8_t fileType,
+                            H &header, R &record, C lineCount) {
+    char folder[DATA_PATH_LENGTH];
+    char path[DATA_PATH_LENGTH];
+    char name[DATA_PATH_LENGTH + 32];
+
+    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        const bool pathMade = data_copy_folder(copy, folder, sizeof(folder)) &&
+                              data_copy_path(copy, file, path, sizeof(path));
+        snprintf(name, sizeof(name), "%s in %s", label, pathMade ? folder : "?");
+
+        const file_check_t result = pathMade
+            ? check_file(name, path, fileType, false, header, record, lineCount, R::bufferLength)
+            : FILE_CHECK_BAD;
+
+        tally(counts, result, false);
+        counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
+    }
+}
 
 file_check_counts_t check_star_files() {
     LOG_STATUS("File check started");
 
-    file_check_t results[9];
-
-    results[0] = check_file("Star catalogue", ASTRO_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE, false,
-        starCatalogueHeader, starCatalogueRecord,
-        [](StarCatalogueHeader &h) -> uint32_t { return h.getNumStars(); });
-    results[1] = check_file("Star positions", ASTRO_STAR_EPHEMERIS, FILE_TYPE_STAR_POSITIONS, false,
-        starPositionsHeader, starPositionsRecord,
-        [](StarPositionsHeader &h) -> uint32_t { return (uint32_t) h.getNumStars() * h.getNumYears(); });
-    results[2] = check_file("Planet ephemeris", ASTRO_SOLAR_SYSTEM_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS, false,
-        planetsHeader, planetsRecord,
-        [](PlanetsHeader &h) -> uint32_t { return EPHEMERIS_BODIES * h.getNumDays(); });
-    results[3] = check_file("Solar catalogue", ASTRO_SOLAR_SYSTEM_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE, false,
-        solarCatalogHeader, solarCatalogBody,
-        [](SolarCatalogHeader &h) -> uint32_t { return h.getNumObjects(); });
-    results[4] = check_body_index_matches(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
-        indexHeader, indexVertex,
-        [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); }), indexHeader);
-    results[5] = check_file("Persistence", PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, false,
-        persistenceHeader, persistenceRecord,
-        [](PersistenceHeader &h) -> uint32_t { return 1; });
-    results[6] = check_file("Observations", working_path(ASTRO_OBSERVATIONS), FILE_TYPE_OBSERVATIONS, true,
-        observationsHeader, observationRecord,
-        [](ObservationsHeader &h) -> uint32_t { return h.getObservationCount(); });
-    results[7] = check_file("Intercepts", working_path(ASTRO_INTERCEPTS), FILE_TYPE_INTERCEPTS, true,
-        interceptsHeader, interceptRecord,
-        [](InterceptsHeader &h) -> uint32_t { return h.getInterceptCount(); });
-    results[8] = check_file("Fixes", working_path(ASTRO_FIXES), FILE_TYPE_FIXES, true,
-        fixesHeader, fixRecord,
-        [](FixesHeader &h) -> uint32_t { return h.getFixCount(); });
-
     file_check_counts_t counts;
 
-    // The working files are the last three
-    for (size_t i = 0; i < sizeof(results) / sizeof(results[0]); i++) {
-        counts.ok += results[i] == FILE_CHECK_OK ? 1 : 0;
-        counts.absent += results[i] == FILE_CHECK_ABSENT ? 1 : 0;
-        counts.bad += results[i] == FILE_CHECK_BAD ? 1 : 0;
-        counts.workingBad += results[i] == FILE_CHECK_BAD && i >= 6 ? 1 : 0;
-    }
+    check_data_file(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
+        starCatalogueHeader, starCatalogueRecord, star_catalogue_records);
+    check_data_file(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
+        starPositionsHeader, starPositionsRecord, star_positions_records);
+    check_data_file(counts, "Planet ephemeris", FILE_NAME_SOLAR_EPHEMERIS, FILE_TYPE_SOLAR_EPHEMERIS,
+        planetsHeader, planetsRecord, planets_records);
+    check_data_file(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
+        solarCatalogHeader, solarCatalogBody, solar_catalogue_records);
 
-    LOG_STATUS("File check done: %d OK, %d absent, %d bad", counts.ok, counts.absent, counts.bad);
+    tally(counts, check_body_index_matches(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
+        indexHeader, indexVertex,
+        [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); }), indexHeader), false);
+    tally(counts, check_file("Persistence", PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, false,
+        persistenceHeader, persistenceRecord,
+        [](PersistenceHeader &h) -> uint32_t { return 1; }), false);
+    tally(counts, check_file("Observations", working_path(ASTRO_OBSERVATIONS), FILE_TYPE_OBSERVATIONS, true,
+        observationsHeader, observationRecord,
+        [](ObservationsHeader &h) -> uint32_t { return h.getObservationCount(); }), true);
+    tally(counts, check_file("Intercepts", working_path(ASTRO_INTERCEPTS), FILE_TYPE_INTERCEPTS, true,
+        interceptsHeader, interceptRecord,
+        [](InterceptsHeader &h) -> uint32_t { return h.getInterceptCount(); }), true);
+    tally(counts, check_file("Fixes", working_path(ASTRO_FIXES), FILE_TYPE_FIXES, true,
+        fixesHeader, fixRecord,
+        [](FixesHeader &h) -> uint32_t { return h.getFixCount(); }), true);
+
+    LOG_STATUS("File check done: %d OK, %d absent, %d bad, of them %d copies of the data files", counts.ok,
+               counts.absent, counts.bad, counts.copiesBad);
 
     return counts;
 }
@@ -271,7 +295,11 @@ void test_files(self_test_t *test) {
 
     test_note(test, "%d files OK, %d absent, %d bad; the details are in the STATUS and ER lines above", counts.ok,
               counts.absent, counts.bad);
-    check_true(test, "every data file present and whole", counts.bad - counts.workingBad == 0);
+    test_note(test, "the data files in %u copies each: %u on the card, %u in flash", (unsigned) DATA_COPIES,
+              (unsigned) DATA_SET_SD_COPIES, (unsigned) DATA_SET_FLASH_COPIES);
+    check_true(test, "every copy of every data file present and whole", counts.copiesBad == 0);
+    check_true(test, "the body index and the persistence record whole",
+               counts.bad - counts.workingBad - counts.copiesBad == 0);
 
     if (counts.workingBad > 0) {
         test_note(test, "%d working files bad, such as from before a change of layout: started over when next used",
@@ -456,4 +484,192 @@ void test_body_index_rebuild(self_test_t *test) {
     wrap_test_body_index_rebuild(test);
 
     use_self_test_files(false);
+}
+
+
+// ************** Data copies
+
+// The star damaged in the test copies; one byte of its name
+static constexpr uint8_t DAMAGED_STAR = 5;
+static constexpr off_t DAMAGED_STAR_BYTE =
+    StarCatalogueHeader::bufferLength + DAMAGED_STAR * StarCatalogueRecord::bufferLength + 3;
+
+// A byte of the header, so that it fails its checksum
+static constexpr off_t CATALOGUE_HEADER_BYTE = 1;
+
+static bool wrap_copy_file(const int from, const int to) {
+    uint8_t buffer[256];
+
+    while (true) {
+        const ssize_t bytesRead = read(from, buffer, sizeof(buffer));
+
+        if (bytesRead < 0) {
+            LOG_ERROR("ER1011", "Self test: a file to copy could not be read");
+            return false;
+        }
+
+        if (bytesRead == 0) {
+            return true;
+        }
+
+        const ssize_t bytesWritten = write(to, buffer, bytesRead);
+
+        if (bytesWritten != bytesRead) {
+            LOG_ERROR("ER1012", "Self test: a copy could not be written");
+            return false;
+        }
+    }
+}
+
+// A test fixture, byte for byte: the test copies are of the same set, at the same places
+static bool copy_file(const char *from, const char *to) {
+    const int fromDescriptor = open(from, O_RDONLY);
+
+    if (fromDescriptor < 0) {
+        LOG_ERROR("ER1013", "Self test: %s could not be opened to copy", from);
+        return false;
+    }
+
+    const int toDescriptor = open(to, O_WRONLY | O_CREAT | O_TRUNC);
+
+    if (toDescriptor < 0) {
+        close(fromDescriptor);
+        LOG_ERROR("ER1014", "Self test: %s could not be made", to);
+        return false;
+    }
+
+    const bool copied = wrap_copy_file(fromDescriptor, toDescriptor);
+    close(toDescriptor);
+    close(fromDescriptor);
+
+    return copied;
+}
+
+// The star catalogue in the navigator's first copy that has one, into path; before switching to the test's files
+static bool navigator_star_catalogue(char *path, const size_t size) {
+    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        const bool pathMade = data_copy_path(copy, FILE_NAME_STAR_CATALOGUE, path, size);
+
+        if (pathMade && access(path, F_OK) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The star catalogue into every copy of the self test's
+static bool make_test_copies(const char *source) {
+    char path[DATA_PATH_LENGTH];
+
+    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        const bool pathMade = data_copy_path(copy, FILE_NAME_STAR_CATALOGUE, path, sizeof(path));
+        const bool copied = pathMade && copy_file(source, path);
+
+        if (!copied) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Every reference star by its name, except leftOut; true if all are right
+static bool star_names_right(const uint8_t leftOut = STAR_INVALID) {
+    uint32_t wrong = 0;
+
+    for (size_t i = 0; i < REFERENCE_STAR_COUNT; i++) {
+        const bool right = i == leftOut || strcmp(starNames.getName(STAR(i)).buffer, REFERENCE_STAR_NAMES[i]) == 0;
+        wrong += right ? 0 : 1;
+    }
+
+    return wrong == 0;
+}
+
+static bool damage_test_copy(const uint8_t copy, const off_t position) {
+    char path[DATA_PATH_LENGTH];
+    const bool pathMade = data_copy_path(copy, FILE_NAME_STAR_CATALOGUE, path, sizeof(path));
+
+    return pathMade && damage_byte(path, position);
+}
+
+static void wrap_test_data_copies(self_test_t *test, const char *source) {
+    char name[96];
+    char path[DATA_PATH_LENGTH];
+    const uint8_t last = DATA_COPIES - 1;
+
+    const bool made = make_test_copies(source);
+
+    if (!check_true(test, "the star catalogue copied into the self test's copies", made)) {
+        return;
+    }
+
+    test_note(test, "%u copies of the star catalogue in %s, damaged on purpose: the ER11 lines are expected",
+              (unsigned) DATA_COPIES, SELF_TEST_FOLDER);
+    check_true(test, "every copy sound: every star by its name", star_names_right());
+
+    // A damaged record: read from the next copy, and counted
+    const uint32_t failedBefore = starNames.recordsFailed();
+    const bool recordDamaged = damage_test_copy(0, DAMAGED_STAR_BYTE);
+
+    if (check_true(test, "a star damaged in copy 1", recordDamaged)) {
+        check_true(test, "a star damaged in copy 1: every star by its name, that one from copy 2", star_names_right());
+        check_near(test, "a star damaged in copy 1: counted once", starNames.recordsFailed() - failedBefore, 1, 0,
+                   " records");
+    }
+
+    // A missing copy
+    const bool pathMade = data_copy_path(0, FILE_NAME_STAR_CATALOGUE, path, sizeof(path));
+    const bool removed = pathMade && unlink(path) == 0;
+
+    if (check_true(test, "copy 1 removed", removed)) {
+        check_true(test, "copy 1 missing: every star by its name", star_names_right());
+    }
+
+    // Damaged headers in every copy but the last
+    uint32_t headersDamaged = 0;
+
+    for (uint8_t copy = 1; copy < last; copy++) {
+        headersDamaged += damage_test_copy(copy, CATALOGUE_HEADER_BYTE) ? 1 : 0;
+    }
+
+    snprintf(name, sizeof(name), "copy 1 missing, the headers of copies 2 to %u damaged: every star from copy %u",
+             (unsigned) last, (unsigned) last + 1);
+
+    if (check_true(test, "headers damaged", headersDamaged == last - 1)) {
+        check_true(test, name, star_names_right());
+    }
+
+    // The star damaged in the last copy as well: in no copy, and only that star lost
+    const bool lastDamaged = damage_test_copy(last, DAMAGED_STAR_BYTE);
+
+    if (check_true(test, "the star damaged in the last copy too", lastDamaged)) {
+        check_text(test, "a star in no copy: no name", starNames.getName(STAR(DAMAGED_STAR)).buffer, "?");
+        check_true(test, "a star in no copy: every other star by its name", star_names_right(DAMAGED_STAR));
+    }
+}
+
+void test_data_copies(self_test_t *test) {
+    char source[DATA_PATH_LENGTH];
+
+    if (!check_true(test, "at least two copies of the data files", DATA_COPIES >= 2)) {
+        return;
+    }
+
+    const bool found = navigator_star_catalogue(source, sizeof(source));
+
+    if (!check_true(test, "a star catalogue to make the test copies from", found)) {
+        return;
+    }
+
+    // Makes the self test's folders if there are none
+    const bool switched = use_test_data_copies(true);
+
+    if (!check_true(test, "the self test's data copies in use", switched)) {
+        return;
+    }
+
+    wrap_test_data_copies(test, source);
+
+    use_test_data_copies(false);
 }

@@ -1,17 +1,14 @@
 //
-// The files made by the NaviMeris scripts on the PC, read only here: the solar system ephemeris and catalogue,
-// the star positions and catalogue
+// The files made by NaviMeris on the PC, read only here: the solar system ephemeris and catalogue, the star positions
+// and catalogue. Each is kept in several copies (data_copy_path in records.h); the classes here read every record from
+// the first copy holding it sound, so what uses them never has to know there are copies.
 //
 
 #ifndef NAVIPUTER_EPHEMERIS_FILES_H
 #define NAVIPUTER_EPHEMERIS_FILES_H
 #include <stars_types.h>
 #include <file_formats.h>
-
-static const char *ASTRO_SOLAR_SYSTEM_EPHEMERIS PROGMEM = "/sd/navi/solar.bin";
-static const char *ASTRO_SOLAR_SYSTEM_CATALOGUE PROGMEM = "/sd/navi/solar-catalog.bin";
-static const char *ASTRO_STAR_EPHEMERIS PROGMEM = "/sd/navi/stars.bin";
-static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/sd/navi/stars-catalog.bin";
+#include <data_files.h>
 
 
 /*
@@ -22,22 +19,14 @@ static const char *ASTRO_STAR_CATALOGUE PROGMEM = "/sd/navi/stars-catalog.bin";
 typedef StarCatalogueHeaderLayout StarCatalogueHeader;
 typedef StarCatalogueRecordLayout StarCatalogueRecord;
 typedef StarPositionsHeaderLayout StarPositionsHeader;
+typedef StarPositionsRecordLayout StarPositionsRecord;
 typedef SolarCatalogueHeaderLayout SolarCatalogHeader;
 typedef SolarCatalogueRecordLayout SolarCatalogBody;
 typedef SolarEphemerisHeaderLayout PlanetsHeader;
 
-class StarPositionsRecord : public StarPositionsRecordLayout {
-public:
-    explicit StarPositionsRecord(StarPositionsHeader &header) : StarPositionsRecordLayout(header) { }
-
-    void readRecord(uint8_t star, uint8_t yearIndex);
-};
-
 class PlanetsRecord : public SolarEphemerisRecordLayout {
 public:
     explicit PlanetsRecord(PlanetsHeader &header) : SolarEphemerisRecordLayout(header) { }
-
-    void readRecord(uint8_t bodyIndex, uint16_t dayOffset);
 
     float getXCoefficient(const int order) const;
 
@@ -46,6 +35,20 @@ public:
     float getZCoefficient(const int order) const;
 };
 
+// How many records each file holds, by its header: what a copy's length is checked against
+uint32_t star_catalogue_records(const StarCatalogueHeader &header);
+uint32_t star_positions_records(const StarPositionsHeader &header);
+uint32_t solar_catalogue_records(const SolarCatalogHeader &header);
+uint32_t planets_records(const PlanetsHeader &header);
+
+// The planet ephemeris holds this many bodies, each for every day of its span
+constexpr uint32_t EPHEMERIS_BODIES = 8;
+
+
+/*
+ * begin() and end() make a session of many reads, in which the copy read from stays open. Without one, each read
+ * opens a copy and closes it again.
+ */
 class SolarSystemEphemeris {
 public:
     SolarSystemEphemeris();
@@ -53,15 +56,13 @@ public:
     void begin();
     void end();
 
+    // From the first copy whose span holds the date, and holds the record sound. OutOfBounds when no copy spans it
     void getCoefficients(uint8_t body, timepoint_t timepoint, coefficient_result *result);
 
 private:
-
-    PlanetsHeader header;
+    DataFile<PlanetsHeader> file;
     PlanetsRecord record;
-    RecordState state = RecordState::Empty;
-    int fileDescriptor = -1;
-
+    bool session = false;
 };
 
 class StarPositions {
@@ -71,35 +72,40 @@ public:
     void begin();
     void end();
 
+    // From the first copy whose span holds the year, and holds the record sound. OutOfBounds when no copy spans it
     position_result getPosition(uint8_t star, uint32_t year);
 
 private:
-
-    StarPositionsHeader header;
+    DataFile<StarPositionsHeader> file;
     StarPositionsRecord record;
-    RecordState state = RecordState::Empty;
-    int fileDescriptor = -1;
-
+    bool session = false;
 };
 
 
+// The star and solar system catalogues
 class HeavenlyBodies {
 public:
+    HeavenlyBodies();
 
+    // The name of a body; "?" when no copy of its catalogue holds it sound
     file_string getName(uint8_t body);
 
+    // The number of stars, and of solar system bodies, in the catalogues; 0 when no copy can be read
+    uint32_t countStars();
+    uint32_t countSolarBodies();
+
+    // A catalogue record, by its index: false when no copy holds it sound
+    bool readStar(uint8_t starIndex, StarCatalogueRecord &star);
+    bool readSolarBody(uint8_t solarIndex, SolarCatalogBody &body);
+
+    // Records found not sound in a copy, and served from another, since the device started
+    uint32_t recordsFailed() const;
+
 private:
-    SolarCatalogBody solar = SolarCatalogBody();
-    StarCatalogueRecord star = StarCatalogueRecord();
-    int fileDescriptor = -1;
-
-    file_string getStarName(uint8_t body);
-    file_string getSolarName(uint8_t body);
-
-    void openStarFile();
-    void openSolarFile();
-    void closeFile();
-
+    DataFile<StarCatalogueHeader> stars;
+    DataFile<SolarCatalogHeader> solar;
+    StarCatalogueRecord starRecord = StarCatalogueRecord();
+    SolarCatalogBody solarRecord = SolarCatalogBody();
 };
 
 

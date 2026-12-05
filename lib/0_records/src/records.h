@@ -33,6 +33,32 @@ bool use_self_test_files(bool selfTest);
 // The path of a working file in the set in use
 const char *working_path(const working_path_t &path);
 
+// Switches the data copies to the self test's, numbered folders in its folder (made if there are none), or back to
+// the navigator's. Only the test of the copies uses its own; every other test reads the navigator's data files. False
+// if a folder cannot be made; the navigator's copies are then kept
+bool use_test_data_copies(bool selfTest);
+
+// Counts the switches between the navigator's data copies and the self test's
+uint32_t data_copies_switched();
+
+/*
+ * The copies of the data files NaviMeris makes (file hardening, info/file-hardening.md), in the order they are read:
+ * the SD set's, each in a numbered folder, /sd/navi/1/ to /sd/navi/<DATA_SET_SD_COPIES>/, then the flash set's,
+ * /flash/navi/1/ ... How many is NaviFication's decision (generation.toml). The SD copies span more years; the flash
+ * copy survives losing the card. While the self test uses its own copies (use_test_data_copies), every copy is a
+ * numbered folder in the self test's folder instead, /sd/navi/test/1/ ...
+ */
+constexpr uint8_t DATA_COPIES = DATA_SET_SD_COPIES + DATA_SET_FLASH_COPIES;
+
+// The longest path of a data file: the folder of a copy, and a file name
+constexpr size_t DATA_PATH_LENGTH = 64;
+
+// The folder of a copy, 0 to DATA_COPIES - 1, written into path, such as "/sd/navi/2". False if it does not fit
+bool data_copy_folder(uint8_t copy, char *path, size_t size);
+
+// The path of a data file in a copy, written into path, such as "/sd/navi/2/solar.bin". False if it does not fit
+bool data_copy_path(uint8_t copy, const char *file, char *path, size_t size);
+
 class UbxChecksum {
 public:
     void reset();
@@ -55,6 +81,9 @@ public:
 
     void setFileDescriptor(const int fd) {
         fileDescriptor = fd;
+        if (state == RecordState::Synced) {
+            state = RecordState::Updated;
+        }
     }
 
     RecordState getState() const {

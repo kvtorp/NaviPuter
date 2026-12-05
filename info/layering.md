@@ -52,7 +52,7 @@ The first layout was 5 layers high, while the exploded ideal was 3. The second p
 - `screen.h` still included `geodesy.h`, but used nothing from it after the position types moved to `basic_types.h`.
 - The wizards were grouped by kind. Navigation wizards, astronomy settings, the clock and generic bases shared `wizards.h`, next to the menu tree that needs everything. Grouped by concern, they sit at layer 2, and the menu library is the menu tree alone.
 
-The layers are now as low as the exploded ideal: 3 high, with widths of 3, 2, 5 and 5 after the third pass, and 4, 2, 5 and 5 since the records moved to layer 0.
+The layers are now as low as the exploded ideal: 3 high, with widths of 3, 2, 5 and 5 after the third pass, 4, 2, 5 and 5 since the records moved to layer 0, and 4, 3, 5 and 5 since the data files' copies got a library of their own (2026-12-05).
 
 The yardstick is for maturation passes, not a brake while features are built. A better structure takes precedence over a low cake: the cake may grow while a feature takes shape, and a later maturation pass brings it down again.
 
@@ -76,12 +76,15 @@ flowchart TD
         end
         subgraph l0r[0_records]
             fft["file_formats_types.h (definitions, generated)<br/>FILE_TYPE_*, header and record sizes"]
-            rec["records.h<br/>FileRecord, HeaderRecord, LineRecord,<br/>UbxChecksum, working file paths"]
+            rec["records.h<br/>FileRecord, HeaderRecord, LineRecord,<br/>UbxChecksum, working file and data copy paths"]
         end
     end
-    subgraph L1[layer 1: file formats and screen]
+    subgraph L1[layer 1: file formats, data files and screen]
         subgraph l1f[1_file_formats]
             ff["file_formats.h (foundational, generated)<br/>the layouts of the pipeline's files"]
+        end
+        subgraph l1d[1_data_files]
+            df["data_files.h<br/>DataFile: a data file in all its copies"]
         end
         subgraph l1s[1_screen]
             scr["screen.h<br/>pages, screen, keyboard, inputs,<br/>wizard bases, text parsers"]
@@ -97,7 +100,7 @@ flowchart TD
         end
         subgraph l2a[2_astronomy]
             st["stars_types.h (definitions)<br/>body ids, almanac_t, observation_t, fix_result_t"]
-            eph["ephemeris_files.h<br/>made by the PC scripts"]
+            eph["ephemeris_files.h<br/>made by NaviMeris, read from the first sound copy"]
             obs["observation_files.h<br/>observations, intercepts, fixes"]
             res[result_log.h]
             scalc[stars_calc.h]
@@ -145,6 +148,8 @@ flowchart TD
     fft --> rec
     rec --> ff
     fft --> ff
+    rec --> df
+    df --> eph
     fft --> st
     bt --> st
     st --> eph
@@ -367,3 +372,12 @@ Bodies in a header are limited to field accessors and one-line delegations. Thes
 | `test_almanac` against a time to compare by hand | `stars_test.cpp` | `test_almanac` against generated references | Checked by the device itself |
 | The check harness | | `0_foundation/self_test.h` | Below every test |
 | The paths of the working files | `const char *` in `observation_files.h` and `result_log.h` | `working_path_t`, through `working_path` in `records.h` | The self test writes its own set |
+
+### The data files' copies, 2026-12-05
+
+| What | From | To | Why |
+|---|---|---|---|
+| The paths of the data files, `ASTRO_*` | `ephemeris_files.h`, one fixed path each | `FILE_NAME_*`, generated, and `data_copy_path` in `records.h` | Every data file is kept in several copies, numbered folders on the card and in flash (`info/file-hardening.md`) |
+| Choosing the copy to read | | `1_data_files/data_files.h`, `DataFile` | The copies of a file form one whole, and the file class chooses among them, so what reads the content never has to know there are copies. A library of its own: it builds on `records.h`, and `ephemeris_files.h` builds on it |
+| Reading the catalogues for the body index | `body_index.cpp`, opening the files itself | `starNames` (`HeavenlyBodies`), `readStar` and `readSolarBody` | Through the file class, like every other reader |
+

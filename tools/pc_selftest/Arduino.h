@@ -1,5 +1,6 @@
 // The PC stand-in for the parts of Arduino.h that the calculations and the self test use, see tools/pc_selftest.py.
-// Paths under /sd/ go to the copy of the card in PC_CARD, given on the command line, opened in binary mode
+// Paths under /sd/ and /flash/ go to the copy of the card and the flash in PC_CARD, given on the command line,
+// opened in binary mode
 #pragma once
 
 #include <stdio.h>
@@ -17,7 +18,7 @@
 #include <string>
 
 #ifndef PC_CARD
-#error "PC_CARD, the folder holding the copy of the card's sd folder, must be defined"
+#error "PC_CARD, the folder holding the copies of the card's sd folder and the flash, must be defined"
 #endif
 
 #define RAD_TO_DEG 57.295779513082320876798154814105
@@ -50,9 +51,9 @@ inline unsigned long micros() {
     return (unsigned long) duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
-// A path under /sd/ in the card copy; any other as it is
+// A path under /sd/ or /flash/ in the copy of the card and the flash; any other as it is
 inline const char *pc_path(const char *path, std::string *buffer) {
-    if (strncmp(path, "/sd/", 4) != 0) {
+    if (strncmp(path, "/sd/", 4) != 0 && strncmp(path, "/flash/", 7) != 0) {
         return path;
     }
 

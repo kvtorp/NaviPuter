@@ -9,12 +9,12 @@ typedef void (*test_function_t)(self_test_t *test);
 // A suite is one line of the summary, and runs up to two test functions
 typedef struct suite_t {
     const char *name;
-    test_function_t tests[2];
+    test_function_t tests[3];
 } suite_t;
 
 static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
-    { "Files", { test_files, test_body_index_rebuild } },
+    { "Files", { test_files, test_body_index_rebuild, test_data_copies } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },
