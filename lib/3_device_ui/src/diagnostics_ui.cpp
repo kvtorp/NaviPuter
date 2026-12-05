@@ -4,22 +4,24 @@
 #include <geodesy_test.h>
 #include <stars_test.h>
 #include <system_store_test.h>
+#include <own_files_test.h>
 #include <file_check.h>
 #include <records.h>
 #include <system_store.h>
 
 typedef void (*test_function_t)(self_test_t *test);
 
-// A suite is one line of the summary, and runs up to six test functions
+// A suite is one line of the summary, and runs up to seven test functions
 typedef struct suite_t {
     const char *name;
-    test_function_t tests[6];
+    test_function_t tests[7];
 } suite_t;
 
 static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
     { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records,
-                test_file_repair, test_system_store } },
+                test_file_repair, test_system_store,
+                test_own_files } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },
@@ -100,12 +102,13 @@ static void show_working(const char *title, const char *doing) {
 // What a repair did, in six lines; the last without a newline, which would scroll the heading off
 static void show_repair(const file_repair_counts_t &counts) {
     screen.clearScreen();
-    screen.canvas->println(counts.copiesFailed + counts.copiesStillBad == 0 ? "Repair: done" : "Repair: NOT ALL");
+    const int notRepaired = counts.copiesFailed + counts.copiesStillBad + counts.ownCopiesFailed;
+    screen.canvas->println(notRepaired == 0 ? "Repair: done" : "Repair: NOT ALL");
     screen.canvas->printf("Copies %d fixed\n", counts.copiesRepaired);
     screen.canvas->printf("Failed %d, bad %d\n", counts.copiesFailed, counts.copiesStillBad);
     screen.canvas->printf("Header copies %d\n", counts.headerSetsRepaired);
     screen.canvas->printf("Body index %s\n", counts.bodyIndexRebuilt > 0 ? "rebuilt" : "-");
-    screen.canvas->printf("Own files bad %d", counts.userFilesDamaged);
+    screen.canvas->printf("Own copies %d fixed, %d not", counts.ownCopiesRepaired, counts.ownCopiesFailed);
     screen.update();
 }
 
@@ -127,7 +130,7 @@ void FileCheck::enter() {
     screen.canvas->println(counts.bad == 0 ? "File check: all OK" : "File check: BAD");
     screen.canvas->printf("%d OK, %d absent\n", counts.ok, counts.absent);
     screen.canvas->printf("Copies bad %d\n", counts.copiesBad);
-    screen.canvas->printf("Own files bad %d", counts.userBad);
+    screen.canvas->printf("Own files bad %d", counts.userBad + counts.ownCopiesBad);
     screen.update();
 }
 

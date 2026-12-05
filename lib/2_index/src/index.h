@@ -133,6 +133,12 @@ public:
 
     RecordState getState() const;
 
+protected:
+    // Another file for the index, before initialise(): where it lives may be decided only at startup
+    void setFileName(const char *name) {
+        fileName = name;
+    }
+
 private:
 
     const char *fileName = nullptr;

@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <string.h>
 
 static bool selfTestFiles = false;
 static bool testDataCopies = false;
@@ -60,11 +61,12 @@ bool use_self_test_files(const bool selfTest) {
         return true;
     }
 
-    const bool folderExists = access(SELF_TEST_FOLDER, F_OK) == 0;
-    const int madeFolder = folderExists ? 0 : mkdir(SELF_TEST_FOLDER, 0777);
+    // On both media: the self test's working files have their flash copies too
+    const bool cardFolderMade = make_folder(SELF_TEST_FOLDER);
+    const bool flashFolderMade = make_folder(FLASH_SELF_TEST_FOLDER);
 
-    if (madeFolder != 0) {
-        LOG_ERROR("ER0127", "Self test folder %s could not be made", SELF_TEST_FOLDER);
+    if (!cardFolderMade || !flashFolderMade) {
+        LOG_ERROR("ER0127", "Self test folder %s or %s could not be made", SELF_TEST_FOLDER, FLASH_SELF_TEST_FOLDER);
         return false;
     }
 
@@ -153,6 +155,10 @@ bool data_header_copy_path(const uint8_t copy, const uint8_t number, const char 
 
 uint32_t data_copies_switched() {
     return switches;
+}
+
+bool data_copies_testing() {
+    return testDataCopies;
 }
 
 void set_data_read_again_hook(const data_read_again_hook_t hook) {
@@ -261,6 +267,11 @@ bool copies_damaged() {
 
     for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            // A card copy's marks wait for the card, in flash-only mode
+            if (copy < DATA_SET_SD_COPIES && !cardMounted) {
+                continue;
+            }
+
             const copy_health_t &copyHealth = health[bank][slot][copy];
             damaged = damaged || copyHealth.damaged;
 
@@ -282,4 +293,118 @@ bool file_exists(const char *path) {
 
     close(fileDescriptor);
     return true;
+}
+
+bool data_copy_reachable(const uint8_t copy) {
+    return copy >= DATA_SET_SD_COPIES || cardMounted;
+}
+
+
+// ************** The device's own files
+
+// The card files whose flash copies are kept apart this session
+static constexpr uint8_t MOST_APART = 8;
+static char apart[MOST_APART][DATA_PATH_LENGTH] = {};
+static uint8_t apartCount = 0;
+
+bool flash_copy_kept_apart(const char *cardPath) {
+    bool found = false;
+
+    for (uint8_t n = 0; n < apartCount; n++) {
+        found = found || strcmp(apart[n], cardPath) == 0;
+    }
+
+    return found;
+}
+
+void keep_flash_copy_apart(const char *cardPath) {
+    if (flash_copy_kept_apart(cardPath) || apartCount == MOST_APART) {
+        return;
+    }
+
+    strncpy(apart[apartCount], cardPath, DATA_PATH_LENGTH - 1);
+    apartCount++;
+}
+
+void bring_flash_copies_back() {
+    apartCount = 0;
+}
+
+bool flash_path_of(const char *cardPath, char *path, const size_t size) {
+    if (strncmp(cardPath, "/sd/", 4) != 0) {
+        LOG_ERROR("ER0138", "%s is not on the card: no flash copy", cardPath);
+        return false;
+    }
+
+    const int length = snprintf(path, size, "/flash/%s", cardPath + 4);
+    return length >= 0 && (size_t) length < size;
+}
+
+// One copy read-write: opened if it is there, else made if create is given. -1 if neither
+static int open_one(const char *path, const bool create) {
+    const bool present = file_exists(path);
+
+    if (present) {
+        return open(path, O_RDWR);
+    }
+
+    return create ? open(path, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
+}
+
+own_file_t open_own_file(const char *cardPath, const bool create) {
+    char flashPath[DATA_PATH_LENGTH];
+    own_file_t file;
+
+    const bool flashNamed = flash_path_of(cardPath, flashPath, sizeof(flashPath));
+    const bool flashUsed = flashNamed && !(cardMounted && flash_copy_kept_apart(cardPath));
+    const int card = cardMounted ? open_one(cardPath, create) : -1;
+    const int flash = flashUsed ? open_one(flashPath, create) : -1;
+
+    if (cardMounted && card < 0 && (create || file_exists(cardPath))) {
+        LOG_ERROR("ER0139", "%s could not be opened, the flash copy used alone", cardPath);
+    }
+
+    file.primary = card >= 0 ? card : flash;
+    file.mirror = card >= 0 ? flash : -1;
+
+    return file;
+}
+
+void close_own_file(own_file_t &file) {
+    if (file.primary >= 0) {
+        close(file.primary);
+    }
+
+    if (file.mirror >= 0) {
+        close(file.mirror);
+    }
+
+    file = own_file_t();
+}
+
+bool own_file_exists(const char *cardPath) {
+    char flashPath[DATA_PATH_LENGTH];
+    const bool onCard = cardMounted && file_exists(cardPath);
+    const bool flashUsed = !(cardMounted && flash_copy_kept_apart(cardPath));
+    const bool inFlash = flashUsed && flash_path_of(cardPath, flashPath, sizeof(flashPath)) && file_exists(flashPath);
+
+    return onCard || inFlash;
+}
+
+bool unlink_own_file(const char *cardPath) {
+    char flashPath[DATA_PATH_LENGTH];
+
+    if (cardMounted && file_exists(cardPath)) {
+        unlink(cardPath);
+    }
+
+    // A flash copy kept apart waits for the navigator's choice
+    const bool flashUsed = !(cardMounted && flash_copy_kept_apart(cardPath));
+    const bool flashNamed = flashUsed && flash_path_of(cardPath, flashPath, sizeof(flashPath));
+
+    if (flashNamed && file_exists(flashPath)) {
+        unlink(flashPath);
+    }
+
+    return !own_file_exists(cardPath);
 }

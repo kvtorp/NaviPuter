@@ -280,6 +280,11 @@ static void check_data_file(file_check_counts_t &counts, const char *label, cons
     char name[DATA_PATH_LENGTH + 32];
 
     for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        // In flash-only mode the card's copies are not checked: they are not there
+        if (!data_copy_reachable(copy)) {
+            continue;
+        }
+
         const bool pathMade = data_copy_folder(copy, folder, sizeof(folder)) &&
                               data_copy_path(copy, file, path, sizeof(path));
         snprintf(name, sizeof(name), "%s in %s", label, pathMade ? folder : "?");
@@ -356,7 +361,7 @@ static void check_header_copies(file_check_counts_t &counts, const char *label, 
     const uint8_t firstCopies[] = { 0, DATA_SET_SD_COPIES };
 
     for (const uint8_t copy : firstCopies) {
-        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+        for (uint8_t number = 0; number < data_header_copies(copy) && data_copy_reachable(copy); number++) {
             const bool pathMade = data_header_copy_path(copy, number, file, path, sizeof(path)) &&
                                   data_copy_path(copy, file, copyPath, sizeof(copyPath));
             snprintf(name, sizeof(name), "%s header in %s", label, pathMade ? path : "?");
@@ -425,7 +430,7 @@ file_check_counts_t check_files() {
     file_check_counts_t counts = check_data_files();
     const int badBefore = counts.bad;
 
-    tally(counts, check_body_index_matches(check_file("Body index", INDEX_HEAVENLY_BODY, FILE_TYPE_INDEX, false,
+    tally(counts, check_body_index_matches(check_file("Body index", body_index_path(), FILE_TYPE_INDEX, false,
         indexHeader, indexVertex,
         [](IndexHeader &h) -> uint32_t { return h.getVertexCount(); }), indexHeader), false);
     counts.bodyIndexBad = counts.bad - badBefore;
@@ -446,6 +451,7 @@ file_check_counts_t check_files() {
 
     counts.userBad = counts.bad - counts.copiesBad - counts.bodyIndexBad;
     userFilesDamaged = counts.userBad;
+    counts.ownCopiesBad = check_own_copies();
 
     LOG_STATUS("File check done: %d OK, %d absent, %d bad, of them %d copies of the data files", counts.ok,
                counts.absent, counts.bad, counts.copiesBad);
@@ -479,7 +485,7 @@ file_check_t check_index_file(const char *label, const char *path, uint32_t *mat
 // ************** Repair
 
 bool files_marked() {
-    return copies_damaged() || bodyIndexDamaged;
+    return copies_damaged() || bodyIndexDamaged || own_copies_marked();
 }
 
 typedef bool (*copy_repair_t)(uint8_t copy);
@@ -488,7 +494,8 @@ typedef bool (*copy_repair_t)(uint8_t copy);
 static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileType, const copy_repair_t repair,
                              const copy_repair_t repairHeaderCopies) {
     for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-        if (!copy_health(fileType, copy).damaged) {
+        // A card copy marked damaged waits for the card, in flash-only mode
+        if (!copy_health(fileType, copy).damaged || !data_copy_reachable(copy)) {
             continue;
         }
 
@@ -507,7 +514,7 @@ static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileTyp
             marked = marked || headerCopyDamaged;
         }
 
-        if (!marked) {
+        if (!marked || !data_copy_reachable(copy)) {
             continue;
         }
 
@@ -544,6 +551,11 @@ file_repair_counts_t repair_files() {
 
     counts.userFilesDamaged = userFilesDamaged;
 
+    // The navigator's own files, never while the self test repairs its own data copies
+    if (!data_copies_testing()) {
+        repair_own_copies(&counts.ownCopiesRepaired, &counts.ownCopiesFailed);
+    }
+
     // The copies checked again, joins and header copies included: a copy whose records are sound, but do not follow
     // each other, is marked again
     const bool anyTried = counts.copiesRepaired + counts.copiesFailed + counts.headerSetsRepaired +
@@ -552,8 +564,9 @@ file_repair_counts_t repair_files() {
     counts.copiesStillBad = after.copiesBad;
 
     LOG_STATUS("File repair done: %d copies repaired, %d failed, %d sets of header copies repaired, %d failed, "
-               "%d copies still bad", counts.copiesRepaired, counts.copiesFailed, counts.headerSetsRepaired,
-               counts.headerSetsFailed, counts.copiesStillBad);
+               "%d copies still bad; own files %d copies repaired, %d failed", counts.copiesRepaired,
+               counts.copiesFailed, counts.headerSetsRepaired, counts.headerSetsFailed, counts.copiesStillBad,
+               counts.ownCopiesRepaired, counts.ownCopiesFailed);
 
     return counts;
 }

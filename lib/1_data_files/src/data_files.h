@@ -131,7 +131,8 @@ public:
 
         close();
 
-        if (copy >= DATA_COPIES || (refused & (1u << copy)) != 0) {
+        // In flash-only mode the card's copies are not there to try: passed over, not reported, not marked
+        if (copy >= DATA_COPIES || (refused & (1u << copy)) != 0 || !data_copy_reachable(copy)) {
             return false;
         }
 
@@ -190,7 +191,8 @@ public:
         forgetIfCopiesChanged();
         close();
 
-        const bool pathMade = copy < DATA_COPIES && data_copy_path(copy, name, path, sizeof(path));
+        const bool pathMade = copy < DATA_COPIES && data_copy_reachable(copy) &&
+                              data_copy_path(copy, name, path, sizeof(path));
         if (!pathMade) {
             return false;
         }
@@ -261,7 +263,7 @@ public:
         forgetIfCopiesChanged();
         close();
 
-        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+        for (uint8_t number = 0; number < data_header_copies(copy) && data_copy_reachable(copy); number++) {
             if (!health.headerCopyDamaged[number]) {
                 continue;
             }
@@ -465,7 +467,7 @@ private:
         }
 
         for (uint8_t other = 0; other < DATA_COPIES; other++) {
-            const bool siblingFound = other != copy && same_data_set(copy, other) &&
+            const bool siblingFound = other != copy && same_data_set(copy, other) && data_copy_reachable(other) &&
                                       data_copy_path(other, name, path, sizeof(path)) && targetAt(path);
             if (siblingFound) {
                 LOG_STATUS("%s: the header of copy %u from copy %u", name, (unsigned) copy + 1, (unsigned) other + 1);
@@ -647,8 +649,8 @@ private:
         bool found = false;
 
         for (uint8_t source = 0; source < DATA_COPIES && !found; source++) {
-            found = same_data_set(copy, source) && data_copy_path(source, name, copyPath, sizeof(copyPath)) &&
-                    targetAt(copyPath);
+            found = same_data_set(copy, source) && data_copy_reachable(source) &&
+                    data_copy_path(source, name, copyPath, sizeof(copyPath)) && targetAt(copyPath);
         }
 
         if (!found) {

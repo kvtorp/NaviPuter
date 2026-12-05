@@ -24,17 +24,15 @@ void ObservationRecord::setObservation(const observation_t *observation) {
 void ObservationList::begin() {
     state = RecordState::Corrupt;
 
-    fileDescriptor = access(working_path(ASTRO_OBSERVATIONS), F_OK) == 0
-                         ? open(working_path(ASTRO_OBSERVATIONS), O_RDWR) // known to exist
-                         : open(working_path(ASTRO_OBSERVATIONS), O_RDWR | O_CREAT | O_EXCL);
+    file = open_own_file(working_path(ASTRO_OBSERVATIONS), true);
 
-    if (fileDescriptor < 0) {
+    if (file.primary < 0) {
         LOG_ERROR("ER0318", "Could not open observations file");
         return;
     }
 
-    header.setFileDescriptor(fileDescriptor);
-    record.setFileDescriptor(fileDescriptor);
+    header.setFileDescriptors(file);
+    record.setFileDescriptors(file);
 
     header.reset();
     record.reset();
@@ -68,8 +66,7 @@ void ObservationList::initialise() {
 }
 
 void ObservationList::end() {
-    close(fileDescriptor);
-    fileDescriptor = -1;
+    close_own_file(file);
     state = RecordState::Empty;
 }
 
@@ -130,14 +127,10 @@ bool ObservationList::deleteObservation(const uint32_t number) {
 bool ObservationList::clear() {
     end();
 
-    if (access(working_path(ASTRO_OBSERVATIONS), F_OK) != 0) {
-        // Nothing to delete
-        return true;
-    }
+    // Both copies, the card's and the flash's
+    const bool removedObservationsFile = unlink_own_file(working_path(ASTRO_OBSERVATIONS));
 
-    const int unlinkedObservationsFile = unlink(working_path(ASTRO_OBSERVATIONS));
-
-    if (unlinkedObservationsFile != 0) {
+    if (!removedObservationsFile) {
         LOG_ERROR("ER0320", "Could not delete observations file");
         return false;
     }
@@ -299,15 +292,15 @@ bool InterceptList::create() {
 
     state = RecordState::Corrupt;
 
-    fileDescriptor = open(working_path(ASTRO_INTERCEPTS), O_RDWR | O_CREAT | O_EXCL);
+    file = open_own_file(working_path(ASTRO_INTERCEPTS), true);
 
-    if (fileDescriptor < 0) {
+    if (file.primary < 0) {
         LOG_ERROR("ER0332", "Could not create intercepts file");
         return false;
     }
 
-    header.setFileDescriptor(fileDescriptor);
-    record.setFileDescriptor(fileDescriptor);
+    header.setFileDescriptors(file);
+    record.setFileDescriptors(file);
 
     header.reset();
     record.reset();
@@ -329,20 +322,20 @@ bool InterceptList::create() {
 bool InterceptList::begin() {
     state = RecordState::Corrupt;
 
-    if (access(working_path(ASTRO_INTERCEPTS), F_OK) != 0) {
+    if (!own_file_exists(working_path(ASTRO_INTERCEPTS))) {
         LOG_ERROR("ER0338", "No intercepts file");
         return false;
     }
 
-    fileDescriptor = open(working_path(ASTRO_INTERCEPTS), O_RDWR);
+    file = open_own_file(working_path(ASTRO_INTERCEPTS), false);
 
-    if (fileDescriptor < 0) {
+    if (file.primary < 0) {
         LOG_ERROR("ER0339", "Could not open intercepts file");
         return false;
     }
 
-    header.setFileDescriptor(fileDescriptor);
-    record.setFileDescriptor(fileDescriptor);
+    header.setFileDescriptors(file);
+    record.setFileDescriptors(file);
 
     header.reset();
     record.reset();
@@ -453,8 +446,7 @@ bool InterceptList::setInUse(const uint32_t number, const bool inUse) {
 }
 
 void InterceptList::end() {
-    close(fileDescriptor);
-    fileDescriptor = -1;
+    close_own_file(file);
     state = RecordState::Empty;
 }
 
@@ -497,14 +489,10 @@ bool InterceptList::addIntercept(const uint32_t leftObservation, const uint32_t 
 bool InterceptList::clear() {
     end();
 
-    if (access(working_path(ASTRO_INTERCEPTS), F_OK) != 0) {
-        // Nothing to delete
-        return true;
-    }
+    // Both copies, the card's and the flash's
+    const bool removedInterceptsFile = unlink_own_file(working_path(ASTRO_INTERCEPTS));
 
-    const int unlinkedInterceptsFile = unlink(working_path(ASTRO_INTERCEPTS));
-
-    if (unlinkedInterceptsFile != 0) {
+    if (!removedInterceptsFile) {
         LOG_ERROR("ER0337", "Could not delete intercepts file");
         return false;
     }
@@ -525,15 +513,15 @@ bool FixList::create() {
 
     state = RecordState::Corrupt;
 
-    fileDescriptor = open(working_path(ASTRO_FIXES), O_RDWR | O_CREAT | O_EXCL);
+    file = open_own_file(working_path(ASTRO_FIXES), true);
 
-    if (fileDescriptor < 0) {
+    if (file.primary < 0) {
         LOG_ERROR("ER0350", "Could not create fixes file");
         return false;
     }
 
-    header.setFileDescriptor(fileDescriptor);
-    record.setFileDescriptor(fileDescriptor);
+    header.setFileDescriptors(file);
+    record.setFileDescriptors(file);
 
     header.reset();
     record.reset();
@@ -553,8 +541,7 @@ bool FixList::create() {
 }
 
 void FixList::end() {
-    close(fileDescriptor);
-    fileDescriptor = -1;
+    close_own_file(file);
     state = RecordState::Empty;
 }
 
@@ -595,14 +582,10 @@ bool FixList::addFix(const uint32_t inlierCount, const Vector3D &location, uint3
 bool FixList::clear() {
     end();
 
-    if (access(working_path(ASTRO_FIXES), F_OK) != 0) {
-        // Nothing to delete
-        return true;
-    }
+    // Both copies, the card's and the flash's
+    const bool removedFixesFile = unlink_own_file(working_path(ASTRO_FIXES));
 
-    const int unlinkedFixesFile = unlink(working_path(ASTRO_FIXES));
-
-    if (unlinkedFixesFile != 0) {
+    if (!removedFixesFile) {
         LOG_ERROR("ER0355", "Could not delete fixes file");
         return false;
     }

@@ -45,6 +45,9 @@ bool use_test_data_copies(bool selfTest);
 // Counts the switches between the navigator's data copies and the self test's
 uint32_t data_copies_switched();
 
+// Whether the self test's data copies are in use
+bool data_copies_testing();
+
 /*
  * Between the first read of a record that failed and its read again (DataFile): what the self test does there, while
  * it uses its own copies, and nothing otherwise. The test of the read again mends the record on disk in between, as a
@@ -152,6 +155,42 @@ bool copies_damaged();
 // fails, as if nothing were there; opening the file works on the card and the flash alike
 bool file_exists(const char *path);
 
+/*
+ * The files of the device's own (info/file-hardening.md): the card is the primary medium, and every write goes to the
+ * flash as well, at the same place. With the card mounted, the card's copy is the primary and the flash's the mirror;
+ * in flash-only mode the flash's alone. Each is named by its path on the card; its flash copy is the same path under
+ * /flash/. When the card mounts, the write marks of the two copies tell which is the newer (reconcile_own_files).
+ */
+typedef struct own_file_t {
+    int primary = -1;
+    int mirror = -1;
+} own_file_t;
+
+// The flash copy's path of a file on the card: /sd/... made /flash/... False if it is not on the card, or too long
+bool flash_path_of(const char *cardPath, char *path, size_t size);
+
+// Opens both copies read-write, each made if missing when create is given. primary is -1 if neither could be opened
+own_file_t open_own_file(const char *cardPath, bool create);
+
+void close_own_file(own_file_t &file);
+
+// Whether either copy is there: the card's only when the card is mounted
+bool own_file_exists(const char *cardPath);
+
+// Removes both copies; true if none is left
+bool unlink_own_file(const char *cardPath);
+
+// Keeps the flash copy of a file apart for the rest of the session, as when it was written by another device: it is
+// neither read nor written until the navigator chooses
+void keep_flash_copy_apart(const char *cardPath);
+bool flash_copy_kept_apart(const char *cardPath);
+
+// Brings every flash copy kept apart back into use: for the self test, after its test of another device's copy
+void bring_flash_copies_back();
+
+// Whether a data copy is on a medium in use: the card's only when the card is mounted
+bool data_copy_reachable(uint8_t copy);
+
 class UbxChecksum {
 public:
     void reset();
@@ -183,15 +222,50 @@ public:
         return state;
     }
 
-    void readAt(const uint32_t index) {
-        size_t position = headerLength + index * bufferLength;
+    /*
+     * The other medium's copy of a file of the device's own (open_own_file): written with every save, and read when
+     * the record is not sound in the primary. -1 for none
+     */
+    void setMirror(const int fd) {
+        mirrorDescriptor = fd;
+    }
 
+    void setFileDescriptors(const own_file_t &file) {
+        setFileDescriptor(file.primary);
+        setMirror(file.mirror);
+    }
+
+    // The record at index, from the primary, else from the mirror if there is one
+    void readAt(const uint32_t index) {
         if (state != RecordState::Empty) {
             LOG_ERROR("ER0101", "Wrong state for readAt");
             return;
         }
 
-        const off_t foundPosition = lseek(fileDescriptor, position, SEEK_SET);
+        readAtFrom(fileDescriptor, index);
+
+        // The other medium's copy, if it holds the record: a new file holds nothing in either
+        if (state == RecordState::Synced || !mirrorHolds(headerLength + index * bufferLength)) {
+            return;
+        }
+
+        reset();
+        readAtFrom(mirrorDescriptor, index);
+
+        if (state == RecordState::Synced) {
+            LOG_ERROR("ER0135", "Record %lu not sound in the primary, read from the other medium's copy",
+                      (unsigned long) index);
+        }
+    }
+
+    void readNext() {
+        readNextFrom(fileDescriptor);
+    }
+
+protected:
+    void readAtFrom(const int fd, const uint32_t index) {
+        size_t position = headerLength + index * bufferLength;
+        const off_t foundPosition = lseek(fd, position, SEEK_SET);
 
         if (foundPosition != position) {
             LOG_ERROR("ER0102", "Could not go to position %lu", (unsigned long) position);
@@ -199,7 +273,7 @@ public:
             return;
         }
 
-        readNext();
+        readNextFrom(fd);
 
         if (state != RecordState::Synced) {
             return;
@@ -212,7 +286,7 @@ public:
         }
     }
 
-    void readNext() {
+    void readNextFrom(const int fd) {
         size_t totalBytesRead = 0;
 
         if (state != RecordState::Empty) {
@@ -223,7 +297,7 @@ public:
         state = RecordState::Corrupt;
 
         while (totalBytesRead < bufferLength) {
-            ssize_t readBytes = read(fileDescriptor, (buffer + totalBytesRead), bufferLength - totalBytesRead);
+            ssize_t readBytes = read(fd, (buffer + totalBytesRead), bufferLength - totalBytesRead);
 
             if (readBytes <= 0) {
                 LOG_ERROR("ER0105", "File read error");
@@ -243,6 +317,7 @@ public:
         state = RecordState::Synced;
     }
 
+public:
     // Saves the record into the file of fd, where its fields and the header put it: for repair, a record read from one
     // copy and written into another (law 3). Pointed at another file, it is no longer known to be there: Updated
     void saveInto(const int fd, const bool flush = true) {
@@ -272,6 +347,7 @@ public:
 protected:
 
     int fileDescriptor = -1;
+    int mirrorDescriptor = -1;
     UbxChecksum checksum = UbxChecksum();
     RecordState state = RecordState::Empty;
     uint8_t buffer[SIZE] = {};
@@ -475,7 +551,29 @@ protected:
             }
         }
 
+        // The other medium's copy, the same bytes at the same place: a failure there leaves the primary saved
+        writeMirror(flush);
+
         state = RecordState::Synced;
+    }
+
+    // Whether there is a mirror, holding the bytes of a record at position
+    bool mirrorHolds(const size_t position) const {
+        return mirrorDescriptor >= 0 && lseek(mirrorDescriptor, 0, SEEK_END) >= (off_t) (position + bufferLength);
+    }
+
+    void writeMirror(const bool flush) {
+        if (mirrorDescriptor < 0) {
+            return;
+        }
+
+        const bool found = lseek(mirrorDescriptor, getFilePosition(), SEEK_SET) == getFilePosition();
+        const bool written = found && write(mirrorDescriptor, buffer, bufferLength) == (ssize_t) bufferLength;
+        const bool synced = written && (!flush || fsync(mirrorDescriptor) == 0);
+
+        if (!synced) {
+            LOG_ERROR("ER0136", "The other medium's copy of a record could not be written");
+        }
     }
 
     void computeChecksum() {
@@ -489,24 +587,38 @@ template<size_t SIZE>
 class HeaderRecord : public FileRecord<SIZE, 0> {
 public:
 
+    // The header, from the primary, else from the mirror if there is one
     void read() {
         if (this->state != RecordState::Empty) {
             LOG_ERROR("ER0122", "Wrong state for header read");
             return;
         }
 
-        const off_t foundPosition = lseek(this->fileDescriptor, 0, SEEK_SET);
+        readFrom(this->fileDescriptor);
+
+        // The other medium's copy, if it holds the header: a new file holds nothing in either
+        if (this->state == RecordState::Synced || !this->mirrorHolds(0)) {
+            return;
+        }
+
+        this->reset();
+        readFrom(this->mirrorDescriptor);
+
+        if (this->state == RecordState::Synced) {
+            LOG_ERROR("ER0137", "Header not sound in the primary, read from the other medium's copy");
+        }
+    }
+
+private:
+    void readFrom(const int fd) {
+        const off_t foundPosition = lseek(fd, 0, SEEK_SET);
 
         if (foundPosition != 0) {
             this->state = RecordState::Corrupt;
             return;
         }
 
-        this->readNext();
-
-        if (this->state != RecordState::Synced) {
-            return;
-        }
+        this->readNextFrom(fd);
     }
 
 protected:

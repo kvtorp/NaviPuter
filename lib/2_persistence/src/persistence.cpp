@@ -19,19 +19,18 @@ void setup_persistence() {
 
     LOG_STATUS("Persistence setup");
 
-    int fileDescriptor = access(PERSISTENCE_FILE, F_OK) == 0
-        ? open(PERSISTENCE_FILE, O_RDWR)                          // known to exist
-        : open(PERSISTENCE_FILE, O_RDWR | O_CREAT | O_EXCL);
+    // On the card and in the flash, kept open for the device's life: every save goes to both
+    const own_file_t file = open_own_file(PERSISTENCE_FILE, true);
 
-    if (fileDescriptor < 0) {
+    if (file.primary < 0) {
         LOG_ERROR("ER0123", "Failed to open persistence file for RW");
         // Kept in memory only, so that the values can still be used until a restart
         set_defaults();
         return;
     }
 
-    header.setFileDescriptor(fileDescriptor);
-    Persistence.setFileDescriptor(fileDescriptor);
+    header.setFileDescriptors(file);
+    Persistence.setFileDescriptors(file);
     header.read();
     Persistence.readAt(0);
 

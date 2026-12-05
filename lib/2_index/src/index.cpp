@@ -38,7 +38,7 @@ void Index::startEmpty() {
     close(fileDescriptor);
     fileDescriptor = -1;
 
-    if (access(fileName, F_OK) == 0) {
+    if (file_exists(fileName)) {
         const int unlinkedIndexFile = unlink(fileName);
 
         if (unlinkedIndexFile != 0) {
@@ -47,7 +47,7 @@ void Index::startEmpty() {
         }
     }
 
-    fileDescriptor = open(fileName, O_RDWR | O_CREAT | O_EXCL);
+    fileDescriptor = open(fileName, O_RDWR | O_CREAT | O_EXCL, 0666);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0216", "Failed to create index file");
@@ -68,9 +68,9 @@ void Index::startEmpty() {
 }
 
 void Index::initialise() {
-    fileDescriptor = access(fileName, F_OK) == 0
+    fileDescriptor = file_exists(fileName)
                          ? open(fileName, O_RDWR) // known to exist
-                         : open(fileName, O_RDWR | O_CREAT | O_EXCL);
+                         : open(fileName, O_RDWR | O_CREAT | O_EXCL, 0666);
 
     if (fileDescriptor < 0) {
         state = RecordState::Corrupt;

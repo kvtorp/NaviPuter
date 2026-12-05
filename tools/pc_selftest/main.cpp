@@ -5,22 +5,26 @@
 #include <geodesy_test.h>
 #include <stars_test.h>
 #include <system_store_test.h>
+#include <own_files_test.h>
 #include <body_index.h>
 #include <persistence.h>
+#include <system_store.h>
+#include <file_check.h>
 #include <string.h>
 
 typedef void (*test_function_t)(self_test_t *test);
 
 typedef struct suite_t {
     const char *name;
-    test_function_t tests[6];
+    test_function_t tests[7];
 } suite_t;
 
 // As in diagnostics_ui.cpp
 static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
     { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records,
-                test_file_repair, test_system_store } },
+                test_file_repair, test_system_store,
+                test_own_files } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },
@@ -42,6 +46,9 @@ static bool chosen(const char *suite, const int argc, char **argv) {
 
 int main(int argc, char **argv) {
     // As setup() in main.cpp does, after mounting the card
+    set_card_mounted(true);
+    system_store_begin();
+    reconcile_own_files();
     setup_persistence();
     BodyIndex.initialise();
 

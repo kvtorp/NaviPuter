@@ -6,7 +6,18 @@ BodyIndexFile BodyIndex = BodyIndexFile(INDEX_HEAVENLY_BODY);
 
 // ************** BodyIndexFile
 
+const char *body_index_path() {
+    return card_mounted() ? INDEX_HEAVENLY_BODY : INDEX_HEAVENLY_BODY_FLASH;
+}
+
 void BodyIndexFile::initialise() {
+    // The navigator's index follows the medium in use; another, such as the self test's, keeps its own
+    const bool navigators = this == &BodyIndex;
+
+    if (navigators) {
+        setFileName(body_index_path());
+    }
+
     Index::initialise();
 
     const uint32_t expectedMatches = countCatalogueBodies();

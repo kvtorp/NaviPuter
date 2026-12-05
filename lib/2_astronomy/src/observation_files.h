@@ -199,7 +199,7 @@ private:
     InterceptsHeader header;
     InterceptRecord record;
     RecordState state = RecordState::Empty;
-    int fileDescriptor = -1;
+    own_file_t file;            // On the card and in the flash (open_own_file)
 };
 
 
@@ -298,7 +298,7 @@ private:
     FixesHeader header;
     FixRecord record;
     RecordState state = RecordState::Empty;
-    int fileDescriptor = -1;
+    own_file_t file;            // On the card and in the flash (open_own_file)
 };
 
 
@@ -323,7 +323,7 @@ private:
     ObservationsHeader header;
     ObservationRecord record;
     RecordState state = RecordState::Empty;
-    int fileDescriptor = -1;
+    own_file_t file;            // On the card and in the flash (open_own_file)
 
     void initialise();
 

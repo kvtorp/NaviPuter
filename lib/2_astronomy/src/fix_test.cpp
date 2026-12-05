@@ -106,9 +106,9 @@ static uint32_t choose_bodies(const timepoint_t &time, const Vector3D &location,
     return count;
 }
 
+// Both copies, the card's and the flash's: a flash copy left behind would be read as the file
 static bool remove_working_file(const working_path_t &path) {
-    const char *file = working_path(path);
-    return access(file, F_OK) != 0 || unlink(file) == 0;
+    return unlink_own_file(working_path(path));
 }
 
 // Every working file of the self test's set gone, so that each scenario starts empty

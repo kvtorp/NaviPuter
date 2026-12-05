@@ -15,6 +15,7 @@
 #include <index.h>
 #include <body_index.h>
 #include <system_store.h>
+#include <file_check.h>
 
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39
@@ -115,6 +116,9 @@ void setup() {
     // The decision point of the whole device: without the card, flash-only mode (info/file-hardening.md)
     set_card_mounted(cardMounted);
     system_store_begin();
+
+    // The device's own files: the newer copy, by its write mark, over the older, before any is opened
+    reconcile_own_files();
 
     LOG_STATUS("Starting init");
     setup_persistence();

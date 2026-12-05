@@ -7,6 +7,13 @@
 #include <index.h>
 
 static const char *INDEX_HEAVENLY_BODY PROGMEM = "/sd/navi/body.idx";
+static const char *INDEX_HEAVENLY_BODY_FLASH PROGMEM = "/flash/navi/body.idx";
+
+/*
+ * Where the body index lives: on the card, else, in flash-only mode, in the flash. It is derived from the catalogues,
+ * so it has no copies, and is rebuilt wherever it is missing (info/file-hardening.md)
+ */
+const char *body_index_path();
 
 
 /*

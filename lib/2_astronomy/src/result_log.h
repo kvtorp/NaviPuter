@@ -210,17 +210,17 @@ public:
 
     // Opens the file, creating it if there is none. Returns false if it cannot be opened, or is not of this type
     bool open() {
-        const bool exists = access(path(), F_OK) == 0;
+        const bool exists = own_file_exists(path());
         state = RecordState::Corrupt;
-        fileDescriptor = exists ? ::open(path(), O_RDWR) : ::open(path(), O_RDWR | O_CREAT | O_EXCL);
+        file = open_own_file(path(), true);
 
-        if (fileDescriptor < 0) {
+        if (file.primary < 0) {
             LOG_ERROR("ER0376", "Could not open result log file %s", path());
             return false;
         }
 
-        header.setFileDescriptor(fileDescriptor);
-        record.setFileDescriptor(fileDescriptor);
+        header.setFileDescriptors(file);
+        record.setFileDescriptors(file);
         header.reset();
 
         if (!exists) {
@@ -243,8 +243,7 @@ public:
     }
 
     void close() {
-        ::close(fileDescriptor);
-        fileDescriptor = -1;
+        close_own_file(file);
         state = RecordState::Empty;
     }
 
@@ -279,7 +278,14 @@ public:
             return false;
         }
 
-        const int syncedFile = fsync(fileDescriptor);
+        // The flash copy was written line by line with the card's; flushed here as the card's is
+        const int syncedFile = fsync(file.primary);
+        const int syncedMirror = file.mirror >= 0 ? fsync(file.mirror) : 0;
+
+        if (syncedMirror != 0) {
+            LOG_ERROR("ER0397", "Result log file %s: the flash copy's lines could not be flushed", path());
+        }
+
 
         if (syncedFile != 0) {
             LOG_ERROR("ER0381", "Result log file %s lines could not be flushed", path());
@@ -333,7 +339,7 @@ private:
     ArchiveHeader header;
     RECORD record;
     RecordState state = RecordState::Empty;
-    int fileDescriptor = -1;
+    own_file_t file;            // On the card and in the flash (open_own_file)
     uint32_t count = 0;
 };
 
