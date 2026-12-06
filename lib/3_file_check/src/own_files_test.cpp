@@ -189,6 +189,27 @@ static void test_unrecoverable(self_test_t *test) {
     check_near(test, "own files: checked again, nothing marked", check_own_copies(), 0, 0, " copies");
 }
 
+// A results file with no valid header opens as an empty log, as the lists start over: the device stays usable
+static void test_result_log_starts_over(self_test_t *test) {
+    static const uint8_t JUNK[ArchiveHeader::bufferLength + 8] = { 0x55, 0xAA };
+    static ArchiveFile<ResultRecord> results = ArchiveFile<ResultRecord>(ASTRO_RESULTS, FILE_TYPE_RESULTS);
+    const char *path = working_path(ASTRO_RESULTS);
+
+    unlink_own_file(path);
+    const int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    const bool written = fd >= 0 && write(fd, JUNK, sizeof(JUNK)) == (ssize_t) sizeof(JUNK);
+
+    if (fd >= 0) {
+        close(fd);
+    }
+
+    test_note(test, "a results file of junk, on purpose: the ER0106 and ER0377 lines are expected");
+    const bool opened = written && results.open();
+    check_true(test, "own files: a results file of junk opens, started over, empty", opened && results.getCount() == 0);
+    results.close();
+    unlink_own_file(path);
+}
+
 static void test_flash_only(self_test_t *test) {
     const copy_health_t cardBefore = copy_health(FILE_TYPE_STAR_CATALOGUE, 0);
 
@@ -232,6 +253,7 @@ void test_own_files(self_test_t *test) {
     test_reconcile(test, path);
     interceptList.clear();
     test_unrecoverable(test);
+    test_result_log_starts_over(test);
     use_self_test_files(false);
 
     test_flash_only(test);

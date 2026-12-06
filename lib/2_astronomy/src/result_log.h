@@ -223,16 +223,27 @@ public:
         record.setFileDescriptors(file);
         header.reset();
 
-        if (!exists) {
-            header.setFileType(fileType);
-            header.setLineCount(0);
-            header.saveHeader();
-        } else {
+        if (exists) {
             header.read();
         }
 
-        if (header.getState() != RecordState::Synced || header.getFileType() != fileType) {
-            LOG_ERROR("ER0377", "Result log file %s has no valid header", path());
+        // A file with no valid header, as one from before a change of layout, starts over, as the lists do: the device
+        // stays usable. Its count of nought invalidates every line in it
+        const bool valid = exists && header.getState() == RecordState::Synced && header.getFileType() == fileType;
+
+        if (exists && !valid) {
+            LOG_ERROR("ER0377", "Result log file %s has no valid header, starting it over", path());
+        }
+
+        if (!valid) {
+            header.reset();
+            header.setFileType(fileType);
+            header.setLineCount(0);
+            header.saveHeader();
+        }
+
+        if (header.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0398", "Result log file %s: its header could not be written", path());
             close();
             return false;
         }
