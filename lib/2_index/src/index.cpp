@@ -362,6 +362,13 @@ void Index::openFile(const bool rw) {
         RecordState::Corrupt;
 }
 
+void Index::syncEachWrite(const bool sync) {
+    header.syncEachSave = sync;
+    vertex0.syncEachSave = sync;
+    vertex.syncEachSave = sync;
+    nextVertex.syncEachSave = sync;
+}
+
 void Index::closeFile() {
     fsync(fileDescriptor);
     close(fileDescriptor);
@@ -523,18 +530,18 @@ char Index::getCharForEdge(uint8_t e) {
 
 void IndexHeader::setFileType() {
     setByte(0, FILE_TYPE_INDEX);
-    save();
+    save(syncEachSave);
 }
 
 
 void IndexHeader::incrementVertexCount() {
     updateInteger(1, getVertexCount() + 1);
-    save();
+    save(syncEachSave);
 }
 
 void IndexHeader::incrementMatchCount() {
     updateInteger(5, getMatchCount() + 1);
-    save();
+    save(syncEachSave);
 }
 
 
@@ -556,7 +563,7 @@ void IndexVertex::setValue(uint32_t value) {
 
     setFlags(getFlags() | uint8_t(1));
     updateInteger(9, value);
-    save();
+    save(syncEachSave);
 }
 
 
@@ -599,5 +606,5 @@ void IndexVertex::setNext(uint8_t edge, uint32_t vertex) {
     }
 
     updateInteger(13 + 4 * edge, vertex);
-    save();
+    save(syncEachSave);
 }

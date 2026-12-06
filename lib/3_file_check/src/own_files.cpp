@@ -12,7 +12,6 @@
 #include <persistence.h>
 #include <observation_files.h>
 #include <result_log.h>
-#include <body_index.h>
 #include <logging.h>
 #include <fcntl.h>
 #include <string.h>
@@ -296,7 +295,27 @@ static bool add_to_card_history(ResultLog &from) {
     return added;
 }
 
+// The flash copies of the result log from before its places (records.h), the navigator's and the self test's: no
+// longer read, so their room is given back
+static const char *RETIRED_FLASH_FILES[] = {
+    "/flash/navi/results.bin", "/flash/navi/result-observations.bin", "/flash/navi/result-intercepts.bin",
+    "/flash/navi/test/results.bin", "/flash/navi/test/result-observations.bin",
+    "/flash/navi/test/result-intercepts.bin",
+};
+
+static void delete_retired_flash_files() {
+    for (const char *path : RETIRED_FLASH_FILES) {
+        const bool present = file_exists(path);
+
+        if (present && unlink(path) == 0) {
+            LOG_STATUS("Own files: %s, of an earlier placement, deleted", path);
+        }
+    }
+}
+
 void reconcile_own_files() {
+    delete_retired_flash_files();
+
     if (!card_mounted()) {
         LOG_STATUS("Own files: flash-only mode, nothing to reconcile");
         return;
@@ -304,14 +323,6 @@ void reconcile_own_files() {
 
     for (const own_file_info_t &info : OWN_FILES) {
         reconcile_own_file(info, working_path(info.paths));
-    }
-
-    // The body index is distilled too: made again on the card
-    const bool indexLeft = file_exists(INDEX_HEAVENLY_BODY_FLASH);
-
-    if (indexLeft) {
-        unlink(INDEX_HEAVENLY_BODY_FLASH);
-        LOG_STATUS("Body index: the flash's, left from a time without the card, deleted");
     }
 
     // The results written without the card, then the last result, in case the card missed it; the flash's history

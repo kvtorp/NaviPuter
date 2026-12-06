@@ -26,6 +26,8 @@ typedef struct index_result_t {
 
 class IndexHeader : public HeaderRecord<11> {
 public:
+    // Whether every save is synced; false while the index is built, synced once when its file is closed
+    bool syncEachSave = true;
 
     uint8_t getFileType() const {
         return getByte(0);
@@ -55,8 +57,11 @@ public:
 
 class IndexVertex : public LineRecord<171, IndexHeader::bufferLength> {
 public:
+    // As the header's
+    bool syncEachSave = true;
+
     void saveVertex() {
-        save();
+        save(syncEachSave);
     }
 
     uint32_t getVertexIndex() const {
@@ -127,6 +132,13 @@ public:
 
     void openFile(bool rw = false);
     void closeFile();
+
+    /*
+     * Whether every write is synced as it is made. Off while an index is built in a row: a sync of every small write
+     * costs minutes on the flash, and an index cut short is found at the next start (its count of names) and built
+     * again, as it is distilled from the catalogues. closeFile() syncs it
+     */
+    void syncEachWrite(bool sync);
     bool isEmpty();
     uint32_t getVertexCount();
     uint32_t getMatchCount();

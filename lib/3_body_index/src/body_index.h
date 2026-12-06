@@ -10,8 +10,10 @@ static const char *INDEX_HEAVENLY_BODY PROGMEM = "/sd/navi/body.idx";
 static const char *INDEX_HEAVENLY_BODY_FLASH PROGMEM = "/flash/navi/body.idx";
 
 /*
- * Where the body index lives: on the card, else, in flash-only mode, in the flash. It is derived from the catalogues,
- * so it has no copies, and is rebuilt wherever it is missing (info/file-hardening.md)
+ * Where the body index is read: on the card, else, in flash-only mode, in the flash. It is distilled from the
+ * catalogues, and rebuilt wherever it is missing or does not match them (info/file-hardening.md). The flash keeps a
+ * copy of the card's, copied whole when it differs: built in the flash it takes minutes, as LittleFS rewrites the rest
+ * of a file for every change in its middle, and an index is built by such changes
  */
 const char *body_index_path();
 
@@ -33,6 +35,9 @@ public:
      * shows as an index that does not match, rather than hiding.
      */
     uint32_t countCatalogueBodies();
+
+    // With the card: the card's index copied whole to the flash, unless the flash holds the same. True if it does after
+    bool keepFlashCopy();
 
 private:
     void rebuild(uint32_t expectedMatches);

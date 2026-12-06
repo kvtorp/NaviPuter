@@ -151,7 +151,18 @@ void setup() {
     // The log where the navigator chose, from here on; until here, the default
     apply_log_destination();
     load_now();
+    // Without the card, an index missing from the flash is built there, which takes minutes: said on the screen
+    if (!cardMounted) {
+        screen.restoreLayout();
+        screen.println("Starting without");
+        screen.println("the card");
+        screen.println("A missing body index");
+        screen.print("takes minutes to build");
+        screen.update();
+    }
+
     BodyIndex.initialise();
+    BodyIndex.keepFlashCopy();
     Page *root = getRootMenu();
     keys.setRoot(root);
     root->open(root);

@@ -1,5 +1,7 @@
 #include "body_index.h"
 #include <ephemeris_files.h>
+#include <fcntl.h>
+#include <string.h>
 
 BodyIndexFile BodyIndex = BodyIndexFile(INDEX_HEAVENLY_BODY);
 
@@ -40,6 +42,91 @@ uint32_t BodyIndexFile::countCatalogueBodies() {
     return countStars() + countSolarBodies();
 }
 
+// Whether two files hold the same bytes; false if either cannot be read
+static bool wrap_same(const int a, const int b) {
+    static uint8_t bufferA[256];
+    static uint8_t bufferB[256];
+
+    while (true) {
+        const ssize_t readA = read(a, bufferA, sizeof(bufferA));
+        const ssize_t readB = read(b, bufferB, sizeof(bufferB));
+
+        if (readA != readB || readA < 0) {
+            return false;
+        }
+
+        if (readA == 0) {
+            return true;
+        }
+
+        if (memcmp(bufferA, bufferB, readA) != 0) {
+            return false;
+        }
+    }
+}
+
+static bool files_same(const char *pathA, const char *pathB) {
+    const int a = open(pathA, O_RDONLY);
+    const int b = a >= 0 ? open(pathB, O_RDONLY) : -1;
+    const bool same = b >= 0 && wrap_same(a, b);
+
+    if (a >= 0) {
+        close(a);
+    }
+
+    if (b >= 0) {
+        close(b);
+    }
+
+    return same;
+}
+
+// From one file into another made afresh, in a row: appended, the only write LittleFS makes cheaply
+static bool wrap_copy(const int from, const int to) {
+    static uint8_t buffer[1024];
+    ssize_t readBytes = 0;
+    bool written = true;
+
+    while (written && (readBytes = read(from, buffer, sizeof(buffer))) > 0) {
+        written = write(to, buffer, readBytes) == readBytes;
+    }
+
+    return written && readBytes == 0 && fsync(to) == 0;
+}
+
+bool BodyIndexFile::keepFlashCopy() {
+    const bool same = card_mounted() && files_same(INDEX_HEAVENLY_BODY, INDEX_HEAVENLY_BODY_FLASH);
+
+    if (!card_mounted() || same) {
+        return same;
+    }
+
+    if (file_exists(INDEX_HEAVENLY_BODY_FLASH)) {
+        unlink(INDEX_HEAVENLY_BODY_FLASH);
+    }
+
+    const int from = open(INDEX_HEAVENLY_BODY, O_RDONLY);
+    const int to = from >= 0 ? open(INDEX_HEAVENLY_BODY_FLASH, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
+    const bool copied = to >= 0 && wrap_copy(from, to);
+
+    if (from >= 0) {
+        close(from);
+    }
+
+    if (to >= 0) {
+        close(to);
+    }
+
+    // A copy cut short does not match the catalogues: rebuilt in the flash, or copied again at the next start
+    if (!copied) {
+        LOG_ERROR("ER1404", "Body index: the card's could not be copied to the flash, %s", INDEX_HEAVENLY_BODY_FLASH);
+        return false;
+    }
+
+    LOG_STATUS("Body index: the card's copied to the flash, for a start without the card");
+    return true;
+}
+
 uint32_t BodyIndexFile::countStars() {
     return starNames.countStars();
 }
@@ -73,8 +160,11 @@ void BodyIndexFile::rebuild(const uint32_t expectedMatches) {
         return;
     }
 
+    // Synced once, when closed
+    syncEachWrite(false);
     wrapRebuild();
     closeFile();
+    syncEachWrite(true);
 
     LOG_STATUS("Body index rebuilt in %lu us", micros() - start);
 
