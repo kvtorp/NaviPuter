@@ -162,6 +162,33 @@ static void test_reconcile(self_test_t *test, const char *path) {
     set_write_mark(mark);
 }
 
+// An observations file with no usable copy, as one from before a change of layout: on the card only, its header junk
+static void test_unrecoverable(self_test_t *test) {
+    static const uint8_t JUNK[ObservationsHeader::bufferLength + 8] = { 0x55, 0xAA };
+    const char *path = working_path(ASTRO_OBSERVATIONS);
+
+    unlink_own_file(path);
+    const int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
+    const bool written = fd >= 0 && write(fd, JUNK, sizeof(JUNK)) == (ssize_t) sizeof(JUNK);
+
+    if (fd >= 0) {
+        close(fd);
+    }
+
+    check_true(test, "own files: an observations file of junk written on the card", written);
+
+    test_note(test, "an observations file with no usable copy, on purpose: the ER1308 line is expected");
+    check_near(test, "own files: the file check marks the file with no usable copy", check_own_copies(), 1, 0,
+               " copies");
+
+    int repaired = 0;
+    int failed = 0;
+    repair_own_copies(&repaired, &failed);
+    check_true(test, "own files: the file with no usable copy deleted by the repair",
+               repaired == 1 && failed == 0 && !own_file_exists(path));
+    check_near(test, "own files: checked again, nothing marked", check_own_copies(), 0, 0, " copies");
+}
+
 static void test_flash_only(self_test_t *test) {
     const copy_health_t cardBefore = copy_health(FILE_TYPE_STAR_CATALOGUE, 0);
 
@@ -204,6 +231,7 @@ void test_own_files(self_test_t *test) {
     test_both_media(test, path);
     test_reconcile(test, path);
     interceptList.clear();
+    test_unrecoverable(test);
     use_self_test_files(false);
 
     test_flash_only(test);

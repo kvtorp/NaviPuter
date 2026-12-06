@@ -92,12 +92,14 @@ own_reconcile_t reconcile_own_file(const own_file_info_t &info, const char *card
 // Every own file, in the set in use; at startup, after the system store has set the write mark
 void reconcile_own_files();
 
-// Both copies of every own file read through; those not sound are marked. Returns how many are not
+// Both copies of every own file read through; those not sound are marked, and a file with no usable copy at all is
+// marked to be deleted. Returns how many are marked
 int check_own_copies();
 
 bool own_copies_marked();
 
-// The marked copies repaired from the other medium's, line by line; counted into repaired and failed
+// The marked copies repaired from the other medium's, line by line, and the files with no usable copy deleted, to
+// start over when next written; counted into repaired and failed
 void repair_own_copies(int *repaired, int *failed);
 
 #endif //NAVIPUTER_FILE_CHECK_H

@@ -48,6 +48,9 @@ static uint8_t lineBuffer[LARGEST_LINE];
 
 // The copies found damaged by the last check, by own file: the card's, and the flash's
 static bool ownDamaged[OWN_FILE_COUNT][2] = {};
+
+// The own files the last check found with no usable copy at all, to be deleted by the file repair
+static bool ownLost[OWN_FILE_COUNT] = {};
 static constexpr uint8_t CARD = 0;
 static constexpr uint8_t FLASH = 1;
 
@@ -274,15 +277,26 @@ int check_own_copies() {
         const bool onCard = card_mounted() && file_exists(cardPath);
         const bool inFlash = flashNamed && file_exists(flashPath);
 
+        ownLost[n] = false;
+        ownDamaged[n][CARD] = false;
+        ownDamaged[n][FLASH] = false;
+
         if (!onCard && !inFlash) {
             continue;
         }
 
         // Neither copy with a sound header of this type, as a file from before a change of layout: nothing to repair
-        // from. The lists start such a file over when next used, and the file check reports it as the card holds it
+        // from, so the file repair deletes it, and it starts over when next written. Only with both copies looked at,
+        // and not persistence, open for the device's life: its startup starts such a file over
         const bool cardUsable = onCard && examine(cardPath, info).headerSound;
         const bool flashUsable = inFlash && examine(flashPath, info).headerSound;
         const bool repairable = cardUsable || flashUsable;
+        const bool bothLookedAt = card_mounted() && !flash_copy_kept_apart(cardPath);
+        ownLost[n] = !repairable && bothLookedAt && info.fileType != FILE_TYPE_PERSISTENCE;
+
+        if (ownLost[n]) {
+            LOG_ERROR("ER1308", "%s: no copy usable, to be deleted by the file repair, %s", info.label, cardPath);
+        }
 
         // A copy missing where the other is there is damaged; in flash-only mode the card's is not looked at, and a
         // flash copy kept apart, of another device, waits for the navigator's choice
@@ -297,7 +311,7 @@ int check_own_copies() {
             LOG_ERROR("ER1306", "%s: the flash's copy not sound, %s", info.label, flashPath);
         }
 
-        bad += (ownDamaged[n][CARD] ? 1 : 0) + (ownDamaged[n][FLASH] ? 1 : 0);
+        bad += (ownDamaged[n][CARD] ? 1 : 0) + (ownDamaged[n][FLASH] ? 1 : 0) + (ownLost[n] ? 1 : 0);
     }
 
     return bad;
@@ -306,8 +320,8 @@ int check_own_copies() {
 bool own_copies_marked() {
     bool marked = false;
 
-    for (const bool *damaged : ownDamaged) {
-        marked = marked || damaged[CARD] || damaged[FLASH];
+    for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
+        marked = marked || ownDamaged[n][CARD] || ownDamaged[n][FLASH] || ownLost[n];
     }
 
     return marked;
@@ -387,6 +401,19 @@ void repair_own_copies(int *repaired, int *failed) {
         const bool together = card_mounted() && flashNamed && !flash_copy_kept_apart(cardPath);
         const bool cardToRepair = ownDamaged[n][CARD] && together;
         const bool flashToRepair = ownDamaged[n][FLASH] && together;
+
+        // No usable copy: both deleted, as the lists clear themselves. Counted as one repair
+        if (ownLost[n] && card_mounted()) {
+            const bool deleted = unlink_own_file(cardPath);
+
+            if (!deleted) {
+                LOG_ERROR("ER1309", "%s: could not be deleted, %s", info.label, cardPath);
+            }
+
+            ownLost[n] = !deleted;
+            *repaired += deleted ? 1 : 0;
+            *failed += deleted ? 0 : 1;
+        }
 
         if (cardToRepair) {
             const bool done = repair_own_copy(cardPath, flashPath, info);
