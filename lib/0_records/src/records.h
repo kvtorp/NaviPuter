@@ -156,10 +156,11 @@ bool copies_damaged();
 bool file_exists(const char *path);
 
 /*
- * The files of the device's own (info/file-hardening.md): the card is the primary medium, and every write goes to the
- * flash as well, at the same place. With the card mounted, the card's copy is the primary and the flash's the mirror;
- * in flash-only mode the flash's alone. Each is named by its path on the card; its flash copy is the same path under
- * /flash/. When the card mounts, the write marks of the two copies tell which is the newer (reconcile_own_files).
+ * The files of the device's own (info/file-hardening.md), kept by their storage class (file_storage, generated from
+ * NaviFication). Each is named by its path on the card; its flash copy is the same path under /flash/. A file that
+ * costs much to lose (high loss) is written to both media: with the card mounted, the card's copy is the primary and
+ * the flash's the mirror. Every other lives on the card alone, and in the flash only without the card. In flash-only
+ * mode the flash's copy is the only one. When the card mounts, reconcile_own_files sees to the flash's copies.
  */
 typedef struct own_file_t {
     int primary = -1;
@@ -169,8 +170,14 @@ typedef struct own_file_t {
 // The flash copy's path of a file on the card: /sd/... made /flash/... False if it is not on the card, or too long
 bool flash_path_of(const char *cardPath, char *path, size_t size);
 
-// Opens both copies read-write, each made if missing when create is given. primary is -1 if neither could be opened
-own_file_t open_own_file(const char *cardPath, bool create);
+// Whether a file of this type is written to the card and the flash both, by its storage class
+bool kept_on_both_media(uint8_t fileType);
+
+/*
+ * Opens the copies in use read-write, each made if missing when create is given: the card's and, for a file kept on
+ * both media, the flash's as its mirror; without the card, the flash's alone. primary is -1 if none could be opened
+ */
+own_file_t open_own_file(const char *cardPath, uint8_t fileType, bool create);
 
 void close_own_file(own_file_t &file);
 
@@ -182,14 +189,17 @@ bool unlink_own_file(const char *cardPath);
 
 // Starts a file over: both copies closed, removed and made again, empty, so that no line of the old file is left past
 // the new header. file holds the new copies; false if they could not be made
-bool restart_own_file(own_file_t &file, const char *cardPath);
+bool restart_own_file(own_file_t &file, const char *cardPath, uint8_t fileType);
 
 // Whether a copy of the file in use begins with this file type, the first byte of every header: false when no copy
 // does, as for a file of before a change of layout, whose type id is retired. A header damaged elsewhere still has it
 bool own_file_of_type(const char *cardPath, uint8_t fileType);
 
-// Keeps the flash copy of a file apart for the rest of the session, as when it was written by another device: it is
-// neither read nor written until the navigator chooses
+// Whether the file at path begins with this file type, the first byte of every header
+bool file_of_type(const char *path, uint8_t fileType);
+
+// Keeps the flash copy of a file apart for the rest of the session, until the navigator chooses what becomes of it
+// (own_choices_pending, file_check.h): it is neither read nor written
 void keep_flash_copy_apart(const char *cardPath);
 bool flash_copy_kept_apart(const char *cardPath);
 
@@ -198,6 +208,26 @@ void bring_flash_copies_back();
 
 // Whether a data copy is on a medium in use: the card's only when the card is mounted
 bool data_copy_reachable(uint8_t copy);
+
+/*
+ * The places of the result log, the history (info/file-hardening.md): on the card in as many copies as the SD set of
+ * masters, /sd/navi/history/<n>/; without the card, in the flash, /flash/navi/history/, until the card comes back; and
+ * the last result alone, always in the flash, /flash/navi/last/. While the self test uses its own files, each is in
+ * the self test's folder on its medium instead
+ */
+constexpr uint8_t RESULT_LOG_CARD_COPIES = DATA_SET_SD_COPIES;
+constexpr uint8_t RESULT_LOG_FLASH = RESULT_LOG_CARD_COPIES;
+constexpr uint8_t RESULT_LOG_LAST = RESULT_LOG_CARD_COPIES + 1;
+constexpr uint8_t RESULT_LOG_PLACES = RESULT_LOG_CARD_COPIES + 2;
+
+// The path of a file of the result log at a place, its folder made if it is not there. False if it cannot be
+bool result_log_path(uint8_t place, const char *file, char *path, size_t size);
+
+// Whether a place of the result log is on a medium in use: the card's only when the card is mounted
+bool result_log_reachable(uint8_t place);
+
+// The place the history is written to first: the card's first copy, or the flash's without the card
+uint8_t result_log_history();
 
 class UbxChecksum {
 public:

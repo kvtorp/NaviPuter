@@ -254,6 +254,22 @@ def types_header(definitions):
     for file_type in definitions.file_types:
         lines.append(f'constexpr const char *FILE_NAME_{file_type.name} = "{file_type.file}";')
 
+    # The storage classes, in NaviFication's order; a file type not in the registry is none of them
+    from navification.load import STORAGE
+    classes = ["STORAGE_" + upper(c) for c in STORAGE]
+    lines += ["", "// How each file is kept, by what its loss costs (file_types.toml, info/file-hardening.md)",
+              "typedef enum storage_class_t : uint8_t {"]
+    lines += [f"    {c}," for c in classes] + ["    STORAGE_NONE", "} storage_class_t;", ""]
+
+    for file_type in definitions.file_types:
+        lines.append(f"constexpr storage_class_t FILE_STORAGE_{file_type.name} = STORAGE_{upper(file_type.storage)};")
+
+    lines += ["", "// The storage class of a file type",
+              "constexpr storage_class_t file_storage(const uint8_t fileType) {",
+              "    return " + "".join(f"fileType == FILE_TYPE_{t.name} ? FILE_STORAGE_{t.name} :\n           "
+                                     for t in definitions.file_types) + "STORAGE_NONE;",
+              "}"]
+
     data_files = [t for t in definitions.file_types if t.made_by == "pipeline"]
     lines += ["", "// The data files, the ones the pipeline makes, in a fixed order: where the device keeps what it knows of each",
               f"constexpr uint8_t DATA_FILE_COUNT = {len(data_files)};",

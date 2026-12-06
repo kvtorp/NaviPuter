@@ -1,19 +1,24 @@
 //
-// The device's own files on the card and in the flash (info/file-hardening.md): the two copies reconciled by their
-// write marks when the card mounts, checked, and repaired record by record from each other. The copies of one file
-// share their layout and every record's place, so a record is read from one, its checksum checked, and saved at the
-// same place in the other.
+// The device's own files on the card and in the flash (info/file-hardening.md), each kept by its storage class
+// (file_storage, generated from NaviFication). The low-loss and distilled files live on the card, and in the flash only
+// without it: when the card comes back, the flash's copy is deleted, or, for a low-loss file newer there, kept apart
+// until the navigator chooses. The result log, the history, is kept on the card in as many copies as the masters, the
+// copies repaired from each other line by line, and the results written without the card added to them. The copies of
+// one file share their layout and every line's place, so a line is read from one, its checksum checked, and saved at
+// the same place in the other.
 //
 
 #include "file_check.h"
 #include <persistence.h>
 #include <observation_files.h>
 #include <result_log.h>
+#include <body_index.h>
 #include <logging.h>
 #include <fcntl.h>
 #include <string.h>
 
-// The device's own files: their paths in the navigator's set and the self test's, and their header and record sizes
+// The device's own files kept in one copy: their paths in the navigator's set and the self test's, and their header
+// and record sizes
 static const own_file_info_t OWN_FILES[] = {
     { "Persistence", FILE_TYPE_PERSISTENCE, { PERSISTENCE_FILE, PERSISTENCE_FILE },
       PersistenceHeader::bufferLength, PersistenceRecord::bufferLength },
@@ -22,14 +27,22 @@ static const own_file_info_t OWN_FILES[] = {
     { "Intercepts", FILE_TYPE_INTERCEPTS, ASTRO_INTERCEPTS,
       InterceptsHeader::bufferLength, InterceptRecord::bufferLength },
     { "Fixes", FILE_TYPE_FIXES, ASTRO_FIXES, FixesHeader::bufferLength, FixRecord::bufferLength },
-    { "Results", FILE_TYPE_RESULTS, ASTRO_RESULTS, ArchiveHeader::bufferLength, ResultRecord::bufferLength },
-    { "Result observations", FILE_TYPE_RESULT_OBSERVATIONS, ASTRO_RESULT_OBSERVATIONS,
-      ArchiveHeader::bufferLength, ResultObservationRecord::bufferLength },
-    { "Result intercepts", FILE_TYPE_RESULT_INTERCEPTS, ASTRO_RESULT_INTERCEPTS,
-      ArchiveHeader::bufferLength, ResultInterceptRecord::bufferLength },
 };
 
 static constexpr size_t OWN_FILE_COUNT = sizeof(OWN_FILES) / sizeof(OWN_FILES[0]);
+
+// The result log's three files, in the order of a ResultLog. paths holds the file's name, the same at every place
+static const own_file_info_t HISTORY_FILES[] = {
+    { "Results", FILE_TYPE_RESULTS, { FILE_NAME_RESULTS, FILE_NAME_RESULTS },
+      ArchiveHeader::bufferLength, ResultRecord::bufferLength },
+    { "Result observations", FILE_TYPE_RESULT_OBSERVATIONS,
+      { FILE_NAME_RESULT_OBSERVATIONS, FILE_NAME_RESULT_OBSERVATIONS },
+      ArchiveHeader::bufferLength, ResultObservationRecord::bufferLength },
+    { "Result intercepts", FILE_TYPE_RESULT_INTERCEPTS, { FILE_NAME_RESULT_INTERCEPTS, FILE_NAME_RESULT_INTERCEPTS },
+      ArchiveHeader::bufferLength, ResultInterceptRecord::bufferLength },
+};
+
+static constexpr size_t HISTORY_FILE_COUNT = sizeof(HISTORY_FILES) / sizeof(HISTORY_FILES[0]);
 
 // The largest header or record of an own file: the buffer they are read into, kept off the stack. An observation line
 // holds a whole observation
@@ -46,13 +59,16 @@ static constexpr size_t LARGEST_LINE =
 
 static uint8_t lineBuffer[LARGEST_LINE];
 
-// The copies found damaged by the last check, by own file: the card's, and the flash's
-static bool ownDamaged[OWN_FILE_COUNT][2] = {};
-
-// The own files the last check found with no usable copy at all, to be deleted by the file repair
+// What the last check found of the files kept in one copy: the copy in use not sound, or no usable copy at all, to be
+// deleted by the file repair
+static bool ownDamaged[OWN_FILE_COUNT] = {};
 static bool ownLost[OWN_FILE_COUNT] = {};
-static constexpr uint8_t CARD = 0;
-static constexpr uint8_t FLASH = 1;
+
+// What it found of the result log: a copy on the card not sound, by file and place; a place of the flash with no
+// usable copy of a file, to be deleted with its other two; and no usable copy of a file on the card at all
+static bool historyDamaged[HISTORY_FILE_COUNT][RESULT_LOG_PLACES] = {};
+static bool historyPlaceLost[RESULT_LOG_PLACES] = {};
+static bool historyLost = false;
 
 const own_file_info_t *own_file(const uint8_t fileType) {
     const own_file_info_t *found = nullptr;
@@ -190,42 +206,94 @@ static bool copy_own(const char *fromPath, const char *toPath, const own_file_in
 own_reconcile_t reconcile_own_file(const own_file_info_t &info, const char *cardPath) {
     char flashPath[DATA_PATH_LENGTH];
 
-    if (!card_mounted() || !flash_path_of(cardPath, flashPath, sizeof(flashPath))) {
+    const bool flashPresent = card_mounted() && flash_path_of(cardPath, flashPath, sizeof(flashPath)) &&
+                              file_exists(flashPath);
+
+    if (!flashPresent) {
         return OWN_NOTHING;
     }
 
     const own_copy_t card = examine(cardPath, info);
     const own_copy_t flash = examine(flashPath, info);
 
-    if (!card.headerSound && !flash.headerSound) {
-        return OWN_NOTHING;
-    }
+    /*
+     * A low-loss file whose flash copy, left by a voyage without the card, is newer than the card's, or the card's is
+     * not usable, or of another device: the navigator chooses. Otherwise the flash's is left over, and a distilled
+     * file's is made again from what it is distilled from
+     */
+    const bool otherDevice = card.headerSound && card.mark.device != flash.mark.device;
+    const bool flashNewer = !card.headerSound || otherDevice || flash.mark.boot > card.mark.boot;
+    const bool toChoose = file_storage(info.fileType) == STORAGE_LOW_LOSS && flash.headerSound && flashNewer;
 
-    // Written by another device: neither is the newer. Both kept, until the navigator chooses
-    if (card.headerSound && flash.headerSound && card.mark.device != flash.mark.device) {
-        LOG_ERROR("ER1304", "%s: the card's copy was written by device %012llx, the flash's by %012llx; the flash's "
-                  "kept apart until the navigator chooses", info.label, (unsigned long long) card.mark.device,
-                  (unsigned long long) flash.mark.device);
+    if (toChoose) {
+        LOG_STATUS("%s: the flash's copy, boot %lu, is newer than the card's or of another device; kept apart until "
+                   "the navigator chooses", info.label, (unsigned long) flash.mark.boot);
         keep_flash_copy_apart(cardPath);
-        return OWN_KEPT_APART;
+        return OWN_TO_CHOOSE;
     }
 
-    const bool flashNewer = flash.headerSound && (!card.headerSound || flash.mark.boot > card.mark.boot);
-    const bool cardNewer = card.headerSound && (!flash.headerSound || card.mark.boot > flash.mark.boot);
+    const bool deleted = unlink(flashPath) == 0;
 
-    if (flashNewer) {
-        LOG_STATUS("%s: the flash's copy is the newer, boot %lu; the card's refreshed from it", info.label,
-                   (unsigned long) flash.mark.boot);
-        return copy_own(flashPath, cardPath, info, flash.lines) ? OWN_CARD_REFRESHED : OWN_FAILED;
+    if (!deleted) {
+        LOG_ERROR("ER1310", "%s: the flash's copy, left from a time without the card, could not be deleted, %s",
+                  info.label, flashPath);
+        return OWN_FAILED;
     }
 
-    if (cardNewer) {
-        LOG_STATUS("%s: the card's copy is the newer, boot %lu; the flash's refreshed from it", info.label,
-                   (unsigned long) card.mark.boot);
-        return copy_own(cardPath, flashPath, info, card.lines) ? OWN_FLASH_REFRESHED : OWN_FAILED;
+    LOG_STATUS("%s: the flash's copy, left from a time without the card, deleted", info.label);
+    return OWN_FLASH_DELETED;
+}
+
+/*
+ * The results of a log in the flash added to the end of every copy on the card, each copy on its own; a first result
+ * that is already the card's last is not added again. True if every copy took them
+ */
+static bool add_to_card_history(ResultLog &from) {
+    const bool present = from.exists();
+
+    if (!present) {
+        return true;
     }
 
-    return OWN_SAME;
+    const bool opened = from.begin();
+    const uint32_t count = opened ? from.results.getCount() : 0;
+    bool added = opened;
+
+    for (uint8_t place = 0; place < RESULT_LOG_CARD_COPIES && opened; place++) {
+        ResultLog &to = resultLogs[place];
+        const bool begun = to.begin();
+        uint32_t copied = 0;
+
+        for (uint32_t index = 0; index < count && begun; index++) {
+            const bool already = index == 0 && to.lastIs(from, 0);
+            const bool done = already || to.copyResult(from, index);
+
+            copied += done && !already ? 1 : 0;
+            added = added && done;
+        }
+
+        if (begun) {
+            to.end();
+        }
+
+        if (copied > 0) {
+            LOG_STATUS("Result log: %lu results from the flash added to copy %u on the card", (unsigned long) copied,
+                       (unsigned) place + 1);
+        }
+
+        added = added && begun;
+    }
+
+    if (opened) {
+        from.end();
+    }
+
+    if (!added) {
+        LOG_ERROR("ER1311", "Result log: the results in the flash, %s, not added to every copy on the card",
+                  from.results.path());
+    }
+
+    return added;
 }
 
 void reconcile_own_files() {
@@ -237,6 +305,107 @@ void reconcile_own_files() {
     for (const own_file_info_t &info : OWN_FILES) {
         reconcile_own_file(info, working_path(info.paths));
     }
+
+    // The body index is distilled too: made again on the card
+    const bool indexLeft = file_exists(INDEX_HEAVENLY_BODY_FLASH);
+
+    if (indexLeft) {
+        unlink(INDEX_HEAVENLY_BODY_FLASH);
+        LOG_STATUS("Body index: the flash's, left from a time without the card, deleted");
+    }
+
+    // The results written without the card, then the last result, in case the card missed it; the flash's history
+    // deleted once the card's copies have it
+    const bool historyAdded = add_to_card_history(resultLogs[RESULT_LOG_FLASH]);
+
+    if (historyAdded) {
+        resultLogs[RESULT_LOG_FLASH].remove();
+    }
+
+    add_to_card_history(resultLogs[RESULT_LOG_LAST]);
+}
+
+
+// ************** The navigator's choice
+
+// The n-th file kept in one copy whose flash copy is kept apart and still there; OWN_FILE_COUNT if none
+static size_t choice_file(const uint8_t n) {
+    char flashPath[DATA_PATH_LENGTH];
+    uint8_t found = 0;
+
+    for (size_t index = 0; index < OWN_FILE_COUNT; index++) {
+        const char *cardPath = working_path(OWN_FILES[index].paths);
+        const bool waiting = flash_copy_kept_apart(cardPath) && flash_path_of(cardPath, flashPath, sizeof(flashPath))
+                             && file_exists(flashPath);
+
+        if (waiting && found == n) {
+            return index;
+        }
+
+        found += waiting ? 1 : 0;
+    }
+
+    return OWN_FILE_COUNT;
+}
+
+uint8_t own_choices_pending() {
+    uint8_t pending = 0;
+
+    while (choice_file(pending) < OWN_FILE_COUNT) {
+        pending++;
+    }
+
+    return pending;
+}
+
+bool own_choice_describe(const uint8_t n, own_choice_info_t *choice) {
+    char flashPath[DATA_PATH_LENGTH];
+    const size_t index = choice_file(n);
+
+    if (index == OWN_FILE_COUNT) {
+        return false;
+    }
+
+    const own_file_info_t &info = OWN_FILES[index];
+    const char *cardPath = working_path(info.paths);
+    const own_copy_t card = examine(cardPath, info);
+    const own_copy_t flash = flash_path_of(cardPath, flashPath, sizeof(flashPath)) ? examine(flashPath, info)
+                                                                                    : own_copy_t();
+
+    choice->label = info.label;
+    choice->cardUsable = card.headerSound;
+    choice->card = card.mark;
+    choice->flash = flash.mark;
+    return true;
+}
+
+bool resolve_own_choice(const uint8_t n, const own_choice_t choice) {
+    char flashPath[DATA_PATH_LENGTH];
+    const size_t index = choice_file(n);
+
+    if (index == OWN_FILE_COUNT) {
+        return false;
+    }
+
+    const own_file_info_t &info = OWN_FILES[index];
+    const char *cardPath = working_path(info.paths);
+    const bool named = flash_path_of(cardPath, flashPath, sizeof(flashPath));
+    const own_copy_t flash = named ? examine(flashPath, info) : own_copy_t();
+
+    // The flash's taken: copied over the card's, line by line, the header last
+    const bool taken = choice != OWN_TAKE_FLASH || copy_own(flashPath, cardPath, info, flash.lines);
+    const bool cardCleared = choice != OWN_CLEAR || !file_exists(cardPath) || unlink(cardPath) == 0;
+    const bool flashDeleted = named && taken && unlink(flashPath) == 0;
+
+    if (!taken || !cardCleared || !flashDeleted) {
+        LOG_ERROR("ER1312", "%s: the navigator's choice could not be carried out, %s", info.label, cardPath);
+        return false;
+    }
+
+    LOG_STATUS("%s: %s", info.label, choice == OWN_TAKE_FLASH ? "the flash's copy taken onto the card"
+                                    : choice == OWN_CLEAR ? "cleared, on the card and in the flash"
+                                    : "the card's copy kept, the flash's deleted");
+    return true;
 }
 
 
@@ -264,7 +433,13 @@ static bool copy_sound(const char *path, const own_file_info_t &info) {
     return unsound == 0;
 }
 
-int check_own_copies() {
+// Whether a copy's header is usable, read twice: a read that fails once, the commonest fault of a card, is no reason
+static bool header_usable(const char *path, const own_file_info_t &info) {
+    return examine(path, info).headerSound || examine(path, info).headerSound;
+}
+
+// The files kept in one copy: the copy in use, the card's, or the flash's without the card
+static int check_single_copies() {
     char flashPath[DATA_PATH_LENGTH];
     int bad = 0;
 
@@ -272,56 +447,119 @@ int check_own_copies() {
         const own_file_info_t &info = OWN_FILES[n];
         const char *cardPath = working_path(info.paths);
         const bool flashNamed = flash_path_of(cardPath, flashPath, sizeof(flashPath));
-
-        // A file the device has not written yet has no copies to check
-        const bool onCard = card_mounted() && file_exists(cardPath);
-        const bool inFlash = flashNamed && file_exists(flashPath);
+        const char *path = card_mounted() ? cardPath : flashPath;
 
         ownLost[n] = false;
-        ownDamaged[n][CARD] = false;
-        ownDamaged[n][FLASH] = false;
+        ownDamaged[n] = false;
 
-        if (!onCard && !inFlash) {
+        // A file the device has not written yet has nothing to check
+        if ((!card_mounted() && !flashNamed) || !file_exists(path)) {
             continue;
         }
 
-        // Neither copy with a sound header of this type, as a file from before a change of layout: nothing to repair
-        // from, so the file repair deletes it, and it starts over when next written. Only with both copies looked at,
-        // and not persistence, open for the device's life: its startup starts such a file over
-        const bool cardUsable = onCard && examine(cardPath, info).headerSound;
-        const bool flashUsable = inFlash && examine(flashPath, info).headerSound;
-        const bool repairable = cardUsable || flashUsable;
-        const bool bothLookedAt = card_mounted() && !flash_copy_kept_apart(cardPath);
-        ownLost[n] = !repairable && bothLookedAt && info.fileType != FILE_TYPE_PERSISTENCE;
+        /*
+         * With no usable header, as a file from before a change of layout, there is nothing to keep: the file repair
+         * deletes it, and it starts over when next written. So too a distilled file not sound, made again from what it
+         * is distilled from. Not persistence, open for the device's life: its startup starts such a file over
+         */
+        const bool usable = examine(path, info).headerSound;
+        const bool sound = usable && copy_sound(path, info);
+        const bool distilled = file_storage(info.fileType) == STORAGE_DISTILLED;
+        ownLost[n] = (!usable || (!sound && distilled)) && info.fileType != FILE_TYPE_PERSISTENCE;
+
+        // A low-loss file with lines not sound has no other copy to repair them from: the navigator clears it when
+        // it is in the way
+        ownDamaged[n] = !sound && !ownLost[n];
 
         if (ownLost[n]) {
-            LOG_ERROR("ER1308", "%s: no copy usable, to be deleted by the file repair, %s", info.label, cardPath);
+            LOG_ERROR("ER1308", "%s: not usable, to be deleted by the file repair, %s", info.label, path);
         }
 
-        // A copy missing where the other is there is damaged; in flash-only mode the card's is not looked at, and a
-        // flash copy kept apart, of another device, waits for the navigator's choice
-        ownDamaged[n][CARD] = repairable && card_mounted() && !copy_sound(cardPath, info);
-        ownDamaged[n][FLASH] = repairable && !flash_copy_kept_apart(cardPath) && !copy_sound(flashPath, info);
-
-        if (ownDamaged[n][CARD]) {
-            LOG_ERROR("ER1305", "%s: the card's copy not sound, %s", info.label, cardPath);
+        if (ownDamaged[n]) {
+            LOG_ERROR("ER1305", "%s: not sound, and no other copy to repair it from, %s", info.label, path);
         }
 
-        if (ownDamaged[n][FLASH]) {
-            LOG_ERROR("ER1306", "%s: the flash's copy not sound, %s", info.label, flashPath);
-        }
-
-        bad += (ownDamaged[n][CARD] ? 1 : 0) + (ownDamaged[n][FLASH] ? 1 : 0) + (ownLost[n] ? 1 : 0);
+        bad += ownLost[n] || ownDamaged[n] ? 1 : 0;
     }
 
     return bad;
 }
 
+// The path of a file of the result log at a place, if the place is in use and the file there
+static bool history_present(const own_file_info_t &info, const uint8_t place, char *path, const size_t size) {
+    return result_log_reachable(place) && result_log_path(place, info.paths.navigator, path, size) &&
+           file_exists(path);
+}
+
+/*
+ * The result log at every place in use. On the card, a copy missing where another is there, or not sound, is damaged,
+ * to be repaired from the others; no usable copy of a file anywhere on the card, and the history starts over. In the
+ * flash, a file with no usable header is deleted with its other two; lines not sound there have no copy to be repaired
+ * from
+ */
+static int check_history() {
+    char path[DATA_PATH_LENGTH];
+    int bad = 0;
+
+    historyLost = false;
+    memset(historyDamaged, 0, sizeof(historyDamaged));
+    memset(historyPlaceLost, 0, sizeof(historyPlaceLost));
+
+    for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
+        const own_file_info_t &info = HISTORY_FILES[n];
+        uint8_t cardPresent = 0;
+        uint8_t cardUsable = 0;
+
+        for (uint8_t place = 0; place < RESULT_LOG_CARD_COPIES; place++) {
+            const bool present = history_present(info, place, path, sizeof(path));
+            cardPresent += present ? 1 : 0;
+            cardUsable += present && header_usable(path, info) ? 1 : 0;
+        }
+
+        historyLost = historyLost || (cardPresent > 0 && cardUsable == 0);
+
+        for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
+            const bool onCard = place < RESULT_LOG_CARD_COPIES;
+            const bool present = history_present(info, place, path, sizeof(path));
+            const bool missing = onCard && !present && cardPresent > 0 && result_log_reachable(place);
+            const bool usable = present && examine(path, info).headerSound;
+            const bool sound = usable && copy_sound(path, info);
+
+            historyPlaceLost[place] = historyPlaceLost[place] || (!onCard && present && !usable);
+            historyDamaged[n][place] = missing || (present && !sound && (onCard || usable));
+
+            if (historyDamaged[n][place]) {
+                LOG_ERROR("ER1313", "%s at place %u of the result log: %s", info.label, (unsigned) place + 1,
+                          missing ? "missing" : "not sound");
+            }
+
+            bad += historyDamaged[n][place] || (!onCard && present && !usable) ? 1 : 0;
+        }
+    }
+
+    if (historyLost) {
+        LOG_ERROR("ER1314", "Result log: a file with no usable copy on the card; the history to start over by the "
+                  "file repair");
+    }
+
+    return bad;
+}
+
+int check_own_copies() {
+    return check_single_copies() + check_history();
+}
+
 bool own_copies_marked() {
-    bool marked = false;
+    bool marked = historyLost;
 
     for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
-        marked = marked || ownDamaged[n][CARD] || ownDamaged[n][FLASH] || ownLost[n];
+        marked = marked || ownDamaged[n] || ownLost[n];
+    }
+
+    for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
+        for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
+            marked = marked || historyDamaged[n][place] || historyPlaceLost[place];
+        }
     }
 
     return marked;
@@ -388,99 +626,133 @@ static bool repair_own_copy(const char *damagedPath, const char *goodPath, const
     return repaired && copy_sound(damagedPath, info);
 }
 
-// The three files of the result log: a result holds its place in the other two, so they are deleted together
-static bool in_result_log(const own_file_info_t &info) {
-    return info.fileType == FILE_TYPE_RESULTS || info.fileType == FILE_TYPE_RESULT_OBSERVATIONS ||
-           info.fileType == FILE_TYPE_RESULT_INTERCEPTS;
-}
-
-// Whether a copy's header is usable, read twice: a read that fails once, the commonest fault of a card, is no reason
-static bool header_usable(const char *path, const own_file_info_t &info) {
-    return examine(path, info).headerSound || examine(path, info).headerSound;
-}
-
 /*
- * Still no usable copy, looked at again just before deleting: the check may have met a passing read error, or the file
- * may have been started over and written since
- */
-static bool still_lost(const own_file_info_t &info) {
-    char flashPath[DATA_PATH_LENGTH];
-    const char *cardPath = working_path(info.paths);
-    const bool flashNamed = flash_path_of(cardPath, flashPath, sizeof(flashPath));
-
-    return !header_usable(cardPath, info) && !(flashNamed && header_usable(flashPath, info));
-}
-
-/*
- * The files marked with no usable copy, if they still have none, deleted, each to start over when next written; the
- * result log's three files together. Counted into startedOver and failed
+ * The files kept in one copy marked lost, if they are still not usable when looked at again, deleted, each to start
+ * over when next written; a distilled file not sound deleted as it is, to be made again. Counted into startedOver and
+ * failed
  */
 static void delete_lost_files(int *startedOver, int *failed) {
-    bool confirmed[OWN_FILE_COUNT] = {};
-    bool resultLogLost = false;
-
-    for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
-        confirmed[n] = ownLost[n] && card_mounted() && still_lost(OWN_FILES[n]);
-        resultLogLost = resultLogLost || (confirmed[n] && in_result_log(OWN_FILES[n]));
-
-        if (ownLost[n] && !confirmed[n]) {
-            LOG_STATUS("%s: a copy usable when looked at again, not deleted", OWN_FILES[n].label);
-        }
-
-        ownLost[n] = false;
-    }
+    char flashPath[DATA_PATH_LENGTH];
 
     for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
         const own_file_info_t &info = OWN_FILES[n];
         const char *cardPath = working_path(info.paths);
-        const bool toDelete = confirmed[n] || (resultLogLost && in_result_log(info) && own_file_exists(cardPath));
+        const char *path = card_mounted() ? cardPath : (flash_path_of(cardPath, flashPath, sizeof(flashPath))
+                                                        ? flashPath : cardPath);
+        const bool distilled = file_storage(info.fileType) == STORAGE_DISTILLED;
 
-        if (!toDelete) {
+        // The check may have met a passing read error, or the file may have been started over and written since
+        const bool confirmed = ownLost[n] && (distilled || !header_usable(path, info));
+
+        if (ownLost[n] && !confirmed) {
+            LOG_STATUS("%s: usable when looked at again, not deleted", info.label);
+        }
+
+        ownLost[n] = false;
+
+        if (!confirmed) {
             continue;
         }
 
-        const bool deleted = unlink_own_file(cardPath);
+        const bool deleted = unlink(path) == 0 || !file_exists(path);
 
         if (!deleted) {
-            LOG_ERROR("ER1309", "%s: could not be deleted, %s", info.label, cardPath);
+            LOG_ERROR("ER1309", "%s: could not be deleted, %s", info.label, path);
         }
 
-        // Its copies were deleted, or are still marked by the next check
-        ownDamaged[n][CARD] = false;
-        ownDamaged[n][FLASH] = false;
+        ownDamaged[n] = false;
         *startedOver += deleted ? 1 : 0;
         *failed += deleted ? 0 : 1;
     }
 }
 
-void repair_own_copies(int *repaired, int *failed, int *startedOver) {
-    char flashPath[DATA_PATH_LENGTH];
+// The card's copy of a file of the result log the others are repaired from: sound, and with the most lines
+static bool history_source(const own_file_info_t &info, char *path, const size_t size) {
+    char candidate[DATA_PATH_LENGTH];
+    uint32_t mostLines = 0;
+    bool found = false;
 
-    delete_lost_files(startedOver, failed);
+    for (uint8_t place = 0; place < RESULT_LOG_CARD_COPIES; place++) {
+        const bool present = history_present(info, place, candidate, sizeof(candidate));
+        const own_copy_t copy = present ? examine(candidate, info) : own_copy_t();
+        const bool better = present && copy.headerSound && (!found || copy.lines > mostLines) &&
+                            copy_sound(candidate, info);
 
-    for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
-        const own_file_info_t &info = OWN_FILES[n];
-        const char *cardPath = working_path(info.paths);
-        const bool flashNamed = flash_path_of(cardPath, flashPath, sizeof(flashPath));
-
-        // In flash-only mode the flash's copy has no other to be repaired from, and the card's waits for the card. A
-        // flash copy kept apart, of another device, waits for the navigator's choice
-        const bool together = card_mounted() && flashNamed && !flash_copy_kept_apart(cardPath);
-        const bool cardToRepair = ownDamaged[n][CARD] && together;
-        const bool flashToRepair = ownDamaged[n][FLASH] && together;
-
-        if (cardToRepair) {
-            const bool done = repair_own_copy(cardPath, flashPath, info);
-            ownDamaged[n][CARD] = !done;
-            *repaired += done ? 1 : 0;
-            *failed += done ? 0 : 1;
-        }
-
-        if (flashToRepair) {
-            const bool done = repair_own_copy(flashPath, cardPath, info);
-            ownDamaged[n][FLASH] = !done;
-            *repaired += done ? 1 : 0;
-            *failed += done ? 0 : 1;
+        if (better) {
+            strncpy(path, candidate, size - 1);
+            path[size - 1] = 0;
+            mostLines = copy.lines;
+            found = true;
         }
     }
+
+    return found;
+}
+
+// The result log: the card's damaged copies from the soundest, the flash's places with no usable file deleted, and a
+// history with no usable copy on the card started over
+static void repair_history(int *repaired, int *failed, int *startedOver) {
+    char path[DATA_PATH_LENGTH];
+    char source[DATA_PATH_LENGTH];
+
+    for (uint8_t place = RESULT_LOG_CARD_COPIES; place < RESULT_LOG_PLACES; place++) {
+        if (!historyPlaceLost[place]) {
+            continue;
+        }
+
+        const bool removed = resultLogs[place].remove();
+        *startedOver += removed ? 1 : 0;
+        *failed += removed ? 0 : 1;
+        historyPlaceLost[place] = false;
+    }
+
+    if (historyLost) {
+        bool removed = true;
+
+        for (uint8_t place = 0; place < RESULT_LOG_CARD_COPIES; place++) {
+            removed = removed && resultLogs[place].remove();
+        }
+
+        LOG_ERROR("ER1315", "Result log: no usable copy on the card, the history started over");
+        *startedOver += removed ? 1 : 0;
+        *failed += removed ? 0 : 1;
+        historyLost = false;
+        memset(historyDamaged, 0, sizeof(historyDamaged));
+        return;
+    }
+
+    for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
+        const own_file_info_t &info = HISTORY_FILES[n];
+        const bool sourceFound = history_source(info, source, sizeof(source));
+
+        for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
+            const bool toRepair = historyDamaged[n][place] && place < RESULT_LOG_CARD_COPIES;
+
+            if (!toRepair) {
+                continue;
+            }
+
+            const bool done = sourceFound && result_log_path(place, info.paths.navigator, path, sizeof(path)) &&
+                              strcmp(path, source) != 0 && repair_own_copy(path, source, info);
+            historyDamaged[n][place] = !done;
+            *repaired += done ? 1 : 0;
+            *failed += done ? 0 : 1;
+        }
+
+        // The flash's lines not sound have no other copy to be repaired from
+        for (uint8_t place = RESULT_LOG_CARD_COPIES; place < RESULT_LOG_PLACES; place++) {
+            *failed += historyDamaged[n][place] ? 1 : 0;
+        }
+    }
+}
+
+void repair_own_copies(int *repaired, int *failed, int *startedOver) {
+    delete_lost_files(startedOver, failed);
+
+    // A low-loss file not sound has no other copy: counted as not repaired
+    for (const bool damaged : ownDamaged) {
+        *failed += damaged ? 1 : 0;
+    }
+
+    repair_history(repaired, failed, startedOver);
 }

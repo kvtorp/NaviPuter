@@ -21,7 +21,7 @@ void setup_persistence() {
     LOG_STATUS("Persistence setup");
 
     // On the card and in the flash, kept open for the device's life: every save goes to both
-    const own_file_t file = open_own_file(PERSISTENCE_FILE, true);
+    const own_file_t file = open_own_file(PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, true);
 
     if (file.primary < 0) {
         LOG_ERROR("ER0123", "Failed to open persistence file for RW");

@@ -156,29 +156,46 @@ void ResultInterceptRecord::getEntry(result_intercept_t *entry) const {
 
 // Files
 
-bool ResultLog::begin() {
-    // A result holds its place in the other two files, so the three start over together, or none does: a file missing
-    // or of before a change of layout starts all three over
-    const bool startOver = results.toStartOver() || observations.toStartOver() || intercepts.toStartOver();
+bool ResultLog::setPlaces() {
+    const bool placed = results.setPlace(place) && observations.setPlace(place) && intercepts.setPlace(place);
 
-    if (startOver) {
-        LOG_STATUS("Result log new, or of an earlier layout: its three files started over");
+    if (!placed) {
+        LOG_ERROR("ER1401", "The result log has no files at place %u", (unsigned) place + 1);
     }
 
-    const bool resultsOpened = results.open(startOver);
+    return placed;
+}
+
+bool ResultLog::begin(const bool startOver) {
+    const bool placed = setPlaces();
+
+    if (!placed) {
+        return false;
+    }
+
+    // A result holds its place in the other two files, so the three start over together, or none does: a file missing
+    // or of before a change of layout starts all three over
+    const bool missing = results.toStartOver() || observations.toStartOver() || intercepts.toStartOver();
+    const bool restart = startOver || missing;
+
+    if (missing) {
+        LOG_STATUS("Result log at %s new, or of an earlier layout: its three files started over", results.path());
+    }
+
+    const bool resultsOpened = results.open(restart);
 
     if (!resultsOpened) {
         return false;
     }
 
-    const bool observationsOpened = observations.open(startOver);
+    const bool observationsOpened = observations.open(restart);
 
     if (!observationsOpened) {
         results.close();
         return false;
     }
 
-    const bool interceptsOpened = intercepts.open(startOver);
+    const bool interceptsOpened = intercepts.open(restart);
 
     if (!interceptsOpened) {
         results.close();
@@ -211,4 +228,133 @@ bool ResultLog::commit() {
     return results.commit();
 }
 
-ResultLog resultLog = ResultLog();
+bool ResultLog::exists() {
+    return setPlaces() && file_exists(results.path());
+}
+
+bool ResultLog::remove() {
+    const bool placed = setPlaces();
+
+    if (!placed) {
+        return false;
+    }
+
+    const char *paths[] = { results.path(), observations.path(), intercepts.path() };
+    bool removed = true;
+
+    for (const char *path : paths) {
+        const bool present = file_exists(path);
+        removed = removed && (!present || unlink(path) == 0);
+    }
+
+    return removed;
+}
+
+bool ResultLog::copyResult(ResultLog &from, const uint32_t index) {
+    static result_observation_t observation;
+    result_entry_t entry;
+    result_intercept_t intercept;
+
+    const bool fetched = from.results.get(index, &entry);
+
+    if (!fetched) {
+        return false;
+    }
+
+    const uint32_t firstObservation = observations.getCount();
+    const uint32_t firstIntercept = intercepts.getCount();
+    bool copied = true;
+
+    for (uint32_t n = 0; n < entry.observationCount && copied; n++) {
+        copied = from.observations.get(entry.firstObservation + n, &observation) && observations.append(observation);
+    }
+
+    for (uint32_t n = 0; n < entry.interceptCount && copied; n++) {
+        copied = from.intercepts.get(entry.firstIntercept + n, &intercept) && intercepts.append(intercept);
+    }
+
+    if (!copied) {
+        LOG_ERROR("ER1402", "Result %lu of %s: its lines could not be copied to %s", (unsigned long) index,
+                  from.results.path(), results.path());
+        return false;
+    }
+
+    entry.firstObservation = firstObservation;
+    entry.firstIntercept = firstIntercept;
+
+    return results.append(entry) && commit();
+}
+
+// The same fix from the same sights: what a reader of the log would take for the same entry
+static bool same_result(const result_entry_t &a, const result_entry_t &b) {
+    const timepoint_t &x = a.earliestObservation;
+    const timepoint_t &y = b.earliestObservation;
+    const timepoint_t &u = a.fix.fixTime;
+    const timepoint_t &v = b.fix.fixTime;
+
+    return x.year == y.year && x.month == y.month && x.day == y.day && x.hour == y.hour && x.minute == y.minute &&
+           x.second == y.second && u.year == v.year && u.month == v.month && u.day == v.day && u.hour == v.hour &&
+           u.minute == v.minute && u.second == v.second && a.fix.outcome == b.fix.outcome &&
+           a.fix.position.latitude == b.fix.position.latitude && a.fix.position.longitude == b.fix.position.longitude &&
+           a.observationCount == b.observationCount && a.interceptCount == b.interceptCount;
+}
+
+bool ResultLog::lastIs(ResultLog &from, const uint32_t index) {
+    result_entry_t last;
+    result_entry_t other;
+    const uint32_t count = results.getCount();
+
+    return count > 0 && results.get(count - 1, &last) && from.results.get(index, &other) && same_result(last, other);
+}
+
+bool spread_result(ResultLog &from) {
+    const uint32_t count = from.results.getCount();
+    bool spread = count > 0;
+
+    for (uint8_t place = 0; place < RESULT_LOG_PLACES && count > 0; place++) {
+        // The flash's history is written only without the card, and then first
+        const bool target = place != from.getPlace() && place != RESULT_LOG_FLASH && result_log_reachable(place);
+
+        if (!target) {
+            continue;
+        }
+
+        ResultLog &to = resultLogs[place];
+        const bool opened = to.begin(place == RESULT_LOG_LAST);
+        const bool copied = opened && to.copyResult(from, count - 1);
+
+        if (opened) {
+            to.end();
+        }
+
+        if (!copied) {
+            LOG_ERROR("ER1403", "The last result could not be copied to place %u of the result log",
+                      (unsigned) place + 1);
+        }
+
+        spread = spread && copied;
+    }
+
+    return spread;
+}
+
+ResultLog &last_result_log() {
+    ResultLog &last = resultLogs[RESULT_LOG_LAST];
+    return last.exists() ? last : resultLogs[result_log_history()];
+}
+
+bool remove_result_logs() {
+    bool removed = true;
+
+    for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
+        removed = removed && (!result_log_reachable(place) || resultLogs[place].remove());
+    }
+
+    return removed;
+}
+
+static_assert(RESULT_LOG_PLACES == 5, "One ResultLog per place: RESULT_LOG_CARD_COPIES changed, list them again");
+
+ResultLog resultLogs[RESULT_LOG_PLACES] = {
+    ResultLog(0), ResultLog(1), ResultLog(2), ResultLog(3), ResultLog(4),
+};

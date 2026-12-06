@@ -24,7 +24,7 @@ void ObservationRecord::setObservation(const observation_t *observation) {
 void ObservationList::begin() {
     state = RecordState::Corrupt;
 
-    file = open_own_file(working_path(ASTRO_OBSERVATIONS), true);
+    file = open_own_file(working_path(ASTRO_OBSERVATIONS), FILE_TYPE_OBSERVATIONS, true);
 
     if (file.primary < 0) {
         LOG_ERROR("ER0318", "Could not open observations file");
@@ -51,7 +51,7 @@ void ObservationList::begin() {
 
 void ObservationList::initialise() {
     // Made again, empty: no line of the old file is left past the header, where the file check would find it unsound
-    const bool restarted = restart_own_file(file, working_path(ASTRO_OBSERVATIONS));
+    const bool restarted = restart_own_file(file, working_path(ASTRO_OBSERVATIONS), FILE_TYPE_OBSERVATIONS);
 
     if (!restarted) {
         LOG_ERROR("ER0399", "Observations file could not be started over");
@@ -302,7 +302,7 @@ bool InterceptList::create() {
 
     state = RecordState::Corrupt;
 
-    file = open_own_file(working_path(ASTRO_INTERCEPTS), true);
+    file = open_own_file(working_path(ASTRO_INTERCEPTS), FILE_TYPE_INTERCEPTS, true);
 
     if (file.primary < 0) {
         LOG_ERROR("ER0332", "Could not create intercepts file");
@@ -337,7 +337,7 @@ bool InterceptList::begin() {
         return false;
     }
 
-    file = open_own_file(working_path(ASTRO_INTERCEPTS), false);
+    file = open_own_file(working_path(ASTRO_INTERCEPTS), FILE_TYPE_INTERCEPTS, false);
 
     if (file.primary < 0) {
         LOG_ERROR("ER0339", "Could not open intercepts file");
@@ -523,7 +523,7 @@ bool FixList::create() {
 
     state = RecordState::Corrupt;
 
-    file = open_own_file(working_path(ASTRO_FIXES), true);
+    file = open_own_file(working_path(ASTRO_FIXES), FILE_TYPE_FIXES, true);
 
     if (file.primary < 0) {
         LOG_ERROR("ER0350", "Could not create fixes file");

@@ -15,8 +15,9 @@ static const Vector3D TEST_INTERCEPTS[] = {
 
 static constexpr uint64_t OTHER_DEVICE = 0x0000CBA987654321ULL;
 
-// A byte in the coefficients of intercept 1, so that its line fails its checksum
-static constexpr off_t DAMAGED_INTERCEPT_BYTE = InterceptsHeader::bufferLength + InterceptRecord::bufferLength + 15;
+// A byte in the second observation line of a result log file, so that its line fails its checksum
+static constexpr off_t DAMAGED_OBSERVATION_BYTE =
+    ArchiveHeader::bufferLength + ResultObservationRecord::bufferLength + 15;
 
 static bool wrap_files_same(const int a, const int b) {
     uint8_t bufferA[64];
@@ -40,12 +41,9 @@ static bool wrap_files_same(const int a, const int b) {
     }
 }
 
-// Whether the card's and the flash's copies of an own file hold the same bytes
-static bool copies_same(const char *cardPath) {
-    char flashPath[DATA_PATH_LENGTH];
-    const bool named = flash_path_of(cardPath, flashPath, sizeof(flashPath));
-    const int a = named ? open(cardPath, O_RDONLY) : -1;
-    const int b = named ? open(flashPath, O_RDONLY) : -1;
+static bool files_same(const char *pathA, const char *pathB) {
+    const int a = open(pathA, O_RDONLY);
+    const int b = open(pathB, O_RDONLY);
     const bool same = a >= 0 && b >= 0 && wrap_files_same(a, b);
 
     if (a >= 0) {
@@ -75,6 +73,43 @@ static bool flip_byte(const char *path, const off_t position) {
     return written;
 }
 
+static off_t file_length(const char *path) {
+    const int fd = open(path, O_RDONLY);
+    const off_t length = fd >= 0 ? lseek(fd, 0, SEEK_END) : -1;
+
+    if (fd >= 0) {
+        close(fd);
+    }
+
+    return length;
+}
+
+// The flash copy's path of a file on the card
+static const char *flash_of(const char *cardPath) {
+    static char path[DATA_PATH_LENGTH];
+    const bool named = flash_path_of(cardPath, path, sizeof(path));
+
+    return named ? path : "";
+}
+
+// The boot of the write mark in a header of size bytes, as the file holds it (MarkedHeader, records.h)
+static uint32_t header_boot(const char *path, const size_t size) {
+    uint32_t boot = 0;
+    const int fd = open(path, O_RDONLY);
+    const off_t position = (off_t) size - 6;
+    const bool read = fd >= 0 && lseek(fd, position, SEEK_SET) == position &&
+                      ::read(fd, &boot, sizeof(boot)) == (ssize_t) sizeof(boot);
+
+    if (fd >= 0) {
+        close(fd);
+    }
+
+    return read ? boot : 0;
+}
+
+
+// ************** Distilled and low-loss files: one copy
+
 static bool make_intercepts() {
     uint32_t number = 0;
     bool added = interceptList.create();
@@ -87,80 +122,96 @@ static bool make_intercepts() {
     return added;
 }
 
-// Intercept 1 as written: read through the list, as the fix reads it
-static bool intercept_1_right() {
-    Vector3D intercept = {};
-    const bool begun = interceptList.begin();
-    const bool read = begun && interceptList.getIntercept(1, &intercept);
-    interceptList.end();
-
-    return read && intercept.x == TEST_INTERCEPTS[1].x && intercept.y == TEST_INTERCEPTS[1].y &&
-           intercept.z == TEST_INTERCEPTS[1].z;
-}
-
-// A write to the intercepts in flash-only mode, under a write mark of its own: the flash's copy the newer
-static bool write_in_flash_only(const write_mark_t &mark) {
+// The intercepts written in flash-only mode, left in the flash when the card comes back
+static bool make_intercepts_without_card() {
     set_card_mounted(false);
-    set_write_mark(mark);
-
-    const bool begun = interceptList.begin();
-    const bool written = begun && interceptList.setInUse(0, false);
-    interceptList.end();
-
+    const bool made = make_intercepts();
     set_card_mounted(true);
-    return written;
+
+    return made;
 }
 
-static void test_both_media(self_test_t *test, const char *path) {
-    check_true(test, "own files: three intercepts written", make_intercepts());
-    check_true(test, "own files: the card's and the flash's copies the same", copies_same(path));
-
-    test_note(test, "a line of the card's intercepts damaged on purpose: the ER0106, ER0135 and ER1305 lines are "
-              "expected");
-    const bool damaged = flip_byte(path, DAMAGED_INTERCEPT_BYTE);
-    check_true(test, "own files: a line of the card's copy damaged", damaged);
-    check_true(test, "own files: the damaged line read from the flash's copy", intercept_1_right());
-
-    const int bad = check_own_copies();
-    check_near(test, "own files: the file check finds the damaged copy", bad, 1, 0, " copies");
-
-    int repaired = 0;
-    int failed = 0;
-    int lost = 0;
-    repair_own_copies(&repaired, &failed, &lost);
-    check_near(test, "own files: repaired from the flash's copy", repaired, 1, 0, " copies");
-    check_near(test, "own files: no repair failed", failed, 0, 0, " copies");
-    check_true(test, "own files: after repair, the copies the same", copies_same(path));
-    check_near(test, "own files: checked again, every copy sound", check_own_copies(), 0, 0, " copies");
-}
-
-static void test_reconcile(self_test_t *test, const char *path) {
-    const write_mark_t mark = current_write_mark();
+static void test_distilled(self_test_t *test) {
+    const char *path = working_path(ASTRO_INTERCEPTS);
     const own_file_info_t *info = own_file(FILE_TYPE_INTERCEPTS);
 
-    // Written while the card was away: the flash's copy the newer
-    const bool flashNewer = write_in_flash_only({ mark.device, mark.boot + 5 });
-    check_true(test, "own files: written in flash-only mode, the card's copy left behind",
-               flashNewer && !copies_same(path));
-    check_true(test, "own files: the card mounts, the flash's newer copy over the card's",
-               info != nullptr && reconcile_own_file(*info, path) == OWN_CARD_REFRESHED);
-    check_true(test, "own files: the copies the same again", copies_same(path));
-    check_true(test, "own files: the same marks, nothing to copy",
-               info != nullptr && reconcile_own_file(*info, path) == OWN_SAME);
+    check_true(test, "own files: intercepts written with the card, on the card alone",
+               make_intercepts() && file_exists(path) && !file_exists(flash_of(path)));
 
-    // Written by another device: neither the newer, both kept
-    const bool otherWritten = write_in_flash_only({ OTHER_DEVICE, mark.boot + 6 });
-    check_true(test, "own files: the flash's copy written by another device",
-               otherWritten && info != nullptr && reconcile_own_file(*info, path) == OWN_KEPT_APART);
-    check_true(test, "own files: the other device's copy kept, not copied over", !copies_same(path));
-
-    own_file_t file = open_own_file(path, false);
-    check_true(test, "own files: the flash's copy kept apart is not written with the card's",
+    own_file_t file = open_own_file(path, FILE_TYPE_INTERCEPTS, false);
+    check_true(test, "own files: a distilled file opened with the card has no flash copy",
                file.primary >= 0 && file.mirror < 0);
     close_own_file(file);
 
-    bring_flash_copies_back();
+    check_true(test, "own files: intercepts written without the card, in the flash",
+               make_intercepts_without_card() && file_exists(flash_of(path)));
+    check_true(test, "own files: the card comes back, the distilled flash copy deleted",
+               info != nullptr && reconcile_own_file(*info, path) == OWN_FLASH_DELETED &&
+               !file_exists(flash_of(path)));
+}
+
+// The observations file made afresh, empty, under a write mark, on the medium in use
+static bool make_observations(const write_mark_t &mark, const bool withCard) {
+    const write_mark_t was = current_write_mark();
+
+    set_card_mounted(withCard);
     set_write_mark(mark);
+    const bool cleared = observationList.clear();
+    const uint32_t count = observationList.getObservationCount();
+    set_card_mounted(true);
+    set_write_mark(was);
+
+    return cleared && count == 0;
+}
+
+static void test_low_loss(self_test_t *test) {
+    const char *path = working_path(ASTRO_OBSERVATIONS);
+    const own_file_info_t *info = own_file(FILE_TYPE_OBSERVATIONS);
+    const write_mark_t mark = current_write_mark();
+    const size_t headerSize = ObservationsHeader::bufferLength;
+
+    // A voyage without the card: the flash's copy newer
+    check_true(test, "own files: observations on the card, and newer ones in the flash without it",
+               make_observations(mark, true) && make_observations({ mark.device, mark.boot + 5 }, false) &&
+               file_exists(path) && file_exists(flash_of(path)));
+    check_true(test, "own files: the card comes back, the flash's newer copy kept apart for the navigator",
+               info != nullptr && reconcile_own_file(*info, path) == OWN_TO_CHOOSE && own_choices_pending() == 1);
+
+    own_choice_info_t choice = {};
+    check_true(test, "own files: the choice shows the flash's and the card's boots",
+               own_choice_describe(0, &choice) && choice.cardUsable && choice.flash.boot == mark.boot + 5 &&
+               choice.card.boot == mark.boot);
+
+    own_file_t file = open_own_file(path, FILE_TYPE_OBSERVATIONS, false);
+    check_true(test, "own files: until chosen, the card's copy in use, the flash's not written",
+               file.primary >= 0 && file.mirror < 0);
+    close_own_file(file);
+
+    check_true(test, "own files: the flash's taken onto the card, and gone from the flash",
+               resolve_own_choice(0, OWN_TAKE_FLASH) && own_choices_pending() == 0 && !file_exists(flash_of(path)) &&
+               header_boot(path, headerSize) == mark.boot + 5);
+
+    // Cleared: gone from both
+    const bool newerAgain = make_observations({ mark.device, mark.boot + 9 }, false);
+    const bool toChoose = newerAgain && info != nullptr && reconcile_own_file(*info, path) == OWN_TO_CHOOSE;
+    check_true(test, "own files: cleared, gone from the card and the flash",
+               toChoose && resolve_own_choice(0, OWN_CLEAR) && !file_exists(path) && !file_exists(flash_of(path)));
+
+    // Of another device in the flash: the navigator chooses as well; the card's kept
+    const bool other = make_observations(mark, true) && make_observations({ OTHER_DEVICE, mark.boot }, false);
+    check_true(test, "own files: a flash copy of another device kept apart for the navigator",
+               other && info != nullptr && reconcile_own_file(*info, path) == OWN_TO_CHOOSE);
+    check_true(test, "own files: the card's kept, the flash's deleted",
+               resolve_own_choice(0, OWN_KEEP_CARD) && file_exists(path) && !file_exists(flash_of(path)) &&
+               header_boot(path, headerSize) == mark.boot);
+
+    // Older in the flash: nothing to choose, deleted
+    const bool older = make_observations({ mark.device, mark.boot - 1 }, false);
+    check_true(test, "own files: an older flash copy deleted, nothing to choose",
+               older && info != nullptr && reconcile_own_file(*info, path) == OWN_FLASH_DELETED &&
+               !file_exists(flash_of(path)) && own_choices_pending() == 0);
+
+    bring_flash_copies_back();
 }
 
 // Writes a file on the card alone: the flash copy removed first
@@ -176,18 +227,7 @@ static bool write_card_only(const char *path, const uint8_t *bytes, const size_t
     return written;
 }
 
-static off_t file_length(const char *path) {
-    const int fd = open(path, O_RDONLY);
-    const off_t length = fd >= 0 ? lseek(fd, 0, SEEK_END) : -1;
-
-    if (fd >= 0) {
-        close(fd);
-    }
-
-    return length;
-}
-
-// An observations file with no usable copy, as one from before a change of layout: on the card only, its header junk
+// An observations file with no usable header, as one from before a change of layout
 static void test_unrecoverable(self_test_t *test) {
     static const uint8_t JUNK[ObservationsHeader::bufferLength + 3 * ObservationRecord::bufferLength] = { 0x55, 0xAA };
     const char *path = working_path(ASTRO_OBSERVATIONS);
@@ -198,77 +238,193 @@ static void test_unrecoverable(self_test_t *test) {
     check_true(test, "own files: an observations file of junk written on the card",
                write_card_only(path, JUNK, sizeof(JUNK)));
 
-    test_note(test, "an observations file with no usable copy, on purpose: the ER1308 lines are expected");
-    check_near(test, "own files: the file check marks the file with no usable copy", check_own_copies(), 1, 0,
-               " copies");
+    test_note(test, "an observations file with no usable header, on purpose: the ER1308 lines are expected");
+    check_near(test, "own files: the file check marks the file not usable", check_own_copies(), 1, 0, " files");
 
     // Started over by its list after the check, before the repair: looked at again, it is not deleted
     const uint32_t count = observationList.getObservationCount();
-    check_true(test, "own files: the list starts the file over, empty", count == 0 && own_file_exists(path));
+    check_true(test, "own files: the list starts the file over, empty", count == 0 && file_exists(path));
     check_near(test, "own files: started over, nothing of the old file past the header", (double) file_length(path),
                ObservationsHeader::bufferLength, 0, " bytes");
     repair_own_copies(&repaired, &failed, &lost);
     check_true(test, "own files: written since the check, not deleted by the repair",
-               lost == 0 && failed == 0 && own_file_exists(path));
+               lost == 0 && failed == 0 && file_exists(path));
 
     // Left as it is: deleted, counted as lost, not as repaired
     write_card_only(path, JUNK, sizeof(JUNK));
-    check_near(test, "own files: junk again, marked again", check_own_copies(), 1, 0, " copies");
+    check_near(test, "own files: junk again, marked again", check_own_copies(), 1, 0, " files");
     repaired = 0;
     repair_own_copies(&repaired, &failed, &lost);
-    check_true(test, "own files: the file with no usable copy deleted, counted as lost",
-               lost == 1 && repaired == 0 && failed == 0 && !own_file_exists(path));
-    check_near(test, "own files: checked again, nothing marked", check_own_copies(), 0, 0, " copies");
+    check_true(test, "own files: the file with no usable header deleted, counted as lost",
+               lost == 1 && repaired == 0 && failed == 0 && !file_exists(path));
+    check_near(test, "own files: checked again, nothing marked", check_own_copies(), 0, 0, " files");
 }
 
-// Flips a byte of the header's line count in both copies, the file type left: a damaged header, not another layout
-static bool damage_both_headers(const char *path) {
-    char flashPath[DATA_PATH_LENGTH];
-    const bool named = flash_path_of(path, flashPath, sizeof(flashPath));
 
-    return named && flip_byte(path, 2) && flip_byte(flashPath, 2);
+// ************** The history
+
+// A result with two observations and one intercept, written to the history in use and spread to every other place
+static bool log_test_result(const double latitude) {
+    ResultLog &history = resultLogs[result_log_history()];
+    result_observation_t observation;
+    result_intercept_t intercept;
+    result_entry_t entry;
+
+    const bool opened = history.begin();
+
+    if (!opened) {
+        return false;
+    }
+
+    entry.fix.outcome = fix_result_t::CONVERGED;
+    entry.fix.position.latitude = latitude;
+    entry.firstObservation = history.observations.getCount();
+    entry.firstIntercept = history.intercepts.getCount();
+    entry.observationCount = 2;
+    entry.interceptCount = 1;
+    observation.number = 1;
+    intercept.location = TEST_INTERCEPTS[0];
+
+    const bool appended = history.observations.append(observation) && history.observations.append(observation) &&
+                          history.intercepts.append(intercept) && history.results.append(entry) &&
+                          history.commit();
+    const bool spread = appended && spread_result(history);
+    history.end();
+
+    return spread;
 }
 
-static bool result_files_gone() {
-    return !own_file_exists(working_path(ASTRO_RESULTS)) && !own_file_exists(working_path(ASTRO_RESULT_OBSERVATIONS)) &&
-           !own_file_exists(working_path(ASTRO_RESULT_INTERCEPTS));
+// The number of results at a place; 0 if none can be read
+static uint32_t results_at(const uint8_t place) {
+    ResultLog &log = resultLogs[place];
+    const bool present = log.exists();
+    const bool opened = present && log.begin();
+    const uint32_t count = opened ? log.results.getCount() : 0;
+
+    if (opened) {
+        log.end();
+    }
+
+    return count;
+}
+
+// The path of a result log file at a place
+static const char *history_path(const uint8_t place, const char *file) {
+    static char path[DATA_PATH_LENGTH];
+    const bool named = result_log_path(place, file, path, sizeof(path));
+
+    return named ? path : "";
+}
+
+// Every copy of the result log on the card the same as the first, file for file
+static bool card_copies_same() {
+    static const char *FILES[] = { FILE_NAME_RESULTS, FILE_NAME_RESULT_OBSERVATIONS, FILE_NAME_RESULT_INTERCEPTS };
+    char first[DATA_PATH_LENGTH];
+    bool same = true;
+
+    for (const char *file : FILES) {
+        for (uint8_t place = 1; place < RESULT_LOG_CARD_COPIES; place++) {
+            const bool named = result_log_path(0, file, first, sizeof(first));
+            same = same && named && files_same(first, history_path(place, file));
+        }
+    }
+
+    return same;
+}
+
+static void test_history(self_test_t *test) {
+    int repaired = 0;
+    int failed = 0;
+    int lost = 0;
+
+    check_true(test, "history: a result logged, on every copy on the card and as the last in the flash",
+               log_test_result(10) && results_at(0) == 1 && results_at(RESULT_LOG_CARD_COPIES - 1) == 1 &&
+               results_at(RESULT_LOG_LAST) == 1 && !resultLogs[RESULT_LOG_FLASH].exists());
+    check_true(test, "history: a second result; the flash still holds the last alone",
+               log_test_result(20) && results_at(0) == 2 && results_at(RESULT_LOG_LAST) == 1);
+    check_true(test, "history: the copies on the card the same", card_copies_same());
+
+    // A line damaged in one copy, another copy missing: both repaired from the others
+    test_note(test, "a result log copy damaged and another deleted, on purpose: the ER1313 lines are expected");
+    const bool damaged = flip_byte(history_path(1, FILE_NAME_RESULT_OBSERVATIONS), DAMAGED_OBSERVATION_BYTE);
+    const bool deleted = RESULT_LOG_CARD_COPIES > 2 && unlink(history_path(2, FILE_NAME_RESULTS)) == 0;
+    check_near(test, "history: the file check finds the damaged copy and the missing one", check_own_copies(),
+               damaged && deleted ? 2 : 0, 0, " copies");
+    repair_own_copies(&repaired, &failed, &lost);
+    check_true(test, "history: both repaired from the others, the copies the same again",
+               repaired == 2 && failed == 0 && lost == 0 && card_copies_same());
+    check_near(test, "history: checked again, nothing marked", check_own_copies(), 0, 0, " copies");
+
+    // Without the card: into the flash's history; added to the card's copies when it comes back, once
+    set_card_mounted(false);
+    const bool loggedWithout = log_test_result(30) && log_test_result(40);
+    set_card_mounted(true);
+    check_true(test, "history: two results without the card, in the flash's history",
+               loggedWithout && results_at(RESULT_LOG_FLASH) == 2 && results_at(0) == 2);
+
+    reconcile_own_files();
+    check_true(test, "history: the card comes back, the flash's results added to every copy, the flash's history gone",
+               results_at(0) == 4 && results_at(RESULT_LOG_CARD_COPIES - 1) == 4 &&
+               !resultLogs[RESULT_LOG_FLASH].exists() && card_copies_same());
+
+    reconcile_own_files();
+    check_true(test, "history: the last result in the flash, already the card's last, not added again",
+               results_at(0) == 4 && results_at(RESULT_LOG_LAST) == 1);
+
+    ResultLog &last = last_result_log();
+    check_true(test, "history: the plot reads the flash's last result", &last == &resultLogs[RESULT_LOG_LAST]);
+}
+
+// Flips a byte of the header's line count, the file type left: a damaged header, not another layout
+static bool damage_card_headers() {
+    bool damaged = true;
+
+    for (uint8_t place = 0; place < RESULT_LOG_CARD_COPIES; place++) {
+        damaged = damaged && flip_byte(history_path(place, FILE_NAME_RESULTS), 2);
+    }
+
+    return damaged;
 }
 
 // The result log: started over only as a whole, and only for another layout; a damaged header is left to the repair
 static void test_result_log_starts_over(self_test_t *test) {
     static const uint8_t OLD[ArchiveHeader::bufferLength + 2 * ResultRecord::bufferLength] = { 15, 0xAA };
-    static ArchiveFile<ResultRecord> results = ArchiveFile<ResultRecord>(ASTRO_RESULTS, FILE_TYPE_RESULTS);
-    const char *path = working_path(ASTRO_RESULTS);
+    ResultLog &history = resultLogs[0];
+    const char *path = history_path(0, FILE_NAME_RESULTS);
     int repaired = 0;
     int failed = 0;
     int lost = 0;
 
     // A results file of a retired type: the three files start over together, nothing left past the headers
-    const bool begun = resultLog.begin();
-    resultLog.end();
-    const bool written = begun && write_card_only(path, OLD, sizeof(OLD));
-    check_true(test, "own files: a results file of a retired type", written && results.toStartOver());
+    const bool written = write_card_only(path, OLD, sizeof(OLD));
+    check_true(test, "own files: a results file of a retired type", written && history.results.toStartOver());
     test_note(test, "a results file of a retired type, on purpose: the result log starts over");
-    const bool begunAgain = resultLog.begin();
-    const uint32_t count = resultLog.results.getCount();
-    resultLog.end();
-    check_true(test, "own files: the result log started over, empty", begunAgain && count == 0);
-    check_near(test, "own files: started over, nothing of the old file past the header", (double) file_length(path),
-               ArchiveHeader::bufferLength, 0, " bytes");
+    const bool begun = history.begin();
+    const uint32_t count = history.results.getCount();
+    history.end();
+    check_true(test, "own files: the result log started over, empty", begun && count == 0);
+    check_near(test, "own files: started over, nothing of the old file past the header",
+               (double) file_length(history_path(0, FILE_NAME_RESULTS)), ArchiveHeader::bufferLength, 0, " bytes");
 
-    // A header damaged in both copies, its type intact: not started over, refused and left to the file check
-    const bool damaged = damage_both_headers(path);
-    test_note(test, "a results header damaged on purpose: the ER0106, ER0377 and ER1308 lines are expected");
-    check_true(test, "own files: a damaged results header, not to start over", damaged && !results.toStartOver());
-    check_true(test, "own files: a damaged results header, refused", !results.open(false));
-    results.close();
+    // A header damaged in every copy on the card, its type intact: not started over, refused, left to the file check
+    remove_result_logs();
+    log_test_result(50);
+    const bool damaged = damage_card_headers();
+    test_note(test, "a results header damaged in every copy, on purpose: the ER0106, ER0377 and ER1314 lines are "
+              "expected");
+    check_true(test, "own files: a damaged results header, not to start over",
+               damaged && !history.results.toStartOver());
+    check_true(test, "own files: a damaged results header, refused", !history.begin());
 
-    // The file check marks it lost; the repair deletes the three files together
-    check_near(test, "own files: the damaged results file marked", check_own_copies(), 1, 0, " copies");
+    // The file check marks the history lost; the repair deletes every copy on the card
+    check_true(test, "own files: the history with no usable copy marked", check_own_copies() > 0);
     repair_own_copies(&repaired, &failed, &lost);
-    check_true(test, "own files: the result log's three files deleted together, counted as lost",
-               lost == 3 && failed == 0 && result_files_gone());
+    check_true(test, "own files: the history on the card deleted, counted as lost",
+               lost == 1 && failed == 0 && !file_exists(path) && !file_exists(history_path(1, FILE_NAME_RESULTS)));
 }
+
+
+// ************** Flash-only mode
 
 static void test_flash_only(self_test_t *test) {
     const copy_health_t cardBefore = copy_health(FILE_TYPE_STAR_CATALOGUE, 0);
@@ -291,9 +447,7 @@ static bool clear_test_own_files() {
     const bool observations = observationList.clear();
     const bool intercepts = interceptList.clear();
     const bool fixes = fixList.clear();
-    const bool results = unlink_own_file(working_path(ASTRO_RESULTS)) &&
-                         unlink_own_file(working_path(ASTRO_RESULT_OBSERVATIONS)) &&
-                         unlink_own_file(working_path(ASTRO_RESULT_INTERCEPTS));
+    const bool results = remove_result_logs();
 
     return observations && intercepts && fixes && results;
 }
@@ -308,12 +462,13 @@ void test_own_files(self_test_t *test) {
 
     check_true(test, "own files: the self test's own files from earlier runs removed", clear_test_own_files());
 
-    const char *path = working_path(ASTRO_INTERCEPTS);
-    test_both_media(test, path);
-    test_reconcile(test, path);
+    test_distilled(test);
     interceptList.clear();
+    test_low_loss(test);
     test_unrecoverable(test);
+    test_history(test);
     test_result_log_starts_over(test);
+    clear_test_own_files();
     use_self_test_files(false);
 
     test_flash_only(test);

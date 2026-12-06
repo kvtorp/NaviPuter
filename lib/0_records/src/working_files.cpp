@@ -351,12 +351,18 @@ static int open_one(const char *path, const bool create) {
     return create ? open(path, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
 }
 
-own_file_t open_own_file(const char *cardPath, const bool create) {
+bool kept_on_both_media(const uint8_t fileType) {
+    return file_storage(fileType) == STORAGE_HIGH_LOSS;
+}
+
+own_file_t open_own_file(const char *cardPath, const uint8_t fileType, const bool create) {
     char flashPath[DATA_PATH_LENGTH];
     own_file_t file;
 
+    // With the card, the flash only for a file kept on both media, and not while its flash copy waits for a choice
     const bool flashNamed = flash_path_of(cardPath, flashPath, sizeof(flashPath));
-    const bool flashUsed = flashNamed && !(cardMounted && flash_copy_kept_apart(cardPath));
+    const bool flashUsed = flashNamed &&
+                           (!cardMounted || (kept_on_both_media(fileType) && !flash_copy_kept_apart(cardPath)));
     const int card = cardMounted ? open_one(cardPath, create) : -1;
     const int flash = flashUsed ? open_one(flashPath, create) : -1;
 
@@ -391,7 +397,7 @@ bool own_file_exists(const char *cardPath) {
     return onCard || inFlash;
 }
 
-static bool first_byte_is(const char *path, const uint8_t fileType) {
+bool file_of_type(const char *path, const uint8_t fileType) {
     uint8_t first = 0;
     const int fd = open(path, O_RDONLY);
     const bool read = fd >= 0 && ::read(fd, &first, 1) == 1;
@@ -405,18 +411,18 @@ static bool first_byte_is(const char *path, const uint8_t fileType) {
 
 bool own_file_of_type(const char *cardPath, const uint8_t fileType) {
     char flashPath[DATA_PATH_LENGTH];
-    const bool onCard = cardMounted && first_byte_is(cardPath, fileType);
+    const bool onCard = cardMounted && file_of_type(cardPath, fileType);
     const bool flashUsed = !(cardMounted && flash_copy_kept_apart(cardPath));
     const bool inFlash = flashUsed && flash_path_of(cardPath, flashPath, sizeof(flashPath)) &&
-                         first_byte_is(flashPath, fileType);
+                         file_of_type(flashPath, fileType);
 
     return onCard || inFlash;
 }
 
-bool restart_own_file(own_file_t &file, const char *cardPath) {
+bool restart_own_file(own_file_t &file, const char *cardPath, const uint8_t fileType) {
     close_own_file(file);
     unlink_own_file(cardPath);
-    file = open_own_file(cardPath, true);
+    file = open_own_file(cardPath, fileType, true);
 
     return file.primary >= 0;
 }
@@ -437,4 +443,52 @@ bool unlink_own_file(const char *cardPath) {
     }
 
     return !own_file_exists(cardPath);
+}
+
+
+// ************** The result log's places
+
+// The folder of a place, such as "/sd/navi/history/2"
+static bool result_log_folder(const uint8_t place, char *path, const size_t size) {
+    const char *base = place < RESULT_LOG_CARD_COPIES ? (selfTestFiles ? SELF_TEST_FOLDER : "/sd/navi")
+                                                      : (selfTestFiles ? FLASH_SELF_TEST_FOLDER : "/flash/navi");
+    const int length = place < RESULT_LOG_CARD_COPIES
+                       ? snprintf(path, size, "%s/history/%u", base, (unsigned) place + 1)
+                       : snprintf(path, size, "%s/%s", base, place == RESULT_LOG_LAST ? "last" : "history");
+
+    return place < RESULT_LOG_PLACES && length >= 0 && (size_t) length < size;
+}
+
+bool result_log_path(const uint8_t place, const char *file, char *path, const size_t size) {
+    char history[DATA_PATH_LENGTH];
+    const bool folderNamed = result_log_folder(place, path, size);
+
+    // The card's copies are numbered folders in a folder of their own
+    const char *slash = folderNamed ? strrchr(path, '/') : nullptr;
+    const size_t parentLength = slash != nullptr ? (size_t) (slash - path) : 0;
+    const bool parentNamed = place < RESULT_LOG_CARD_COPIES && parentLength < sizeof(history);
+
+    if (parentNamed) {
+        memcpy(history, path, parentLength);
+        history[parentLength] = 0;
+    }
+
+    const bool foldersMade = folderNamed && (!parentNamed || make_folder(history)) && make_folder(path);
+    const size_t folderLength = foldersMade ? strlen(path) : 0;
+    const int length = foldersMade ? snprintf(path + folderLength, size - folderLength, "/%s", file) : -1;
+
+    if (length < 0 || (size_t) length >= size - folderLength) {
+        LOG_ERROR("ER0142", "No path for %s in place %u of the result log", file, (unsigned) place + 1);
+        return false;
+    }
+
+    return true;
+}
+
+bool result_log_reachable(const uint8_t place) {
+    return place >= RESULT_LOG_CARD_COPIES || cardMounted;
+}
+
+uint8_t result_log_history() {
+    return cardMounted ? 0 : RESULT_LOG_FLASH;
 }

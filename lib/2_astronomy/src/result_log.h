@@ -8,18 +8,15 @@
 #include <records.h>
 #include <fcntl.h>
 
-// Working files: the navigator's, or the self test's, see working_path in records.h
-static constexpr working_path_t ASTRO_RESULTS = { "/sd/navi/results.bin", "/sd/navi/test/results.bin" };
-static constexpr working_path_t ASTRO_RESULT_OBSERVATIONS = {
-    "/sd/navi/result-observations.bin", "/sd/navi/test/result-observations.bin" };
-static constexpr working_path_t ASTRO_RESULT_INTERCEPTS = {
-    "/sd/navi/result-intercepts.bin", "/sd/navi/test/result-intercepts.bin" };
-
-
 /*
- * The result log: an audit log of every calculation, never rewritten, kept when observations are cleared. Three
- * append-only files: the results, and for each result a copy of every observation in the list, and its pool
- * intercepts. A result points to its first observation and intercept, and holds how many there are.
+ * The result log: an audit log of every calculation, never rewritten, kept when observations are cleared: the history
+ * (info/file-hardening.md), a log of positions that may document a voyage. Three append-only files: the results, and
+ * for each result a copy of every observation in the list, and its pool intercepts. A result points to its first
+ * observation and intercept, and holds how many there are.
+ *
+ * It is kept at several places (result_log_path, records.h): on the card in as many copies as the masters, in the
+ * flash's history without the card, and the last result alone in the flash, for the plot. A result is written first
+ * to the history in use, and copied from there to the other places, its lines given their places there (law 3).
  */
 
 // One calculation
@@ -206,12 +203,23 @@ class ArchiveFile {
 public:
     typedef typename RECORD::entry_t entry_t;
 
-    ArchiveFile(const working_path_t &paths, const uint8_t fileType) : paths(paths), fileType(fileType) { }
+    // name: the file's name at every place
+    ArchiveFile(const char *name, const uint8_t fileType) : name(name), fileType(fileType) { }
 
-    // Whether the file must start over: there is none, or no copy is of this type, as one from before a change of
+    // The file at a place of the result log, its folder made; false if there is no path for it
+    bool setPlace(const uint8_t place) {
+        filePath[0] = 0;
+        return result_log_path(place, name, filePath, sizeof(filePath));
+    }
+
+    const char *path() const {
+        return filePath;
+    }
+
+    // Whether the file must start over: there is none, or it is not of this type, as one from before a change of
     // layout. A header damaged with its type intact is not: it is left to the file check and repair
     bool toStartOver() const {
-        return !own_file_exists(path()) || !own_file_of_type(path(), fileType);
+        return !file_exists(filePath) || !file_of_type(filePath, fileType);
     }
 
     /*
@@ -220,18 +228,22 @@ public:
      */
     bool open(const bool startOver) {
         state = RecordState::Corrupt;
-        file = open_own_file(path(), true);
 
-        if (file.primary < 0) {
-            LOG_ERROR("ER0376", "Could not open result log file %s", path());
+        // Made again: nothing of the old file is left past the new header
+        const bool removed = !startOver || !file_exists(filePath) || unlink(filePath) == 0;
+
+        if (!removed) {
+            LOG_ERROR("ER0398", "Result log file %s could not be started over", filePath);
             return false;
         }
 
-        const bool restarted = !startOver || restart_own_file(file, path());
+        // O_CREAT on a file that is there does not open it on the card: opened as it is, or made
+        file = own_file_t();
+        file.primary = file_exists(filePath) ? ::open(filePath, O_RDWR)
+                                             : ::open(filePath, O_RDWR | O_CREAT | O_EXCL, 0666);
 
-        if (!restarted) {
-            LOG_ERROR("ER0398", "Result log file %s could not be started over", path());
-            close();
+        if (file.primary < 0) {
+            LOG_ERROR("ER0376", "Could not open result log file %s", filePath);
             return false;
         }
 
@@ -294,14 +306,7 @@ public:
             return false;
         }
 
-        // The flash copy was written line by line with the card's; flushed here as the card's is
         const int syncedFile = fsync(file.primary);
-        const int syncedMirror = file.mirror >= 0 ? fsync(file.mirror) : 0;
-
-        if (syncedMirror != 0) {
-            LOG_ERROR("ER0397", "Result log file %s: the flash copy's lines could not be flushed", path());
-        }
-
 
         if (syncedFile != 0) {
             LOG_ERROR("ER0381", "Result log file %s lines could not be flushed", path());
@@ -345,39 +350,76 @@ public:
 
 private:
 
-    // In the set of working files in use
-    const char *path() const {
-        return working_path(paths);
-    }
-
-    const working_path_t paths;
+    const char *name;
     const uint8_t fileType;
+    char filePath[DATA_PATH_LENGTH] = {};
     ArchiveHeader header;
     RECORD record;
     RecordState state = RecordState::Empty;
-    own_file_t file;            // On the card and in the flash (open_own_file)
+    own_file_t file;            // The one file at its place: no mirror
     uint32_t count = 0;
 };
 
 
+// The result log at one of its places (result_log_path)
 class ResultLog {
 public:
+    explicit ResultLog(const uint8_t place) : place(place) { }
 
-    ArchiveFile<ResultRecord> results = ArchiveFile<ResultRecord>(ASTRO_RESULTS, FILE_TYPE_RESULTS);
+    ArchiveFile<ResultRecord> results = ArchiveFile<ResultRecord>(FILE_NAME_RESULTS, FILE_TYPE_RESULTS);
     ArchiveFile<ResultObservationRecord> observations =
-        ArchiveFile<ResultObservationRecord>(ASTRO_RESULT_OBSERVATIONS, FILE_TYPE_RESULT_OBSERVATIONS);
+        ArchiveFile<ResultObservationRecord>(FILE_NAME_RESULT_OBSERVATIONS, FILE_TYPE_RESULT_OBSERVATIONS);
     ArchiveFile<ResultInterceptRecord> intercepts =
-        ArchiveFile<ResultInterceptRecord>(ASTRO_RESULT_INTERCEPTS, FILE_TYPE_RESULT_INTERCEPTS);
+        ArchiveFile<ResultInterceptRecord>(FILE_NAME_RESULT_INTERCEPTS, FILE_TYPE_RESULT_INTERCEPTS);
 
-    // Opens all three files; false if any cannot be opened, and then none is left open
-    bool begin();
+    /*
+     * Opens all three files; false if any cannot be opened, and then none is left open. With startOver, or when one
+     * is missing or of another layout, the three are made again, empty
+     */
+    bool begin(bool startOver = false);
     void end();
 
     // Observations and intercepts first, then the results, so that a result never points past the lines it has
     bool commit();
+
+    // Whether its results file is there
+    bool exists();
+
+    // Deletes its three files; true if none is left
+    bool remove();
+
+    /*
+     * Adds result index of another log, both open, with its observations and intercepts, each line appended here and
+     * the result pointing to them here (law 3). Committed
+     */
+    bool copyResult(ResultLog &from, uint32_t index);
+
+    // Whether its last result is result index of another log, both open: the same fix from the same sights
+    bool lastIs(ResultLog &from, uint32_t index);
+
+    uint8_t getPlace() const {
+        return place;
+    }
+
+private:
+    const uint8_t place;
+
+    bool setPlaces();
 };
 
+// The result log at every place: the card's copies, the flash's history, and the last result in the flash
+extern ResultLog resultLogs[RESULT_LOG_PLACES];
 
-extern ResultLog resultLog;
+/*
+ * The last result of a log, open, written there first, copied to every other place in use: the card's other copies,
+ * and the flash's last result, made again with it alone. True if every copy was written
+ */
+bool spread_result(ResultLog &from);
+
+// The log to show the last result from: the flash's last result where it is there, else the history in use
+ResultLog &last_result_log();
+
+// The result log at every place in use deleted, of the navigator's or the self test's set: true if none is left
+bool remove_result_logs();
 
 #endif //NAVIPUTER_RESULT_LOG_H

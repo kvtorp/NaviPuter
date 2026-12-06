@@ -17,6 +17,7 @@
 #include <body_index.h>
 #include <system_store.h>
 #include <file_check.h>
+#include <device_ui.h>
 
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39
@@ -93,6 +94,27 @@ static bool mount_flash() {
     return true;
 }
 
+/*
+ * The low-loss files newer in the flash than on the card, as after a voyage without it: the navigator chooses what
+ * becomes of each before any is opened. Esc leaves them for the next startup
+ */
+static void choose_own_files() {
+    static OwnFileChoice choice;
+
+    if (own_choices_pending() == 0) {
+        return;
+    }
+
+    screen.restoreLayout();
+    keys.setRoot(&choice);
+    choice.open(&choice);
+
+    while (own_choices_pending() > 0 && !choice.postponed) {
+        M5Cardputer.update();
+        keys.update();
+    }
+}
+
 void setup() {
     auto cfg = M5.config();
     M5Cardputer.begin(cfg, true);
@@ -118,8 +140,11 @@ void setup() {
     set_card_mounted(cardMounted);
     system_store_begin();
 
-    // The device's own files: the newer copy, by its write mark, over the older, before any is opened
+    // The device's own files, before any is opened: the flash's copies seen to, by their storage class, and the
+    // navigator's choice where a low-loss file is newer in the flash
     reconcile_own_files();
+    screen.init(&canvas);
+    choose_own_files();
 
     LOG_STATUS("Starting init");
     setup_persistence();
@@ -127,7 +152,6 @@ void setup() {
     apply_log_destination();
     load_now();
     BodyIndex.initialise();
-    screen.init(&canvas);
     Page *root = getRootMenu();
     keys.setRoot(root);
     root->open(root);

@@ -1025,7 +1025,7 @@ static bool is_earlier(const timepoint_t &a, const timepoint_t &b) {
 }
 
 // Also finds the earliest observation: the observations need not have been entered in order
-static bool log_observations(const fix_result_t &result, timepoint_t *earliest) {
+static bool log_observations(ResultLog &log, const fix_result_t &result, timepoint_t *earliest) {
     const uint32_t observationCount = observationList.getObservationCount();
 
     for (uint32_t number = 0; number < observationCount; number++) {
@@ -1039,7 +1039,7 @@ static bool log_observations(const fix_result_t &result, timepoint_t *earliest) 
         const result_observation_t entry = describe_observation(number, &countingObservation, result);
         *earliest = number == 0 || is_earlier(entry.time, *earliest) ? entry.time : *earliest;
 
-        const bool appended = resultLog.observations.append(entry);
+        const bool appended = log.observations.append(entry);
 
         if (!appended) {
             return false;
@@ -1050,7 +1050,7 @@ static bool log_observations(const fix_result_t &result, timepoint_t *earliest) 
 }
 
 // The pool, compacted, at the final locations; none if the calculation stopped before the pool was made
-static bool log_intercepts(const fix_result_t &result) {
+static bool log_intercepts(ResultLog &log, const fix_result_t &result) {
     for (uint32_t i = 0; i < result.poolCount; i++) {
         result_intercept_t entry;
 
@@ -1059,7 +1059,7 @@ static bool log_intercepts(const fix_result_t &result) {
         entry.averaged = intercepts[i].selected;
         entry.location = intercepts[i].location;
 
-        const bool appended = resultLog.intercepts.append(entry);
+        const bool appended = log.intercepts.append(entry);
 
         if (!appended) {
             return false;
@@ -1069,58 +1069,68 @@ static bool log_intercepts(const fix_result_t &result) {
     return true;
 }
 
-static bool wrap_log_result(const fix_result_t &result) {
+static bool wrap_log_result(ResultLog &log, const fix_result_t &result) {
     result_entry_t entry;
 
     entry.fix = result;
-    entry.firstObservation = resultLog.observations.getCount();
-    entry.firstIntercept = resultLog.intercepts.getCount();
+    entry.firstObservation = log.observations.getCount();
+    entry.firstIntercept = log.intercepts.getCount();
 
-    const bool observationsLogged = log_observations(result, &entry.earliestObservation);
+    const bool observationsLogged = log_observations(log, result, &entry.earliestObservation);
 
     if (!observationsLogged) {
         return false;
     }
 
-    const bool interceptsLogged = log_intercepts(result);
+    const bool interceptsLogged = log_intercepts(log, result);
 
     if (!interceptsLogged) {
         return false;
     }
 
-    entry.observationCount = resultLog.observations.getCount() - entry.firstObservation;
-    entry.interceptCount = resultLog.intercepts.getCount() - entry.firstIntercept;
+    entry.observationCount = log.observations.getCount() - entry.firstObservation;
+    entry.interceptCount = log.intercepts.getCount() - entry.firstIntercept;
 
-    const bool resultAppended = resultLog.results.append(entry);
+    const bool resultAppended = log.results.append(entry);
 
     if (!resultAppended) {
         return false;
     }
 
-    const bool committed = resultLog.commit();
+    const bool committed = log.commit();
 
     if (!committed) {
         return false;
     }
 
     LOG_STATUS("Result %lu logged: %lu observations from %lu, %lu intercepts from %lu",
-               (unsigned long) (resultLog.results.getCount() - 1), (unsigned long) entry.observationCount,
+               (unsigned long) (log.results.getCount() - 1), (unsigned long) entry.observationCount,
                (unsigned long) entry.firstObservation, (unsigned long) entry.interceptCount,
                (unsigned long) entry.firstIntercept);
 
     return true;
 }
 
+// Into the history in use first, then from there to every other place of the result log
 static bool log_result(const fix_result_t &result) {
-    const bool opened = resultLog.begin();
+    ResultLog &history = resultLogs[result_log_history()];
+    const bool opened = history.begin();
 
     if (!opened) {
         LOG_ERROR("ER0460", "Result log could not be opened");
         return false;
     }
 
-    const bool logged = wrap_log_result(result);
-    resultLog.end();
+    const bool written = wrap_log_result(history, result);
+    const bool spread = written && spread_result(history);
+    history.end();
+
+    // Written to the history: logged, even if a copy could not be made, which the file check finds
+    const bool logged = written;
+
+    if (written && !spread) {
+        LOG_ERROR("ER0467", "Result logged, but not copied to every place of the result log");
+    }
 
     if (!logged) {
         LOG_ERROR("ER0461", "Result could not be logged");

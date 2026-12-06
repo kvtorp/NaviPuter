@@ -64,8 +64,9 @@ file_repair_counts_t repair_files();
 
 
 /*
- * The device's own files, on the card and in the flash (own_files.cpp): the persistence record, the working files and
- * the result log
+ * The device's own files, by their storage class (own_files.cpp, info/file-hardening.md): the persistence record and
+ * the working lists in one copy, on the card, or in the flash without it; the result log on the card in copies, and in
+ * the flash its last result, and what was written without the card
  */
 typedef struct own_file_info_t {
     const char *label;
@@ -79,29 +80,56 @@ typedef struct own_file_info_t {
 const own_file_info_t *own_file(uint8_t fileType);
 
 typedef enum {
-    OWN_NOTHING,            // No copy to compare, or flash-only mode
-    OWN_SAME,               // The same mark on both
-    OWN_CARD_REFRESHED,     // The flash's was the newer
-    OWN_FLASH_REFRESHED,    // The card's was the newer, or the flash had none
-    OWN_KEPT_APART,         // Written by another device: both kept, the flash's apart, until the navigator chooses
+    OWN_NOTHING,            // No flash copy, or flash-only mode
+    OWN_FLASH_DELETED,      // The flash's copy, left from a time without the card, deleted
+    OWN_TO_CHOOSE,          // A low-loss file newer in the flash: kept apart until the navigator chooses
     OWN_FAILED
 } own_reconcile_t;
 
-// When the card mounts: the two copies of one own file compared by their write marks, the newer copied over the older
+// When the card mounts: the flash's copy of a file kept in one copy, deleted, or kept apart for the navigator's choice
 own_reconcile_t reconcile_own_file(const own_file_info_t &info, const char *cardPath);
 
-// Every own file, in the set in use; at startup, after the system store has set the write mark
+/*
+ * Every own file, in the set in use; at startup, after the system store has set the write mark, before any is opened:
+ * the flash's copies seen to, the flash's body index deleted, and the results in the flash added to the card's history
+ */
 void reconcile_own_files();
 
-// Both copies of every own file read through; those not sound are marked, and a file with no usable copy at all is
-// marked to be deleted. Returns how many are marked
+/*
+ * The navigator's choice, at startup, for each low-loss file whose flash copy is newer than the card's, as after a
+ * voyage without the card: keep the card's, take the flash's, or clear both. Until chosen, the card's is used and the
+ * flash's kept apart
+ */
+typedef enum {
+    OWN_KEEP_CARD,
+    OWN_TAKE_FLASH,
+    OWN_CLEAR
+} own_choice_t;
+
+typedef struct own_choice_info_t {
+    const char *label;
+    bool cardUsable;        // The card's copy has a sound header; its mark is then card
+    write_mark_t card;
+    write_mark_t flash;
+} own_choice_info_t;
+
+uint8_t own_choices_pending();
+
+// The n-th choice waiting, from 0; false if there is none
+bool own_choice_describe(uint8_t n, own_choice_info_t *choice);
+
+// Carries out the navigator's choice for the n-th: the flash's copy is gone afterwards. False if it could not be done
+bool resolve_own_choice(uint8_t n, own_choice_t choice);
+
+// Every own file read through, every copy of the result log; those not sound are marked, and a file with no usable
+// copy is marked to be deleted. Returns how many are marked
 int check_own_copies();
 
 bool own_copies_marked();
 
-// The marked copies repaired from the other medium's, line by line, counted into repaired and failed; and the files
-// with no usable copy, looked at again, deleted to start over when next written, the result log's three together,
-// counted into startedOver
+// The result log's marked copies on the card repaired from the soundest, line by line, counted into repaired and
+// failed; and the files with no usable copy, looked at again, deleted to start over when next written, the result
+// log's three together, counted into startedOver
 void repair_own_copies(int *repaired, int *failed, int *startedOver);
 
 #endif //NAVIPUTER_FILE_CHECK_H

@@ -8,6 +8,7 @@
 #include <log_destination.h>
 #include <persistence.h>
 #include <system_store.h>
+#include <file_check.h>
 
 /*
  * Device > Maintenance: the vitals, where the log goes, and the years of the planets kept in the flash
@@ -89,6 +90,61 @@ static void set_years(char *text, const size_t size, const uint8_t copy) {
     solarSystemEphemeris.span(copy, &start, &days);
 
     format_years(text, size, start, days);
+}
+
+
+// ************** The navigator's choice of own files, at startup
+
+void OwnFileChoice::draw() {
+    own_choice_info_t choice = {};
+    const bool described = own_choice_describe(0, &choice);
+
+    if (!described) {
+        return;
+    }
+
+    const bool otherDevice = choice.cardUsable && choice.card.device != choice.flash.device;
+
+    screen.clearScreen();
+    screen.printf("%s\n", choice.label);
+    screen.printf("Newer in flash: b%lu\n", (unsigned long) choice.flash.boot);
+
+    if (!choice.cardUsable || otherDevice) {
+        screen.println(choice.cardUsable ? "Card: another device" : "Card: none usable");
+    } else {
+        screen.printf("Card: b%lu\n", (unsigned long) choice.card.boot);
+    }
+
+    screen.println("1 Keep the card's");
+    screen.println("2 Take the flash's");
+    screen.print("3 Clear both");
+    screen.update();
+}
+
+void OwnFileChoice::enter() {
+    postponed = false;
+    draw();
+}
+
+bool OwnFileChoice::notifyCharacter(const char c) {
+    const bool chosen = c >= '1' && c <= '3';
+
+    if (!chosen) {
+        return false;
+    }
+
+    const own_choice_t choice = c == '1' ? OWN_KEEP_CARD : c == '2' ? OWN_TAKE_FLASH : OWN_CLEAR;
+    const bool resolved = resolve_own_choice(0, choice);
+
+    // Not carried out: left for the next startup, as with Esc, rather than asked again and again
+    postponed = !resolved;
+    draw();
+    return false;
+}
+
+void OwnFileChoice::notifyEsc() {
+    LOG_STATUS("Own files: the navigator's choices left for the next startup");
+    postponed = true;
 }
 
 

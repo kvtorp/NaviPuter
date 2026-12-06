@@ -106,16 +106,9 @@ static uint32_t choose_bodies(const timepoint_t &time, const Vector3D &location,
     return count;
 }
 
-// Both copies, the card's and the flash's: a flash copy left behind would be read as the file
-static bool remove_working_file(const working_path_t &path) {
-    return unlink_own_file(working_path(path));
-}
-
-// Every working file of the self test's set gone, so that each scenario starts empty
+// Every working file of the self test's set gone, the result log at every place, so that each scenario starts empty
 static bool clear_working_files() {
-    return observationList.clear() && interceptList.clear() && fixList.clear() &&
-           remove_working_file(ASTRO_RESULTS) && remove_working_file(ASTRO_RESULT_OBSERVATIONS) &&
-           remove_working_file(ASTRO_RESULT_INTERCEPTS);
+    return observationList.clear() && interceptList.clear() && fixList.clear() && remove_result_logs();
 }
 
 // The sight of a body as read from the observer's place at the time, reduced and stored as the wizard does
@@ -151,6 +144,7 @@ static bool add_sight(const uint8_t body, const timepoint_t &time, const Vector3
 
 // The latest result in the result log, as the plot reads it
 static bool read_last_result(result_entry_t *entry) {
+    ResultLog &resultLog = resultLogs[result_log_history()];
     const bool opened = resultLog.begin();
 
     if (!opened) {

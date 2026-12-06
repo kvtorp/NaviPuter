@@ -49,7 +49,10 @@ static log_writer_t writer_of(const log_destination_t destination) {
 }
 
 static bool open_log_file() {
-    logFile = card_mounted() ? open(LOG_FILE, O_WRONLY | O_CREAT | O_APPEND, 0666) : -1;
+    // O_CREAT on a file that is there does not open it on the card: appended to as it is, or made
+    const bool present = card_mounted() && file_exists(LOG_FILE);
+    logFile = present ? open(LOG_FILE, O_WRONLY | O_APPEND)
+                      : card_mounted() ? open(LOG_FILE, O_WRONLY | O_CREAT | O_EXCL, 0666) : -1;
 
     return logFile >= 0;
 }

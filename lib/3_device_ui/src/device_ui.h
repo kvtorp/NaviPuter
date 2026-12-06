@@ -110,6 +110,30 @@ private:
 };
 
 
+/*
+ * At startup, before any file is opened: for each low-loss file whose flash copy is newer than the card's, as after a
+ * voyage without the card, 1 keeps the card's, 2 takes the flash's, 3 clears both (own_choices_pending, file_check.h).
+ * Esc leaves them all for the next startup, the card's in use until then
+ */
+class OwnFileChoice : public Page {
+public:
+    OwnFileChoice() : Page("Own files") { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEsc() override;
+
+    // Esc pressed: the choices wait for the next startup
+    bool postponed = false;
+
+protected:
+    void enter() override;
+
+private:
+    void draw();
+};
+
+
 // ************** Maintenance
 
 /*

@@ -169,7 +169,12 @@ void PlotResult::notifyAnyKey() {
     leave();
 }
 
+// The log the result is plotted from: the flash's last result where it is there (last_result_log)
+static ResultLog *plotted = nullptr;
+
 const char *PlotResult::wrapPlot() {
+    plotted = &last_result_log();
+    ResultLog &resultLog = *plotted;
     const bool opened = resultLog.begin();
 
     if (!opened) {
@@ -300,7 +305,7 @@ const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t cent
 
     for (uint32_t i = 0; i < result.interceptCount; i++) {
         result_intercept_t intercept;
-        const bool fetched = resultLog.intercepts.get(result.firstIntercept + i, &intercept);
+        const bool fetched = plotted->intercepts.get(result.firstIntercept + i, &intercept);
 
         if (!fetched) {
             LOG_ERROR("ER0526", "Intercept %lu of the result could not be read for plotting", (unsigned long) i);
@@ -369,7 +374,7 @@ const char *PlotResult::readSelected() {
         return nullptr;
     }
 
-    const bool fetched = resultLog.observations.get(result.firstObservation + (uint32_t) selected,
+    const bool fetched = plotted->observations.get(result.firstObservation + (uint32_t) selected,
                                                     &selectedObservation);
 
     if (!fetched) {
