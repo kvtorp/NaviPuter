@@ -6,7 +6,7 @@
 
 void CalculateIntercepts::enter() {
     screen.clearScreen();
-    screen.canvas->println("Calculating...");
+    screen.println("Calculating...");
     screen.update();
 
     wrapCalculate();

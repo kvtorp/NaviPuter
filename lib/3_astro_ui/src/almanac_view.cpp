@@ -15,7 +15,7 @@ void AlmanacView::setBody(const uint8_t b) {
 
 void AlmanacView::enter() {
     screen.clearScreen();
-    screen.canvas->println("Almanac");
+    screen.println("Almanac");
 
     computeBody();
 
@@ -34,13 +34,13 @@ void AlmanacView::computeBody() {
 
     if (almanac.state == almanac_t::ERROR) {
         LOG_ERROR("ER0501", "Error calculating position");
-        screen.canvas->println("Error calculating position");
+        screen.println("Error calculating position");
         return;
     }
 
     if (almanac.state != almanac_t::COMPLETE) {
         LOG_ERROR("ER0502", "State machine stuck");
-        screen.canvas->println("State machine stuck");
+        screen.println("State machine stuck");
         return;
     }
 
@@ -55,10 +55,10 @@ void AlmanacView::computeBody() {
     format_hms(rightAscension, sizeof(rightAscension), hours);
     format_dms(declination, sizeof(declination), degrees);
 
-    screen.canvas->println(starNames.getName(body).buffer);
-    screen.canvas->printf("RA  %s\n", rightAscension);
+    screen.println(starNames.getName(body).buffer);
+    screen.printf("RA  %s\n", rightAscension);
     // The last line of the screen ends without a newline, which would scroll it
-    screen.canvas->printf("Dec %s", declination);
+    screen.printf("Dec %s", declination);
 
     const position_p origin = Persistence.getOrigin();
 
@@ -73,14 +73,14 @@ void AlmanacView::computeBody() {
 
     if (!horizonFound) {
         LOG_ERROR("ER0532", "Azimuth and altitude could not be calculated at the origin");
-        screen.canvas->print("\nNo Az/Alt at origin");
+        screen.print("\nNo Az/Alt at origin");
         return;
     }
 
     serial_dump_horizon(horizon);
 
     if (!horizon.observable) {
-        screen.canvas->print("\nNot observable,\nbelow the horizon");
+        screen.print("\nNot observable,\nbelow the horizon");
         return;
     }
 
@@ -96,6 +96,6 @@ void AlmanacView::computeBody() {
     char altitude[24];
     format_dms(altitude, sizeof(altitude), rad2deg(horizon.sextantAltitude));
 
-    screen.canvas->printf("\nAz  %s\n", azimuth);
-    screen.canvas->printf("Alt %s", altitude);
+    screen.printf("\nAz  %s\n", azimuth);
+    screen.printf("Alt %s", altitude);
 }

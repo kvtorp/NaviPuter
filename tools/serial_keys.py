@@ -11,7 +11,11 @@ screen), {E} Enter, {X} Esc, {T} Tab, {D} Del, {W} a second's wait. STOP is a li
 as it comes. Prints STOP SEEN or TIMEOUT.
 
 Examples, from any screen, Device > Health: the health screen, {O}{W}{E}{W}41{W}1, its pages turned with . and ;; the
-self test, {O}{W}{E}{W}41{W}2 and SELFTEST DONE; the file check, {O}{W}{E}{W}41{W}3 and "File check done". Uses pyserial, which PlatformIO's Python has.
+self test, {O}{W}{E}{W}41{W}2 and SELFTEST DONE; the file check, {O}{W}{E}{W}41{W}3 and "File check done". Device >
+Maintenance: the vitals, {O}{W}{E}{W}42{W}1 and "Vitals:"; the logging destination, {O}{W}{E}{W}42{W}2 then 1, 2 or 3;
+the flash span, {O}{W}{E}{W}42{W}3{W}2026{E}{W}2027{E}{W}{E} and "Flash span: built". Every screen shown is in the log
+as well, a line "SCREEN | ..." for each of its lines. The log goes where Logging says: on SD, Serial is silent after
+"Persistence setup", and keys still work. Uses pyserial, which PlatformIO's Python has.
 """
 
 import argparse, sys, time

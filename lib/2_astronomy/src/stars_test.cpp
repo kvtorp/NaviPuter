@@ -63,6 +63,37 @@ static constexpr double ALMANAC_TOLERANCE = 0.1;
 almanac_t testAlmanac;
 observation_t testObservation;
 
+/*
+ * Julian day numbers and dates, both ways: the span of the flash's planets is chosen in years and kept in day
+ * numbers. That of 2026-01-01 is 2461042, where NaviMeris starts the flash set of 2026; leap days, and the century
+ * years that are and are not leap years, come back as they went in
+ */
+static void test_calendar(self_test_t *test) {
+    check_near(test, "the Julian day number of 2026-01-01, beginning at its noon", julian_day_number(2026, 1, 1),
+               2461042, 0, "");
+
+    static const uint32_t DATES[][3] = {
+        { 2026, 1, 1 }, { 2025, 12, 31 }, { 2000, 2, 29 }, { 2000, 3, 1 }, { 1900, 2, 28 }, { 1900, 3, 1 },
+        { 2024, 2, 29 }, { 2100, 12, 31 }, { 2035, 6, 15 },
+    };
+    uint32_t wrong = 0;
+
+    for (const auto &date : DATES) {
+        uint32_t year = 0;
+        uint32_t month = 0;
+        uint32_t day = 0;
+        calendar_date_of(julian_day_number(date[0], date[1], date[2]), &year, &month, &day);
+        wrong += year == date[0] && month == date[1] && day == date[2] ? 0 : 1;
+    }
+
+    check_near(test, "dates to Julian days and back, leap days and century years among them", wrong, 0, 0,
+               " dates wrong");
+    check_near(test, "the days of 2000, a leap year", julian_day_number(2001, 1, 1) - julian_day_number(2000, 1, 1), 366, 0,
+               " days");
+    check_near(test, "the days of 2100, not one", julian_day_number(2101, 1, 1) - julian_day_number(2100, 1, 1), 365, 0,
+               " days");
+}
+
 void test_almanac(self_test_t *test) {
     char name[64];
 
@@ -88,6 +119,8 @@ void test_almanac(self_test_t *test) {
         const double separation = test_separation(testAlmanac.step9.directionIcrs, expected) / ARCSECONDS_TO_RADIANS;
         check_near(test, name, separation, 0, ALMANAC_TOLERANCE, "\"");
     }
+
+    test_calendar(test);
 }
 
 
@@ -1033,6 +1066,57 @@ static void wrap_test_file_repair(self_test_t *test) {
     check_true(test, "the flash planet record repaired from the card's span, rebased: the copy as made", flashSame);
 }
 
+// The flash set's planets given another span, as the navigator chooses one: days RESPAN_FIRST_DAY on of the card's
+static constexpr uint16_t RESPAN_FIRST_DAY = 2;
+static constexpr uint16_t RESPAN_DAYS = 12;
+static const char *RESPAN_EXPECTED = "/sd/navi/test/respan-solar.bin";
+
+/*
+ * Rebuilds the flash test copy of the planets with a span of its own, and compares it byte for byte with a file the
+ * self test makes of the same days from the card's copy: every record rebased. The header copy follows, the file check
+ * finds nothing, and the health counts are as before: a span rebuilt is not damage
+ */
+static void test_respan(self_test_t *test) {
+    char path[DATA_PATH_LENGTH];
+    char cardPath[DATA_PATH_LENGTH];
+    const uint8_t flash = DATA_SET_SD_COPIES;
+
+    uint32_t cardStart = 0;
+    uint32_t cardDays = 0;
+    const bool cardSpanned = solarSystemEphemeris.span(0, &cardStart, &cardDays);
+    const bool expectedMade = cardSpanned && data_copy_path(0, FILE_NAME_SOLAR_EPHEMERIS, cardPath, sizeof(cardPath))
+                              && make_planet_file(cardPath, RESPAN_EXPECTED, RESPAN_FIRST_DAY, RESPAN_DAYS);
+
+    if (!check_true(test, "flash span: the file to compare with made from the card's copy", expectedMade)) {
+        return;
+    }
+
+    const copy_health_t before = copy_health(FILE_TYPE_SOLAR_EPHEMERIS, flash);
+    const bool rebuilt = solarSystemEphemeris.respan(flash, cardStart + RESPAN_FIRST_DAY, RESPAN_DAYS);
+    check_true(test, "flash span: the flash copy rebuilt with days of its own, every record sound", rebuilt);
+
+    uint32_t start = 0;
+    uint32_t days = 0;
+    const bool spanned = solarSystemEphemeris.span(flash, &start, &days);
+    check_true(test, "flash span: the flash set's span the one chosen",
+               spanned && start == cardStart + RESPAN_FIRST_DAY && days == RESPAN_DAYS);
+
+    const bool same = data_copy_path(flash, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path)) &&
+                      files_same(path, RESPAN_EXPECTED);
+    check_true(test, "flash span: the flash copy the same as made from the card's, every record rebased", same);
+
+    const copy_health_t &after = copy_health(FILE_TYPE_SOLAR_EPHEMERIS, flash);
+    check_true(test, "flash span: the health counts of the flash copy as before, nothing marked",
+               after.recordsRepaired == before.recordsRepaired && after.repairsFailed == before.repairsFailed &&
+               !after.damaged);
+
+    const file_check_counts_t checked = check_data_files();
+    check_near(test, "flash span: the file check finds every copy and header copy whole, the header copy the new "
+               "span", checked.copiesBad, 0, 0, " copies");
+
+    unlink(RESPAN_EXPECTED);
+}
+
 void test_file_repair(self_test_t *test) {
     if (!check_true(test, "a copy on the card to repair from, and one in flash",
                     DATA_SET_SD_COPIES >= 2 && DATA_SET_FLASH_COPIES >= 1)) {
@@ -1043,6 +1127,7 @@ void test_file_repair(self_test_t *test) {
 
     if (check_true(test, "the repair test's copies made from the navigator's data files", made)) {
         wrap_test_file_repair(test);
+        test_respan(test);
     }
 
     use_test_data_copies(false);

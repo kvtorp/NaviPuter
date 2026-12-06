@@ -26,7 +26,7 @@ void DestinationPointWizard::done() {
 
 
 void CourseWizard::printQuestion() {
-    screen.canvas->println("Enter Course");
+    screen.println("Enter Course");
 }
 
 
@@ -39,7 +39,7 @@ void CourseWizard::done() {
 
 
 void DistanceWizard::printQuestion() {
-    screen.canvas->println("Enter Distance");
+    screen.println("Enter Distance");
 }
 
 
@@ -52,7 +52,7 @@ void DistanceWizard::done() {
 
 
 void SpeedWizard::printQuestion() {
-    screen.canvas->println("Enter Speed, knots");
+    screen.println("Enter Speed, knots");
 }
 
 
@@ -65,8 +65,8 @@ void SpeedWizard::done() {
 
 
 void DurationWizard::printQuestion() {
-    screen.canvas->println("Enter Duration");
-    screen.canvas->println("hours, such as 2.5");
+    screen.println("Enter Duration");
+    screen.println("hours, such as 2.5");
 }
 
 

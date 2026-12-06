@@ -1,11 +1,13 @@
 //
-// Serial logging for status and error messages
+// Logging of status and error messages, to Serial, the card, or nowhere
 //
 
 #ifndef NAVIPUTER_LOGGING_H
 #define NAVIPUTER_LOGGING_H
 
 #include <Arduino.h>
+#include <stdarg.h>
+#include <stdio.h>
 
 /*
  * LOG_STATUS: what the device is doing, on the positive branch. Gives the context leading up to an error.
@@ -33,26 +35,72 @@
 
 /*
  * LOG_ENABLED 0 silences both macros: the call is compiled out, formatting included, but the arguments are still
- * checked. For measuring what logging costs; logging to serial or SD, as chosen by the user, is a later task.
+ * checked. For measuring what logging costs.
  */
 #ifndef LOG_ENABLED
 #define LOG_ENABLED 1
 #endif
 
-#define LOG_STATUS(format, ...)                                                            \
-    do {                                                                                   \
-        if (LOG_ENABLED) {                                                                 \
-            Serial.printf("STATUS " format "\n", ##__VA_ARGS__);                           \
-        }                                                                                  \
+/*
+ * Where the log goes, the navigator's choice (Device > Maintenance > Logging): a writer that takes each piece of text
+ * as it is formatted, a line or part of one. nullptr is no log at all. Until the choice is read at startup, and when
+ * the card it names is not there: Serial in a debug build, nothing in a release (log_destination.h)
+ */
+typedef void (*log_writer_t)(const char *text, size_t length);
+
+inline void log_to_serial(const char *text, size_t) {
+    Serial.print(text);
+}
+
+inline log_writer_t &log_writer() {
+#ifdef NAVIPUTER_RELEASE
+    static log_writer_t writer = nullptr;
+#else
+    static log_writer_t writer = log_to_serial;
+#endif
+    return writer;
+}
+
+// The longest piece of text written at once; a longer one is cut there
+constexpr size_t LOG_PIECE_LENGTH = 320;
+
+// Every line of the log, the macros' and the self test's and the dumps', goes through here
+inline void log_text(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
+inline void log_text(const char *format, ...) {
+    const log_writer_t writer = log_writer();
+
+    if (writer == nullptr) {
+        return;
+    }
+
+    char text[LOG_PIECE_LENGTH];
+    va_list arguments;
+    va_start(arguments, format);
+    const int length = vsnprintf(text, sizeof(text), format, arguments);
+    va_end(arguments);
+
+    if (length <= 0) {
+        return;
+    }
+
+    writer(text, (size_t) length < sizeof(text) ? (size_t) length : sizeof(text) - 1);
+}
+
+#define LOG_STATUS(format, ...)                                                        \
+    do {                                                                               \
+        if (LOG_ENABLED) {                                                             \
+            log_text("STATUS " format "\n", ##__VA_ARGS__);                          \
+        }                                                                              \
     } while (0)
 
-#define LOG_ERROR(code, format, ...)                                                       \
-    do {                                                                                   \
-        static_assert(sizeof(code) == 7 && (code)[0] == 'E' && (code)[1] == 'R',           \
-                      "Error codes are ER followed by four digits");                       \
-        if (LOG_ENABLED) {                                                                 \
-            Serial.printf(code " " format "\n", ##__VA_ARGS__);                            \
-        }                                                                                  \
+#define LOG_ERROR(code, format, ...)                                                   \
+    do {                                                                               \
+        static_assert(sizeof(code) == 7 && (code)[0] == 'E' && (code)[1] == 'R',       \
+                      "Error codes are ER followed by four digits");                   \
+        if (LOG_ENABLED) {                                                             \
+            log_text(code " " format "\n", ##__VA_ARGS__);                           \
+        }                                                                              \
     } while (0)
 
 #endif //NAVIPUTER_LOGGING_H

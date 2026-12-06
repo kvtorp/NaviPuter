@@ -138,6 +138,11 @@ private:
 constexpr double PIXEL_ASPECT = 0.1101 / 0.1038;
 
 
+/*
+ * The display. Text goes through print, println and printf, which write on the canvas and keep a copy of it: update()
+ * sends that copy to the log, a line "SCREEN | ..." for each line shown, so that the log tells what the screen showed.
+ * The canvas itself is for drawing.
+ */
 class Screen {
 public:
     M5Canvas *canvas = nullptr;
@@ -145,6 +150,12 @@ public:
 
     // Allocates the canvas, once: the size of the whole display
     void init(M5Canvas *c);
+
+    void print(const char *text);
+    void print(char c);
+    void print(uint32_t number);
+    void println(const char *text = "");
+    void printf(const char *format, ...) __attribute__((format(printf, 2, 3)));
 
     void printPosition(const position_coords &position);
 
@@ -168,6 +179,13 @@ public:
 
 private:
     void drawFrame();
+
+    // The text written since the screen was last shown, for the log
+    char shown[MESSAGE_LENGTH * 2] = {};
+    size_t shownLength = 0;
+
+    void keep(const char *text);
+    void logShown();
 };
 
 

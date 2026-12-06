@@ -5,14 +5,14 @@
 // The values a calculation could not do without, a line each
 static void print_missing(const bool missing, const char *line) {
     if (missing) {
-        screen.canvas->println(line);
+        screen.println(line);
     }
 }
 
 
 static void print_not_saved(const bool saved) {
     if (!saved) {
-        screen.canvas->println("Not saved");
+        screen.println("Not saved");
     }
 }
 
@@ -38,16 +38,16 @@ void LoxoDistanceCalculation::enter() {
         return;
     }
 
-    screen.canvas->printf("Course: %.1f°\n", result.course);
-    screen.canvas->printf("Distance: %.1f nm\n", result.distance);
+    screen.printf("Course: %.1f°\n", result.course);
+    screen.printf("Distance: %.1f nm\n", result.distance);
 
     if (result.durationCalculated) {
-        screen.canvas->print("Time: ");
+        screen.print("Time: ");
         print_duration(result.duration);
     }
 
     if (result.speedCalculated) {
-        screen.canvas->printf("Speed: %.1f kn\n", result.speed);
+        screen.printf("Speed: %.1f kn\n", result.speed);
     }
 
     print_not_saved(result.saved);
@@ -70,7 +70,7 @@ void LoxoDestinationCalculation::enter() {
         return;
     }
 
-    screen.canvas->println("Destination:");
+    screen.println("Destination:");
     screen.printPosition(result.destination);
     print_not_saved(result.saved);
     screen.update();
@@ -91,26 +91,26 @@ void CourseOffsetCalculation::enter() {
     }
 
     if (result.within) {
-        screen.canvas->println("ALREADY WITHIN");
-        screen.canvas->printf("%.1f nm of Destination\n", offset->distance.value);
-        screen.canvas->printf("Distance %.1f nm\n", result.toDestination.distance);
-        screen.canvas->println("No course set");
+        screen.println("ALREADY WITHIN");
+        screen.printf("%.1f nm of Destination\n", offset->distance.value);
+        screen.printf("Distance %.1f nm\n", result.toDestination.distance);
+        screen.println("No course set");
         print_not_saved(result.saved);
         screen.update();
         return;
     }
 
-    screen.canvas->printf("Base course: %.1f°\n", result.toDestination.course);
-    screen.canvas->printf("Course offset: %.1f°\n", result.offset);
-    screen.canvas->printf("New course: %.1f°\n", result.course);
+    screen.printf("Base course: %.1f°\n", result.toDestination.course);
+    screen.printf("Course offset: %.1f°\n", result.offset);
+    screen.printf("New course: %.1f°\n", result.course);
     print_not_saved(result.saved);
     screen.update();
 }
 
 
 void OffsetDistanceWizard::printQuestion() {
-    screen.canvas->println("Enter Distance to");
-    screen.canvas->println("pass Destination by");
+    screen.println("Enter Distance to");
+    screen.println("pass Destination by");
 }
 
 
@@ -124,9 +124,9 @@ void OffsetDistanceWizard::done() {
 
 void OffsetDirectionWizard::enter() {
     screen.clearScreen();
-    screen.canvas->println("Choose side");
-    screen.canvas->println("0: Pass by Starboard");
-    screen.canvas->println("1: Pass by Port");
+    screen.println("Choose side");
+    screen.println("0: Pass by Starboard");
+    screen.println("1: Pass by Port");
     screen.update();
 }
 

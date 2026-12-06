@@ -1,0 +1,324 @@
+#include "device_ui.h"
+#include <M5Cardputer.h>
+#include <SD.h>
+#include <LittleFS.h>
+#include <sys/stat.h>
+#include <ephemeris_files.h>
+#include <stars_calc.h>
+#include <log_destination.h>
+#include <persistence.h>
+#include <system_store.h>
+
+/*
+ * Device > Maintenance: the vitals, where the log goes, and the years of the planets kept in the flash
+ * (info/file-hardening.md)
+ */
+
+// The first of the card's copies, whose set the card's span is of, and the flash's copy
+static constexpr uint8_t CARD_COPY = 0;
+static constexpr uint8_t FLASH_COPY = DATA_SET_SD_COPIES;
+
+// LittleFS gives a file whole blocks
+static constexpr uint32_t FLASH_BLOCK = 4096;
+
+// Kept free of the planets: the device's own files grow in the flash as well as on the card
+static constexpr uint32_t FLASH_RESERVE = 256 * 1024;
+
+static uint32_t in_blocks(const uint32_t bytes) {
+    return (bytes + FLASH_BLOCK - 1) / FLASH_BLOCK * FLASH_BLOCK;
+}
+
+static uint32_t flash_free() {
+    return (uint32_t) (LittleFS.totalBytes() - LittleFS.usedBytes());
+}
+
+// What a file takes, in whole blocks; 0 if it is not there
+static uint32_t flash_file_blocks(const char *path) {
+    struct stat status = {};
+    const int found = stat(path, &status);
+
+    return found == 0 ? in_blocks((uint32_t) status.st_size) : 0;
+}
+
+// The room for the flash copy of the planets: what is free, what it takes now, less the reserve
+static uint32_t planets_room() {
+    char path[DATA_PATH_LENGTH];
+    const bool pathMade = data_copy_path(FLASH_COPY, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path));
+    const uint32_t room = flash_free() + (pathMade ? flash_file_blocks(path) : 0);
+
+    return room > FLASH_RESERVE ? room - FLASH_RESERVE : 0;
+}
+
+// What the planets of a span take, in whole blocks
+static uint32_t planets_bytes(const uint32_t days) {
+    return in_blocks(PlanetsHeader::bufferLength + EPHEMERIS_BODIES * days * PlanetsRecord::bufferLength);
+}
+
+// Years from first to last, "2026" or "2026-2035"
+static void format_year_range(char *text, const size_t size, const uint32_t first, const uint32_t last) {
+    if (first == last) {
+        snprintf(text, size, "%lu", (unsigned long) first);
+        return;
+    }
+
+    snprintf(text, size, "%lu-%lu", (unsigned long) first, (unsigned long) last);
+}
+
+// The years of a span of Julian day numbers, "2026" or "2026-2035", by the dates their days begin on; "-" for none
+static void format_years(char *text, const size_t size, const uint32_t start, const uint32_t days) {
+    uint32_t firstYear = 0;
+    uint32_t lastYear = 0;
+    uint32_t month = 0;
+    uint32_t day = 0;
+
+    if (days == 0) {
+        snprintf(text, size, "-");
+        return;
+    }
+
+    calendar_date_of(start, &firstYear, &month, &day);
+    calendar_date_of(start + days - 1, &lastYear, &month, &day);
+
+    format_year_range(text, size, firstYear, lastYear);
+}
+
+// The years of the planets in the set of copy; "-" when none of its copies checks out, or the card is not there
+static void set_years(char *text, const size_t size, const uint8_t copy) {
+    uint32_t start = 0;
+    uint32_t days = 0;
+    solarSystemEphemeris.span(copy, &start, &days);
+
+    format_years(text, size, start, days);
+}
+
+
+// ************** Vitals
+
+void VitalsScreen::enter() {
+    char flashYears[16];
+    char cardYears[16];
+    set_years(flashYears, sizeof(flashYears), FLASH_COPY);
+    set_years(cardYears, sizeof(cardYears), CARD_COPY);
+
+    // Millivolts, and -1 until the battery has been measured, shortly after boot
+    const int16_t battery = M5Cardputer.Power.getBatteryVoltage();
+    const int32_t charge = M5Cardputer.Power.getBatteryLevel();
+
+    screen.clearScreen();
+    screen.println("Vitals");
+    screen.printf("Flash free %.2f MB\n", flash_free() / 1e6);
+    screen.printf("Battery %.2f V, %ld%%\n", battery / 1000.0, (long) charge);
+
+    if (card_mounted()) {
+        screen.printf("SD free %.1f GB\n", (double) (SD.totalBytes() - SD.usedBytes()) / 1e9);
+    } else {
+        screen.println("No SD card");
+    }
+
+    screen.printf("Planets FL %s\n", flashYears);
+    // The last line without a newline, which would scroll the heading off
+    screen.printf("Planets SD %s", cardYears);
+    screen.update();
+
+    LOG_STATUS("Vitals: flash %lu of %lu bytes free, battery %d mV %ld%%, card %s, planets in the flash %s, on the "
+               "card %s", (unsigned long) flash_free(), (unsigned long) LittleFS.totalBytes(), (int) battery,
+               (long) charge, card_mounted() ? "mounted" : "none", flashYears, cardYears);
+}
+
+
+// ************** Logging
+
+void LoggingChoice::draw() {
+    const log_destination_t chosen = Persistence.getLogDestination();
+    const log_destination_t current = current_log_destination();
+
+    screen.clearScreen();
+    screen.printf("Logging: %s\n", log_destination_name(current));
+    screen.println("1 Serial");
+    screen.println("2 SD, appended");
+    screen.print("3 None");
+
+    // The card chosen, and not there
+    if (chosen != current) {
+        screen.printf("\n%s chosen: no card", log_destination_name(chosen));
+    }
+
+    screen.update();
+}
+
+void LoggingChoice::enter() {
+    draw();
+}
+
+bool LoggingChoice::notifyCharacter(const char c) {
+    const bool chosen = c >= '1' && c < '1' + LOG_DESTINATIONS;
+
+    if (!chosen) {
+        leave();
+        return false;
+    }
+
+    choose_log_destination((log_destination_t) (c - '1'));
+    draw();
+    return false;
+}
+
+
+// ************** Flash span
+
+void FlashSpanWizard::enter() {
+    keys.clearPrompt();
+    firstYear = 0;
+    lastYear = 0;
+
+    // Built from the card's copies: without them, nothing to build from
+    const bool cardSpanned = card_mounted() && solarSystemEphemeris.span(CARD_COPY, &cardStart, &cardDays);
+
+    if (!cardSpanned) {
+        state = DONE;
+        screen.clearScreen();
+        screen.println("Flash span");
+        screen.println(card_mounted() ? "No SD copy of the" : "No SD card: the");
+        screen.println(card_mounted() ? "planets checks out" : "flash span is built");
+        screen.print("from the SD copies");
+        screen.update();
+        return;
+    }
+
+    state = FIRST_YEAR;
+    askYear();
+}
+
+void FlashSpanWizard::askYear() {
+    char flashYears[16];
+    char cardYears[16];
+    set_years(flashYears, sizeof(flashYears), FLASH_COPY);
+    format_years(cardYears, sizeof(cardYears), cardStart, cardDays);
+
+    screen.clearScreen();
+    screen.println("Flash span: planets");
+    screen.printf("SD    %s\n", cardYears);
+    screen.printf("Flash %s\n", flashYears);
+
+    if (state == LAST_YEAR) {
+        screen.printf("First %lu\n", (unsigned long) firstYear);
+    }
+
+    screen.print(state == FIRST_YEAR ? "First year?" : "Last year?");
+    screen.update();
+}
+
+bool FlashSpanWizard::notifyCharacter(const char c) {
+    const bool typing = state == FIRST_YEAR || state == LAST_YEAR;
+
+    // Asked to confirm, or done: any key but Enter leaves, the flash as it was
+    if (!typing) {
+        leave();
+        return false;
+    }
+
+    return c >= '0' && c <= '9';
+}
+
+void FlashSpanWizard::notifyEnter() {
+    const uint32_t typed = (uint32_t) strtoul(keys.text(), nullptr, 10);
+    keys.clearPrompt();
+
+    switch (state) {
+        case FIRST_YEAR:
+            firstYear = typed;
+            state = LAST_YEAR;
+            askYear();
+            break;
+        case LAST_YEAR:
+            lastYear = typed;
+            checkSpan();
+            break;
+        case CONFIRM:
+            build();
+            break;
+        default:
+            leave();
+            break;
+    }
+}
+
+// The years within the card's span, and the room for them in the flash; asks to confirm if so
+void FlashSpanWizard::checkSpan() {
+    char cardYears[16];
+    char chosen[24];
+    format_years(cardYears, sizeof(cardYears), cardStart, cardDays);
+    format_year_range(chosen, sizeof(chosen), firstYear, lastYear);
+
+    const bool ordered = firstYear > 0 && lastYear >= firstYear;
+    // From the day number of the first year's first date to that of the next year after the last, as NaviMeris spans
+    spanStart = ordered ? julian_day_number(firstYear, 1, 1) : 0;
+    spanDays = ordered ? julian_day_number(lastYear + 1, 1, 1) - spanStart : 0;
+
+    const bool withinCard = ordered && spanStart >= cardStart && spanStart + spanDays <= cardStart + cardDays &&
+                            spanDays <= UINT16_MAX;
+    const uint32_t needed = planets_bytes(spanDays);
+    const uint32_t room = planets_room();
+
+    state = DONE;
+    screen.clearScreen();
+    screen.println("Flash span");
+
+    if (!withinCard) {
+        screen.printf("%s is not\n", chosen);
+        screen.printf("within the SD's\n%s", cardYears);
+        screen.update();
+        return;
+    }
+
+    screen.printf("%s needs\n", chosen);
+    screen.printf("%lu KB, room %lu KB\n", (unsigned long) (needed / 1024), (unsigned long) (room / 1024));
+
+    if (needed > room) {
+        screen.print("No room in the flash");
+        screen.update();
+        return;
+    }
+
+    state = CONFIRM;
+    screen.println("Enter: build it");
+    screen.print("Esc: leave as it is");
+    screen.update();
+}
+
+void FlashSpanWizard::build() {
+    state = DONE;
+    screen.clearScreen();
+    screen.println("Flash span");
+    char chosen[24];
+    format_year_range(chosen, sizeof(chosen), firstYear, lastYear);
+
+    screen.printf("Building %s\n", chosen);
+    screen.println("Some seconds a year");
+    screen.print("Details in the log");
+    screen.update();
+
+    LOG_STATUS("Flash span: the planets of %lu to %lu, %lu days, rebuilding the flash copy from the card's",
+               (unsigned long) firstYear, (unsigned long) lastYear, (unsigned long) spanDays);
+    const unsigned long started = millis();
+    const bool built = solarSystemEphemeris.respan(FLASH_COPY, spanStart, (uint16_t) spanDays);
+    const unsigned long seconds = (millis() - started) / 1000;
+    save_system_store();
+
+    if (!built) {
+        LOG_ERROR("ER0901", "Flash span %lu to %lu: not every record rebuilt sound; the file check finds what is left",
+                  (unsigned long) firstYear, (unsigned long) lastYear);
+    }
+
+    LOG_STATUS("Flash span: %s, %lu s", built ? "built" : "not all built", seconds);
+
+    char flashYears[16];
+    set_years(flashYears, sizeof(flashYears), FLASH_COPY);
+
+    screen.clearScreen();
+    screen.println(built ? "Flash span: built" : "Flash span: NOT ALL");
+    screen.printf("Planets FL %s\n", flashYears);
+    screen.printf("In %lu s\n", seconds);
+    screen.print(built ? "Every record sound" : "Run File check");
+    screen.update();
+}

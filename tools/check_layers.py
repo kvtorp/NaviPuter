@@ -36,7 +36,7 @@ VENDORED = {"0_erfa"}
 
 # Foundational headers, as they are included: what everything of their layer builds on, see info/layering.md
 FOUNDATIONAL = {
-    "logging.h",  # 0_foundation: LOG_STATUS and LOG_ERROR, macros only
+    "logging.h",  # 0_foundation: LOG_STATUS and LOG_ERROR, and the writer the log goes to
     "file_formats.h",  # 1_file_formats: the record layouts, generated from NaviFication, never edited
 }
 

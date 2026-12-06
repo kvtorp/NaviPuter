@@ -4,11 +4,11 @@
 
 
 void ShapeRatioWizard::printQuestion() {
-    screen.canvas->println("Shape ratio threshold");
-    screen.canvas->printf("Now %.2f, default %.1f\n", Persistence.getShapeRatioThreshold(),
+    screen.println("Shape ratio threshold");
+    screen.printf("Now %.2f, default %.1f\n", Persistence.getShapeRatioThreshold(),
                           DEFAULT_SHAPE_RATIO_THRESHOLD);
-    screen.canvas->println("CEP75/CEP50 above it:");
-    screen.canvas->println("heavy tail");
+    screen.println("CEP75/CEP50 above it:");
+    screen.println("heavy tail");
 }
 
 

@@ -12,6 +12,7 @@ static void set_defaults() {
     Persistence.setYear(0);
     Persistence.setHeightOfEye(0);
     Persistence.setShapeRatioThreshold(DEFAULT_SHAPE_RATIO_THRESHOLD);
+    Persistence.setLogDestination(DEFAULT_LOG_DESTINATION);
 }
 
 void setup_persistence() {

@@ -122,9 +122,9 @@ void MenuBase::enter() {
     screen.clearScreen();
 
     for (uint32_t i = 0; i < entryCount; i++) {
-        screen.canvas->print(i + 1);
-        screen.canvas->print(": ");
-        screen.canvas->println(entries[i]->name);
+        screen.print(i + 1);
+        screen.print(": ");
+        screen.println(entries[i]->name);
     }
 
     screen.update();
@@ -163,7 +163,7 @@ void Message::show(Page *returnTo, const char *message, const position_coords &p
 
 void Message::enter() {
     screen.clearScreen();
-    screen.canvas->println(text);
+    screen.println(text);
     screen.update();
 }
 
@@ -207,16 +207,79 @@ void Screen::printPosition(const position_coords &position) {
     char text[32];
     format_position(text, sizeof(text), position);
 
-    canvas->println(text);
+    println(text);
 }
 
 void Screen::printTime(const int hours, const int minutes) {
-    canvas->printf("%d:%02d", hours, minutes);
-    canvas->println();
+    printf("%d:%02d\n", hours, minutes);
+}
+
+
+// ************** Text, on the canvas and in the log
+
+void Screen::print(const char *text) {
+    canvas->print(text);
+    keep(text);
+}
+
+void Screen::print(const char c) {
+    const char text[2] = { c, 0 };
+    print(text);
+}
+
+void Screen::print(const uint32_t number) {
+    printf("%lu", (unsigned long) number);
+}
+
+void Screen::println(const char *text) {
+    print(text);
+    print('\n');
+}
+
+void Screen::printf(const char *format, ...) {
+    char text[MESSAGE_LENGTH];
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(text, sizeof(text), format, arguments);
+    va_end(arguments);
+
+    print(text);
+}
+
+// What does not fit is left out of the log, never off the screen
+void Screen::keep(const char *text) {
+    const size_t length = strlen(text);
+    const size_t room = sizeof(shown) - 1 - shownLength;
+    const size_t kept = length < room ? length : room;
+
+    memcpy(shown + shownLength, text, kept);
+    shownLength += kept;
+    shown[shownLength] = 0;
+}
+
+void Screen::logShown() {
+    char *line = shown;
+
+    while (shownLength > 0 && *line != 0) {
+        char *end = strchr(line, '\n');
+        const bool last = end == nullptr;
+
+        if (!last) {
+            *end = 0;
+        }
+
+        log_text("SCREEN | %s\n", line);
+        line = last ? line + strlen(line) : end + 1;
+    }
+
+    shownLength = 0;
+    shown[0] = 0;
 }
 
 // Text wraps and scrolls inside the scroll rectangle: the part of the canvas that update() shows
 void Screen::clearScreen() {
+    shownLength = 0;
+    shown[0] = 0;
     canvas->fillSprite(TFT_BLACK);
     canvas->setScrollRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     canvas->setCursor(0, 0);
@@ -224,18 +287,22 @@ void Screen::clearScreen() {
 
 // Only the part above the prompt: the rest of the canvas is not used in this layout
 void Screen::update() {
+    logShown();
     M5Cardputer.Display.setClipRect(CANVAS_LEFT, CANVAS_TOP, CANVAS_WIDTH, CANVAS_HEIGHT);
     canvas->pushSprite(CANVAS_LEFT, CANVAS_TOP);
     M5Cardputer.Display.clearClipRect();
 }
 
 void Screen::clearFullScreen() {
+    shownLength = 0;
+    shown[0] = 0;
     canvas->fillSprite(TFT_BLACK);
     canvas->clearScrollRect();
     canvas->setCursor(0, 0);
 }
 
 void Screen::updateFullScreen() {
+    logShown();
     canvas->pushSprite(0, 0);
 }
 
@@ -463,7 +530,7 @@ void CoordinateInput::notifyEnter() {
 }
 
 void CoordinateInput::printQuestion() {
-    screen.canvas->println(question);
+    screen.println(question);
 }
 
 
@@ -484,8 +551,8 @@ void TripleInput::notifyEnter() {
 }
 
 void TripleInput::printQuestion() {
-    screen.canvas->println(question);
-    screen.canvas->println(format);
+    screen.println(question);
+    screen.println(format);
 }
 
 

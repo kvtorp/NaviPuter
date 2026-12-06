@@ -25,10 +25,10 @@ bool BodyChooser::notifyCharacter(char c) {
 void BodyChooser::draw() {
     screen.clearScreen();
     if (found.count == 0) {
-        screen.canvas->println("No matches");
+        screen.println("No matches");
     }
     for (int i = 0; i < found.count; i++) {
-        screen.canvas->println(starNames.getName(found.results[i]).buffer);
+        screen.println(starNames.getName(found.results[i]).buffer);
     }
     screen.update();
 }

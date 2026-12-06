@@ -11,6 +11,7 @@
 #include <menus.h>
 
 #include <persistence.h>
+#include <log_destination.h>
 #include <device_clock.h>
 #include <index.h>
 #include <body_index.h>
@@ -122,6 +123,8 @@ void setup() {
 
     LOG_STATUS("Starting init");
     setup_persistence();
+    // The log where the navigator chose, from here on; until here, the default
+    apply_log_destination();
     load_now();
     BodyIndex.initialise();
     screen.init(&canvas);

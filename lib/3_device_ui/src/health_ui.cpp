@@ -74,9 +74,9 @@ static health_totals_t health_totals() {
 static void show_device(const health_totals_t &totals) {
     const device_record_t &record = device_record();
 
-    screen.canvas->printf("Health 1/%u: device\n", (unsigned) HEALTH_PAGES);
-    screen.canvas->println(card_mounted() ? "Card mounted" : "No card: flash only");
-    screen.canvas->printf("Boot %lu, %lu no card\n", (unsigned long) record.boots,
+    screen.printf("Health 1/%u: device\n", (unsigned) HEALTH_PAGES);
+    screen.println(card_mounted() ? "Card mounted" : "No card: flash only");
+    screen.printf("Boot %lu, %lu no card\n", (unsigned long) record.boots,
                           (unsigned long) record.bootsWithoutCard);
 
     // Each at its boot, the device's only clock; never shown as boot 0
@@ -85,35 +85,35 @@ static void show_device(const health_totals_t &totals) {
     const bool checked = totals.lastCheckBoot > 0;
 
     if (!tested) {
-        screen.canvas->println("Self test: never");
+        screen.println("Self test: never");
     }
 
     if (tested) {
-        screen.canvas->printf("Test b%lu: %lu %s\n", (unsigned long) record.selfTestBoot,
+        screen.printf("Test b%lu: %lu %s\n", (unsigned long) record.selfTestBoot,
                               (unsigned long) (testSound ? record.selfTestPassed : record.selfTestFailed),
                               testSound ? "OK" : "BAD");
     }
 
     if (!checked) {
-        screen.canvas->println("File check: never");
+        screen.println("File check: never");
     }
 
     if (checked) {
-        screen.canvas->printf("Check b%lu: %lu bad\n", (unsigned long) totals.lastCheckBoot,
+        screen.printf("Check b%lu: %lu bad\n", (unsigned long) totals.lastCheckBoot,
                               (unsigned long) totals.lastCheckBad);
     }
 
     // The last line without a newline, which would scroll the heading off
-    screen.canvas->printf("Marked for repair %lu", (unsigned long) totals.marked);
+    screen.printf("Marked for repair %lu", (unsigned long) totals.marked);
 }
 
 static void show_reads(const health_totals_t &totals) {
-    screen.canvas->printf("Health 2/%u: reads\n", (unsigned) HEALTH_PAGES);
-    screen.canvas->printf("Failed once    %lu\n", (unsigned long) totals.firstReadsFailed);
-    screen.canvas->printf("Failed again   %lu\n", (unsigned long) totals.readsAgainFailed);
-    screen.canvas->printf("Records fixed  %lu\n", (unsigned long) totals.recordsRepaired);
-    screen.canvas->printf("Fixes failed   %lu\n", (unsigned long) totals.repairsFailed);
-    screen.canvas->printf("Out of order   %lu", (unsigned long) totals.outOfOrder);
+    screen.printf("Health 2/%u: reads\n", (unsigned) HEALTH_PAGES);
+    screen.printf("Failed once    %lu\n", (unsigned long) totals.firstReadsFailed);
+    screen.printf("Failed again   %lu\n", (unsigned long) totals.readsAgainFailed);
+    screen.printf("Records fixed  %lu\n", (unsigned long) totals.recordsRepaired);
+    screen.printf("Fixes failed   %lu\n", (unsigned long) totals.repairsFailed);
+    screen.printf("Out of order   %lu", (unsigned long) totals.outOfOrder);
 }
 
 // One copy: its file, its medium and number, and what is known of it
@@ -130,14 +130,14 @@ static void show_copy(const uint8_t index, const char *end) {
                         health.lastCheckBoot == 0 ? "?" :
                         health.lastCheckSound ? "OK" : "bad";
 
-    screen.canvas->printf("%-9s %s%u %-3s r%lu%s", data_file_label(fileType), onCard ? "SD" : "FL", number, state,
+    screen.printf("%-9s %s%u %-3s r%lu%s", data_file_label(fileType), onCard ? "SD" : "FL", number, state,
                           (unsigned long) health.firstReadsFailed, end);
 }
 
 static void show_copies(const uint8_t page) {
     const uint8_t first = (page - COPY_PAGES_FIRST) * COPY_LINES;
 
-    screen.canvas->printf("Health %u/%u: copies\n", (unsigned) (page + 1), (unsigned) HEALTH_PAGES);
+    screen.printf("Health %u/%u: copies\n", (unsigned) (page + 1), (unsigned) HEALTH_PAGES);
 
     for (uint8_t line = 0; line < COPY_LINES && first + line < COPY_COUNT; line++) {
         const bool last = line + 1 == COPY_LINES || first + line + 1 == COPY_COUNT;

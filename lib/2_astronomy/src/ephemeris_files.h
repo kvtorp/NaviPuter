@@ -64,6 +64,15 @@ public:
     bool repair(uint8_t copy);
     bool repairHeaderCopies(uint8_t copy);
 
+    // The span of the set of copy, from the first of its copies that checks out: false, and none, if none does
+    bool span(uint8_t copy, uint32_t *julianStart, uint32_t *days);
+
+    /*
+     * Gives the set of copy the days from julianStart, as the navigator chooses the flash set's: its copies rebuilt
+     * from the other sets' (DataFile::respan), which must span them. True if every record was rebuilt sound
+     */
+    bool respan(uint8_t copy, uint32_t julianStart, uint16_t days);
+
 private:
     DataFile<PlanetsHeader> file;
     PlanetsRecord record;

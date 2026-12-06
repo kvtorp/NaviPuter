@@ -78,14 +78,17 @@ Page *getRootMenu() {
     settings->add(new HeightOfEyeWizard());
     settings->add(new ShapeRatioWizard());
 
-    // Maintenance joins Health as its screens are built: the logging destination, the flash span, merging waypoint
-    // files, refreshing the copies
+    // Maintenance is to have merging waypoint files and refreshing the copies as well
     MenuBase *device = mainMenu->add(new MenuBase("Device"));
     MenuBase *health = device->add(new MenuBase("Health"));
     health->add(new HealthScreen());
     health->add(new SelfTest());
     health->add(new FileCheck());
     health->add(new FileRepair());
+    MenuBase *maintenance = device->add(new MenuBase("Maintenance"));
+    maintenance->add(new VitalsScreen());
+    maintenance->add(new LoggingChoice());
+    maintenance->add(new FlashSpanWizard());
 
     return new Welcome(mainMenu);
 }

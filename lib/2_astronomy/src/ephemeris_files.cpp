@@ -132,6 +132,42 @@ bool SolarSystemEphemeris::repairHeaderCopies(const uint8_t copy) {
     return file.repairHeaderCopies(copy);
 }
 
+bool SolarSystemEphemeris::span(const uint8_t copy, uint32_t *julianStart, uint32_t *days) {
+    bool found = false;
+
+    for (uint8_t other = 0; other < DATA_COPIES && !found; other++) {
+        found = same_data_set(copy, other) && file.open(other);
+    }
+
+    *julianStart = found ? file.header.getJulianStart() : 0;
+    *days = found ? file.header.getNumDays() : 0;
+
+    if (!session) {
+        file.close();
+    }
+
+    return found;
+}
+
+bool SolarSystemEphemeris::respan(const uint8_t copy, const uint32_t julianStart, const uint16_t days) {
+    // A sound header of the file, for what is not its span
+    const bool opened = file.openAny();
+
+    if (!opened) {
+        return false;
+    }
+
+    PlanetsHeader span = file.header;
+    file.close();
+    span.setJulianStart(julianStart);
+    span.setNumDays(days);
+
+    const bool rebuilt = file.respan(copy, span, record, planets_translate);
+    file.close();
+
+    return rebuilt;
+}
+
 
 SolarSystemEphemeris solarSystemEphemeris = SolarSystemEphemeris();
 

@@ -66,7 +66,7 @@ void ListObservations::wrapDraw() {
     const uint32_t count = observationList.getObservationCount();
 
     if (count == 0) {
-        screen.canvas->println("No observations");
+        screen.println("No observations");
         return;
     }
 
@@ -75,17 +75,17 @@ void ListObservations::wrapDraw() {
 
         if (!fetched) {
             LOG_ERROR("ER0506", "Observation could not be read for listing");
-            screen.canvas->println("Read failed");
+            screen.println("Read failed");
             return;
         }
 
-        screen.canvas->print(i + 1);
+        screen.print(i + 1);
         // The space after the colon carries the marker: ! for an observation found inaccurate, x for one excluded
         const char *marker =
             observation.state == observation_t::INACCURATE ? ":!" :
             observation.state == observation_t::SUSPECT ? ":?" :
             observation.state == observation_t::EXCLUDED ? ":x" : ": ";
-        screen.canvas->print(marker);
-        screen.canvas->println(starNames.getName(observation.step0.body).buffer);
+        screen.print(marker);
+        screen.println(starNames.getName(observation.step0.body).buffer);
     }
 }

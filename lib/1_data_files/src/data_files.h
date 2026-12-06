@@ -278,6 +278,57 @@ public:
         return allRepaired;
     }
 
+    /*
+     * Gives the copies of the set of copy another span, as the navigator chooses the flash set's: span, a header of
+     * this file, is written alone into every copy of the set, then into the set's header copies, and each copy is
+     * rebuilt by repair, every record from another set's copies and rebased (law 3). Interrupted, a copy is left of
+     * another length than its header says: the file check finds it, and the repair goes on with the new span. The
+     * counts of the copies' health are left as they were: a span rebuilt is not damage repaired. True if every copy of
+     * the set was rebuilt, every record of it sound
+     */
+    template<typename R>
+    bool respan(const uint8_t copy, const H &span, R &record, const translate_t translate) {
+        forgetIfCopiesChanged();
+        close();
+
+        bool written = true;
+
+        for (uint8_t other = 0; other < DATA_COPIES && written; other++) {
+            written = !same_data_set(copy, other) || writeHeaderAlone(other, span);
+        }
+
+        if (!written) {
+            return false;
+        }
+
+        // The header copies, from the new header of the set's copies
+        copy_health_t &first = copy_health(fileType, data_set_first_copy(copy));
+
+        for (uint8_t number = 0; number < data_header_copies(copy); number++) {
+            first.headerCopyDamaged[number] = true;
+        }
+
+        bool rebuilt = repairHeaderCopies(copy);
+
+        for (uint8_t other = 0; other < DATA_COPIES; other++) {
+            if (!same_data_set(copy, other)) {
+                continue;
+            }
+
+            copy_health_t &health = copy_health(fileType, other);
+            const copy_health_t before = health;
+            const bool repaired = repair(other, record, translate);
+
+            health.firstReadsFailed = before.firstReadsFailed;
+            health.readsAgainFailed = before.readsAgainFailed;
+            health.recordsRepaired = before.recordsRepaired;
+            health.repairsFailed = before.repairsFailed;
+            rebuilt = rebuilt && repaired;
+        }
+
+        return rebuilt;
+    }
+
     // For translate: the same index, where the two copies have the same header, as copies of one set do
     static uint32_t sameHeader(const H &target, const uint32_t index, const H &source) {
         return target.sameContent(source) ? index : NOT_IN_COPY;
@@ -641,6 +692,44 @@ private:
         }
 
         return failed == 0;
+    }
+
+    // A copy made afresh, holding the header span alone: what repair then rebuilds it to
+    bool writeHeaderAlone(const uint8_t copy, const H &span) {
+        char path[DATA_PATH_LENGTH];
+        const bool pathMade = data_copy_reachable(copy) && data_copy_path(copy, name, path, sizeof(path));
+
+        if (!pathMade) {
+            LOG_ERROR("ER1122", "%s: copy %u is not on a medium in use, and cannot be given another span", name,
+                      (unsigned) copy + 1);
+            return false;
+        }
+
+        const bool present = file_exists(path);
+
+        if (present) {
+            unlink(path);
+        }
+
+        const int descriptor = ::open(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+
+        if (descriptor < 0) {
+            LOG_ERROR("ER1123", "%s: copy %u could not be made afresh, %s", name, (unsigned) copy + 1, path);
+            return false;
+        }
+
+        header = span;
+        header.saveInto(descriptor);
+        ::close(descriptor);
+
+        if (header.getState() != RecordState::Synced) {
+            LOG_ERROR("ER1124", "%s: the new header of copy %u could not be written, %s", name, (unsigned) copy + 1,
+                      path);
+            return false;
+        }
+
+        LOG_STATUS("%s: copy %u made afresh with its new span, to be rebuilt, %s", name, (unsigned) copy + 1, path);
+        return true;
     }
 
     // One header copy written afresh from the first copy of its set holding a sound header, and read back

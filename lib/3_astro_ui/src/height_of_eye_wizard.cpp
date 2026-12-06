@@ -4,9 +4,9 @@
 
 
 void HeightOfEyeWizard::printQuestion() {
-    screen.canvas->println("Height of eye, m");
-    screen.canvas->printf("Now %.1f m\n", Persistence.getHeightOfEye());
-    screen.canvas->println("For new observations");
+    screen.println("Height of eye, m");
+    screen.printf("Now %.1f m\n", Persistence.getHeightOfEye());
+    screen.println("For new observations");
 }
 
 

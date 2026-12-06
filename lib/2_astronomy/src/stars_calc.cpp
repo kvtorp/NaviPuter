@@ -36,6 +36,34 @@ void compute_julian_date(timepoint_t *timepoint) {
 }
 
 
+uint32_t julian_day_number(const uint32_t year, const uint32_t month, const uint32_t day) {
+    timepoint_t timepoint;
+    timepoint.year = year;
+    timepoint.month = month;
+    timepoint.day = day;
+    timepoint.hour = 12;
+    compute_julian_date(&timepoint);
+
+    return timepoint.julianDay;
+}
+
+// Fliegel and Van Flandern (1968)
+void calendar_date_of(const uint32_t julianDayNumber, uint32_t *year, uint32_t *month, uint32_t *day) {
+    int64_t l = (int64_t) julianDayNumber + 68569;
+    const int64_t n = 4 * l / 146097;
+    l = l - (146097 * n + 3) / 4;
+    const int64_t i = 4000 * (l + 1) / 1461001;
+    l = l - 1461 * i / 4 + 31;
+    const int64_t j = 80 * l / 2447;
+    const int64_t k = l - 2447 * j / 80;
+    l = j / 11;
+
+    *day = (uint32_t) k;
+    *month = (uint32_t) (j + 2 - 12 * l);
+    *year = (uint32_t) (100 * (n - 49) + i + l);
+}
+
+
 void evaluate_chebyshev(const double normalised_time, const float *coefficients, double *position, double *speed) {
     // Evaluate a Chebyshev series (and its derivative) via Clenshaw's
     // recurrence, at domain position normalized_time in [-1, 1]."""

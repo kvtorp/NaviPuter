@@ -8,6 +8,7 @@
 #include <basic_types.h>
 #include <logging.h>
 #include <records.h>
+#include "persistence_types.h"
 
 static const char *PERSISTENCE_FILE PROGMEM = "/sd/navi/persist.bin";
 
@@ -32,9 +33,9 @@ public:
     uint16_t getVersion() const {
         return getShort(1);
     }
-    // 2: origin and destination with their locations
+    // 2: origin and destination with their locations; 3: the logging destination
     void setVersion() {
-        updateShort(1, 2);
+        updateShort(1, 3);
     }
 
     // Every header saved carries the write mark of this boot
@@ -79,6 +80,7 @@ public:
  * Settings
  * Height of eye 8 bytes, meters
  * Shape ratio threshold 8 bytes, CEP75 / CEP50 above which a fix has a heavy tail
+ * Logging destination 1 byte, log_destination_t
  *
  * Checksum 2 bytes
  *
@@ -88,7 +90,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<151, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<152, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -230,6 +232,15 @@ public:
     }
     void setShapeRatioThreshold(double ratio) {
         updateDouble(141, ratio);
+    }
+
+    // A value out of range, read from the file, is the default
+    log_destination_t getLogDestination() const {
+        const uint8_t destination = getByte(149);
+        return destination < LOG_DESTINATIONS ? (log_destination_t) destination : DEFAULT_LOG_DESTINATION;
+    }
+    void setLogDestination(const log_destination_t destination) {
+        updateByte(149, destination);
     }
 
 

@@ -34,9 +34,9 @@ static_assert(SUITE_COUNT + 1 <= MENU_MAX_ENTRIES, "One line per suite, and a he
 
 static void show_progress(const size_t suite) {
     screen.clearScreen();
-    screen.canvas->println("Self test");
-    screen.canvas->printf("%u of %u: %s\n", (unsigned) (suite + 1), (unsigned) SUITE_COUNT, SUITES[suite].name);
-    screen.canvas->println("Details on Serial");
+    screen.println("Self test");
+    screen.printf("%u of %u: %s\n", (unsigned) (suite + 1), (unsigned) SUITE_COUNT, SUITES[suite].name);
+    screen.println("Details in the log");
     screen.update();
 }
 
@@ -68,9 +68,9 @@ void SelfTest::enter() {
     screen.clearScreen();
 
     if (test.failed == 0) {
-        screen.canvas->printf("Self test: all %lu OK\n", (unsigned long) test.passed);
+        screen.printf("Self test: all %lu OK\n", (unsigned long) test.passed);
     } else {
-        screen.canvas->printf("Self test: %lu FAILED\n", (unsigned long) test.failed);
+        screen.printf("Self test: %lu FAILED\n", (unsigned long) test.failed);
     }
 
     // The last line without a newline, which would scroll the heading off
@@ -78,9 +78,9 @@ void SelfTest::enter() {
         const char *end = s + 1 < SUITE_COUNT ? "\n" : "";
 
         if (failed[s] == 0) {
-            screen.canvas->printf("%-8s %lu OK%s", SUITES[s].name, (unsigned long) passed[s], end);
+            screen.printf("%-8s %lu OK%s", SUITES[s].name, (unsigned long) passed[s], end);
         } else {
-            screen.canvas->printf("%-8s %lu of %lu bad%s", SUITES[s].name, (unsigned long) failed[s],
+            screen.printf("%-8s %lu of %lu bad%s", SUITES[s].name, (unsigned long) failed[s],
                                   (unsigned long) (passed[s] + failed[s]), end);
         }
     }
@@ -93,9 +93,9 @@ void SelfTest::enter() {
 
 static void show_working(const char *title, const char *doing) {
     screen.clearScreen();
-    screen.canvas->println(title);
-    screen.canvas->println(doing);
-    screen.canvas->println("Details on Serial");
+    screen.println(title);
+    screen.println(doing);
+    screen.println("Details in the log");
     screen.update();
 }
 
@@ -103,14 +103,14 @@ static void show_working(const char *title, const char *doing) {
 static void show_repair(const file_repair_counts_t &counts) {
     screen.clearScreen();
     const int notRepaired = counts.copiesFailed + counts.copiesStillBad + counts.ownCopiesFailed;
-    screen.canvas->println(notRepaired == 0 ? "Repair: done" : "Repair: NOT ALL");
-    screen.canvas->printf("Copies %d fixed\n", counts.copiesRepaired);
-    screen.canvas->printf("Failed %d, bad %d\n", counts.copiesFailed, counts.copiesStillBad);
-    screen.canvas->printf("Headers %d, index %s\n", counts.headerSetsRepaired,
+    screen.println(notRepaired == 0 ? "Repair: done" : "Repair: NOT ALL");
+    screen.printf("Copies %d fixed\n", counts.copiesRepaired);
+    screen.printf("Failed %d, bad %d\n", counts.copiesFailed, counts.copiesStillBad);
+    screen.printf("Headers %d, index %s\n", counts.headerSetsRepaired,
                           counts.bodyIndexRebuilt > 0 ? "new" : "-");
-    screen.canvas->printf("Own copies %d fixed, %d not\n", counts.ownCopiesRepaired, counts.ownCopiesFailed);
+    screen.printf("Own copies %d fixed, %d not\n", counts.ownCopiesRepaired, counts.ownCopiesFailed);
     // Nothing to repair them from: deleted, what they held lost
-    screen.canvas->printf("Own files lost %d", counts.ownFilesStartedOver);
+    screen.printf("Own files lost %d", counts.ownFilesStartedOver);
     screen.update();
 }
 
@@ -129,19 +129,19 @@ void FileCheck::enter() {
     }
 
     screen.clearScreen();
-    screen.canvas->println(counts.bad + counts.ownCopiesBad == 0 ? "File check: all OK" : "File check: BAD");
-    screen.canvas->printf("%d OK, %d absent\n", counts.ok, counts.absent);
-    screen.canvas->printf("Copies bad %d\n", counts.copiesBad);
-    screen.canvas->printf("Own files bad %d", counts.userBad + counts.ownCopiesBad);
+    screen.println(counts.bad + counts.ownCopiesBad == 0 ? "File check: all OK" : "File check: BAD");
+    screen.printf("%d OK, %d absent\n", counts.ok, counts.absent);
+    screen.printf("Copies bad %d\n", counts.copiesBad);
+    screen.printf("Own files bad %d", counts.userBad + counts.ownCopiesBad);
     screen.update();
 }
 
 void FileRepair::enter() {
     if (!files_marked()) {
         screen.clearScreen();
-        screen.canvas->println("File repair");
-        screen.canvas->println("Nothing marked");
-        screen.canvas->print("Run File check first");
+        screen.println("File repair");
+        screen.println("Nothing marked");
+        screen.print("Run File check first");
         screen.update();
         return;
     }

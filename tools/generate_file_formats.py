@@ -13,7 +13,7 @@ written only when its text changes, so an unchanged definition costs no rebuild.
   alone, and CHECK_<NAME>, how far the data may stray.
 - lib/1_file_formats/src/file_formats.h, a foundational header (info/layering.md): <Format>HeaderLayout and
   <Format>RecordLayout, on HeaderRecord and LineRecord. Each field has a named getter, and a record's getIndex() comes
-  from its index rule; isAt() adds the bounds of its key fields, so that a record read has one place only, and
+  from its index rule; a header's plain fields have setters too, for a header the device makes; isAt() adds the bounds of its key fields, so that a record read has one place only, and
   placeAt() gives it the key fields of a place, for repair to rebase it into another copy. A field
   removed or renamed in the definitions removes its getter, and the code that used it stops compiling. The behaviour
   stays handwritten, in classes built on the layouts (lib/2_astronomy/src/ephemeris_files.h).
@@ -146,6 +146,22 @@ def key_setter(field):
             "    }"]
 
 
+def header_setters(fields):
+    """Public setters for the plain fields of a header, for a header the device makes itself, such as a flash copy's
+    new span: a record is read from one copy into another, but a header with another span has nowhere to come from."""
+    lines = []
+
+    for field in fields:
+        if field.base == "ascii" or field.dimensions:
+            continue
+
+        cpp_type = CPP_TYPES[field.base]
+        write = f"update24BitInteger({field.offset}, value)" if field.base == "u24" else             f"updateField<{cpp_type}>({field.offset}, value)"
+        lines += ["", f"    void set{camel(field.name)}(const {cpp_type} value) {{", f"        {write};", "    }"]
+
+    return lines
+
+
 def place_at(rule, fields):
     """
     placeAt(): the key fields of the place index, the index rule taken apart term by term, the slowest first, like the
@@ -191,6 +207,7 @@ def format_classes(file_format):
              "public:"]
 
     lines += getters(file_format.header.fields)
+    lines += header_setters(file_format.header.fields)
 
     lines += ["};", "",
               f"// Index: {file_format.index.text}",

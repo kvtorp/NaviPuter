@@ -10,12 +10,12 @@ void AltitudeInput::enter() {
 }
 
 void AltitudeInput::printQuestion() {
-    screen.canvas->println("Sextant altitude");
-    screen.canvas->println("dd.ddddd or dd'mm.m'");
+    screen.println("Sextant altitude");
+    screen.println("dd.ddddd or dd'mm.m'");
 
     if (invalid) {
-        screen.canvas->println();
-        screen.canvas->println("Not a valid angle");
+        screen.println();
+        screen.println("Not a valid angle");
     }
 }
 

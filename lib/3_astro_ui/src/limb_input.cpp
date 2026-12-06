@@ -2,10 +2,10 @@
 
 
 void LimbInput::printQuestion() {
-    screen.canvas->println("Observed limb");
-    screen.canvas->println("1: Lower");
-    screen.canvas->println("2: Center");
-    screen.canvas->println("3: Upper");
+    screen.println("Observed limb");
+    screen.println("1: Lower");
+    screen.println("2: Center");
+    screen.println("3: Upper");
 }
 
 bool LimbInput::notifyCharacter(const char c) {

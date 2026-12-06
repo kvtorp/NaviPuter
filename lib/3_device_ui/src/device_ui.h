@@ -1,5 +1,6 @@
 //
-// The screens of the device itself: its clock, its health, the self test, and the file check and repair
+// The screens of the device itself: its clock, its health, the self test, the file check and repair, and its
+// maintenance: the vitals, the logging destination and the flash span
 //
 
 #ifndef NAVIPUTER_DEVICE_UI_H
@@ -56,7 +57,7 @@ private:
 
 /*
  * Runs every check of the self test: the maths, the files on the card, the almanac and the horizon against outside
- * references, and fixes from made-up sights. Each check is a line on Serial, PASS or FAIL with its values; the screen
+ * references, and fixes from made-up sights. Each check is a line of the log, PASS or FAIL with its values; the screen
  * shows the count per suite. The fixes use the self test's own working files, never the navigator's
  */
 class SelfTest : public CalculationBase {
@@ -106,6 +107,74 @@ private:
     uint8_t page = 0;
 
     void draw();
+};
+
+
+// ************** Maintenance
+
+/*
+ * The vitals of the device: the room left in the flash, the battery, the card and the room on it, and the years of
+ * the planets in the flash and on the card
+ */
+class VitalsScreen : public CalculationBase {
+public:
+    VitalsScreen() : CalculationBase("Vitals") { }
+
+protected:
+    void enter() override;
+};
+
+/*
+ * Where the log goes: 1 Serial, 2 SD (a file on the card, appended to), 3 None. Chosen and kept at once; any other
+ * key leaves. SD without a card logs to the default instead: Serial in a debug build, nowhere in a release
+ */
+class LoggingChoice : public View {
+public:
+    LoggingChoice() : View("Logging") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    void draw();
+};
+
+/*
+ * The years of the planets kept in the flash, the copy that survives losing the card: shows the flash's span and the
+ * card's, asks for the first year and the last, within the card's, checks that the flash has room for them, and after
+ * Enter rebuilds the flash copy from the card's copies. Esc leaves at any point before the rebuild
+ */
+class FlashSpanWizard : public WizardBase {
+public:
+    FlashSpanWizard() : WizardBase("Flash span") { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+protected:
+    void enter() override;
+
+private:
+    enum {
+        FIRST_YEAR,
+        LAST_YEAR,
+        CONFIRM,
+        DONE
+    } state = FIRST_YEAR;
+
+    uint32_t cardStart = 0;     // The card's span, Julian days
+    uint32_t cardDays = 0;
+    uint32_t firstYear = 0;
+    uint32_t lastYear = 0;
+    uint32_t spanStart = 0;     // The years chosen, Julian days
+    uint32_t spanDays = 0;
+
+    void askYear();
+    void checkSpan();
+    void build();
 };
 
 #endif //NAVIPUTER_DEVICE_UI_H

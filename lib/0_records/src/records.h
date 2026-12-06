@@ -383,7 +383,7 @@ protected:
     void setField(size_t index, const T value) {
         /*
         if (state != RecordState::Empty && state != RecordState::New) {
-            Serial.println("Wrong state for setField");
+            log_text("Wrong state for setField\n");
             return;
         }*/
 
@@ -400,7 +400,7 @@ protected:
     template<typename T>
     void updateField(size_t index, const T value) {
         /* if (state != RecordState::New && state != RecordState::Updated && state != RecordState::Synced) {
-            Serial.println("Wrong state for updateField");
+            log_text("Wrong state for updateField\n");
             return;
         } */
 

@@ -1,5 +1,6 @@
 #include "self_test.h"
 #include <Arduino.h>
+#include <logging.h>
 #include <math.h>
 #include <stdarg.h>
 
@@ -7,7 +8,7 @@ void test_start(self_test_t *test) {
     *test = self_test_t();
     test->started = millis();
 
-    Serial.printf("SELFTEST START built %s %s\n", __DATE__, __TIME__);
+    log_text("SELFTEST START built %s %s\n", __DATE__, __TIME__);
 }
 
 void test_suite(self_test_t *test, const char *suite) {
@@ -16,18 +17,18 @@ void test_suite(self_test_t *test, const char *suite) {
     test->suiteFailed = 0;
     test->suiteStarted = millis();
 
-    Serial.printf("SELFTEST SUITE %s\n", suite);
+    log_text("SELFTEST SUITE %s\n", suite);
 }
 
 void test_suite_done(self_test_t *test) {
-    Serial.printf("SELFTEST SUITE DONE %s: %lu passed, %lu failed, %lu ms\n", test->suite,
-                  (unsigned long) test->suitePassed, (unsigned long) test->suiteFailed,
-                  millis() - test->suiteStarted);
+    log_text("SELFTEST SUITE DONE %s: %lu passed, %lu failed, %lu ms\n", test->suite,
+             (unsigned long) test->suitePassed, (unsigned long) test->suiteFailed,
+             millis() - test->suiteStarted);
 }
 
 void test_done(self_test_t *test) {
-    Serial.printf("SELFTEST DONE %lu passed, %lu failed, %lu ms\n", (unsigned long) test->passed,
-                  (unsigned long) test->failed, millis() - test->started);
+    log_text("SELFTEST DONE %lu passed, %lu failed, %lu ms\n", (unsigned long) test->passed,
+             (unsigned long) test->failed, millis() - test->started);
 }
 
 void test_note(self_test_t *test, const char *format, ...) {
@@ -37,7 +38,7 @@ void test_note(self_test_t *test, const char *format, ...) {
     vsnprintf(text, sizeof(text), format, arguments);
     va_end(arguments);
 
-    Serial.printf("NOTE %s: %s\n", test->suite, text);
+    log_text("NOTE %s: %s\n", test->suite, text);
 }
 
 // Counts the outcome and starts its line; the caller finishes the line
@@ -47,13 +48,13 @@ static bool count(self_test_t *test, const bool passed, const char *name) {
     test->passed += passed ? 1 : 0;
     test->failed += passed ? 0 : 1;
 
-    Serial.printf("%s %s: %s", passed ? "PASS" : "FAIL", test->suite, name);
+    log_text("%s %s: %s", passed ? "PASS" : "FAIL", test->suite, name);
     return passed;
 }
 
 bool check_true(self_test_t *test, const char *name, const bool condition) {
     count(test, condition, name);
-    Serial.printf("\n");
+    log_text("\n");
 
     return condition;
 }
@@ -64,8 +65,8 @@ static bool check_difference(self_test_t *test, const char *name, const double a
     const bool passed = fabs(difference) <= tolerance;
 
     count(test, passed, name);
-    Serial.printf(": %.12g%s, expected %.12g, off %+.3g, tolerance %.3g\n", actual, unit, expected, difference,
-                  tolerance);
+    log_text(": %.12g%s, expected %.12g, off %+.3g, tolerance %.3g\n", actual, unit, expected, difference,
+             tolerance);
 
     return passed;
 }
@@ -84,7 +85,7 @@ bool check_at_most(self_test_t *test, const char *name, const double actual, con
     const bool passed = actual <= limit;
 
     count(test, passed, name);
-    Serial.printf(": %.6g%s, at most %.6g\n", actual, unit, limit);
+    log_text(": %.6g%s, at most %.6g\n", actual, unit, limit);
 
     return passed;
 }
@@ -93,7 +94,7 @@ bool check_at_least(self_test_t *test, const char *name, const double actual, co
     const bool passed = actual >= limit;
 
     count(test, passed, name);
-    Serial.printf(": %.6g%s, at least %.6g\n", actual, unit, limit);
+    log_text(": %.6g%s, at least %.6g\n", actual, unit, limit);
 
     return passed;
 }
@@ -104,9 +105,9 @@ bool check_text(self_test_t *test, const char *name, const char *actual, const c
     count(test, passed, name);
 
     if (passed) {
-        Serial.printf(": \"%s\"\n", actual);
+        log_text(": \"%s\"\n", actual);
     } else {
-        Serial.printf(": \"%s\", expected \"%s\"\n", actual, expected);
+        log_text(": \"%s\", expected \"%s\"\n", actual, expected);
     }
 
     return passed;

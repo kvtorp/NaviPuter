@@ -8,6 +8,17 @@
 #include <stars_types.h>
 
 
+/*
+ * The Julian day number of a date: the Julian day that begins at the date's noon, as the almanac's julianDay counts
+ * them (compute_julian_date), and the planets' records: the record of a day runs from noon to noon. NaviMeris starts
+ * a span on the day number of its first date (jplephem's compute_julian_day)
+ */
+uint32_t julian_day_number(uint32_t year, uint32_t month, uint32_t day);
+
+// The date at whose noon a Julian day number begins
+void calendar_date_of(uint32_t julianDayNumber, uint32_t *year, uint32_t *month, uint32_t *day);
+
+
 void step0_set_time_body(almanac_t *almanac, timepoint_t timepoint, uint8_t body, Vector3D observerPosition);
 void step0_iterate_position(almanac_t *observation, Vector3D observerPosition);
 void step1_compute_earth(almanac_t *almanac);

@@ -9,7 +9,7 @@
 static void print_angle(const char *label, const double degrees) {
     const long tenths = lround(fabs(degrees) * 600.0);
 
-    screen.canvas->printf("%s%s%ld°%02ld.%ld'\n", label, degrees < 0 ? "-" : "", tenths / 600, (tenths / 10) % 60,
+    screen.printf("%s%s%ld°%02ld.%ld'\n", label, degrees < 0 ? "-" : "", tenths / 600, (tenths / 10) % 60,
                           tenths % 10);
 }
 
@@ -20,10 +20,10 @@ void ObservationDetail::setObservation(const uint32_t n, const observation_t *sh
 
 void ObservationDetail::enter() {
     screen.clearScreen();
-    screen.canvas->println(starNames.getName(observation->step0.body).buffer);
+    screen.println(starNames.getName(observation->step0.body).buffer);
 
     const timepoint_t &time = observation->step0.timepoint;
-    screen.canvas->printf("%04lu-%02lu-%02lu %02lu:%02lu:%02lu\n", (unsigned long) time.year,
+    screen.printf("%04lu-%02lu-%02lu %02lu:%02lu:%02lu\n", (unsigned long) time.year,
                           (unsigned long) time.month, (unsigned long) time.day, (unsigned long) time.hour,
                           (unsigned long) time.minute, (unsigned long) time.second);
     print_angle("Altitude ", rad2deg(observation->step0.rawSight));
@@ -36,7 +36,7 @@ void ObservationDetail::enter() {
     if (azimuthKnown) {
         print_angle("Azimuth  ", rad2deg(azimuth));
     } else {
-        screen.canvas->println("Azimuth unknown");
+        screen.println("Azimuth unknown");
     }
 
     const char *verdict =
@@ -45,8 +45,8 @@ void ObservationDetail::enter() {
         observation->state == observation_t::ERROR ? "Could not be reduced" :
         observation->state == observation_t::EXCLUDED ? "Excluded: not used" : "";
     // Room for six lines: the verdict line, empty for a sight in good standing, keeps the prompt apart
-    screen.canvas->println(verdict);
-    screen.canvas->println(prompt());
+    screen.println(verdict);
+    screen.println(prompt());
     screen.update();
 }
 
