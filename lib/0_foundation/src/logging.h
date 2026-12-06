@@ -29,6 +29,7 @@
  *     12 system store       (2_system)
  *     13 own files          (3_file_check, own_files.cpp)
  *     14 astro persistence, continued (result_log, body_index: the codes of 03 being used up)
+ *     15 waypoints          (2_waypoints)
  *
  * Codes are never reused; a deleted message leaves a hole in the sequence.
  * Both take printf style formats; the format must be a string literal. Named LOG_ so as not to clash with the

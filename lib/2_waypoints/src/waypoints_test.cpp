@@ -1,0 +1,176 @@
+#include "waypoints_test.h"
+#include "waypoints.h"
+#include <self_test.h>
+#include <geodesy.h>
+#include <fcntl.h>
+#include <string.h>
+
+static constexpr uint64_t OTHER_DEVICE = 0x0000CBA987654321ULL;
+
+static file_string name_of(const char *text) {
+    file_string name = {};
+    strncpy(name.buffer, text, FILE_STRING_LENGTH);
+    return name;
+}
+
+static waypoint_t make_waypoint(const char *name, const double latitude, const double longitude) {
+    waypoint_t waypoint;
+    waypoint.name = name_of(name);
+    waypoint.position = position_at_lat_lon(latitude, longitude);
+    return waypoint;
+}
+
+static off_t file_length(const char *path) {
+    const int fd = open(path, O_RDONLY);
+    const off_t length = fd >= 0 ? lseek(fd, 0, SEEK_END) : -1;
+
+    if (fd >= 0) {
+        close(fd);
+    }
+
+    return length;
+}
+
+static bool wrap_same(const int a, const int b) {
+    uint8_t bufferA[64];
+    uint8_t bufferB[64];
+
+    while (true) {
+        const ssize_t readA = read(a, bufferA, sizeof(bufferA));
+        const ssize_t readB = read(b, bufferB, sizeof(bufferB));
+
+        if (readA != readB || readA < 0) {
+            return false;
+        }
+
+        if (readA == 0) {
+            return true;
+        }
+
+        if (memcmp(bufferA, bufferB, readA) != 0) {
+            return false;
+        }
+    }
+}
+
+// The card's and the flash's copies the same, byte for byte; with no card, the flash's alone is there
+static bool copies_same(const char *cardPath) {
+    char flashPath[DATA_PATH_LENGTH];
+    const bool named = flash_path_of(cardPath, flashPath, sizeof(flashPath));
+
+    if (!card_mounted()) {
+        return named && file_exists(flashPath);
+    }
+
+    const int a = named ? open(cardPath, O_RDONLY) : -1;
+    const int b = named ? open(flashPath, O_RDONLY) : -1;
+    const bool same = a >= 0 && b >= 0 && wrap_same(a, b);
+
+    if (a >= 0) {
+        close(a);
+    }
+
+    if (b >= 0) {
+        close(b);
+    }
+
+    return same;
+}
+
+static bool named(const waypoint_t &waypoint, const char *name) {
+    return strcmp(waypoint.name.buffer, name) == 0;
+}
+
+static void wrap_test_waypoints(self_test_t *test, WaypointFile &file) {
+    waypoint_t a = make_waypoint("Far Formentor", 39.9575, 3.2128);
+    waypoint_t b = make_waypoint("Cabrera", 39.1500, 2.9333);
+    waypoint_t c = make_waypoint("Dragonera", 39.5833, 2.3167);
+
+    check_true(test, "waypoints: three added", file.add(&a) && file.add(&b) && file.add(&c));
+    check_true(test, "waypoints: in slots 0 to 2, numbered 1 to 3",
+               a.slot == 0 && b.slot == 1 && c.slot == 2 && a.number == 1 && b.number == 2 && c.number == 3 &&
+               file.count() == 3);
+
+    waypoint_t read = {};
+    const bool readBack = file.get(0, &read);
+    check_true(test, "waypoints: read back as written, name, position and creator",
+               readBack && named(read, "Far Formentor") && read.position.latitude == a.position.latitude &&
+               read.position.longitude == a.position.longitude &&
+               read.position.location.z == a.position.location.z && same_identity(read.creator, a.creator) &&
+               read.version == 1 && !read.deleted);
+    check_true(test, "waypoints: made by this device, in this boot",
+               read.creator.device == current_write_mark().device && read.creator.boot == current_write_mark().boot);
+    check_true(test, "waypoints: the copies on the card and in the flash the same", copies_same(file.path()));
+
+    // Changed: its number and creator kept, its version raised
+    b.name = name_of("Cabrera anchor");
+    b.position = position_at_lat_lon(39.1520, 2.9350);
+    const bool changed = file.change(&b) && file.get(1, &read);
+    check_true(test, "waypoints: changed, its number and creator kept, its version raised",
+               changed && named(read, "Cabrera anchor") && read.number == 2 && read.version == 2 &&
+               same_identity(read.creator, b.creator));
+
+    // Deleted: its slot free, and taken by the next one added
+    const bool removed = file.remove(0) && file.get(0, &read);
+    check_true(test, "waypoints: deleted, marked, its version raised, counted",
+               removed && read.deleted && read.version == 2 && file.deletedCount() == 1 && file.count() == 2);
+
+    waypoint_t d = make_waypoint("Sa Calobra", 39.8500, 2.8000);
+    check_true(test, "waypoints: the next added takes the free slot, with the next number",
+               file.add(&d) && d.slot == 0 && d.number == 4 && file.deletedCount() == 0 && file.slotCount() == 3);
+
+    // Of another device: its creator and version kept, numbered here
+    waypoint_t other = make_waypoint("Puerto Soller", 39.7950, 2.6930);
+    other.creator = { OTHER_DEVICE, 7, 3 };
+    other.version = 5;
+    other.provenance = WAYPOINT_MERGED;
+    const bool adopted = file.adopt(&other, false) && file.get(other.slot, &read);
+    check_true(test, "waypoints: one of another device adopted, its creator and version kept, numbered here",
+               adopted && read.slot == 3 && read.number == 5 && read.version == 5 &&
+               read.creator.device == OTHER_DEVICE && read.provenance == WAYPOINT_MERGED);
+
+    // Compaction: two deleted, the last two waypoints moved into them, the file cut after the last
+    const bool twoRemoved = file.remove(1) && file.remove(0);
+    uint32_t moved = 0;
+    const bool compacted = twoRemoved && file.compact(&moved);
+    check_true(test, "waypoints: compacted, the two at the end moved into the deleted slots",
+               compacted && moved == 2 && file.slotCount() == 2 && file.deletedCount() == 0);
+
+    waypoint_t first = {};
+    waypoint_t second = {};
+    const bool bothRead = file.get(0, &first) && file.get(1, &second);
+    check_true(test, "waypoints: after compaction, each in its new slot with its own number",
+               bothRead && first.slot == 0 && second.slot == 1 && named(first, "Puerto Soller") && first.number == 5 &&
+               named(second, "Dragonera") && second.number == 3);
+    check_near(test, "waypoints: the file cut after the last slot", (double) file_length(file.path()),
+               (double) (WaypointsHeader::bufferLength + 2 * WaypointRecord::bufferLength), 0, " bytes");
+    check_true(test, "waypoints: the copies still the same after compaction", copies_same(file.path()));
+
+    // Opened again: what was written is what is there
+    file.end();
+    const bool reopened = file.begin();
+    check_true(test, "waypoints: opened again, the same count and the next number kept",
+               reopened && file.count() == 2 && file.add(&a) && a.number == 6);
+}
+
+void test_waypoints(self_test_t *test) {
+    const bool folderMade = use_self_test_files(true);
+
+    if (!check_true(test, "waypoints: the self test's folders", folderMade)) {
+        use_self_test_files(false);
+        return;
+    }
+
+    WaypointFile file = WaypointFile(MAIN_WAYPOINTS);
+    unlink_own_file(file.path());
+
+    const bool begun = file.begin();
+
+    if (check_true(test, "waypoints: a new file made, empty", begun && file.slotCount() == 0)) {
+        wrap_test_waypoints(test, file);
+    }
+
+    file.end();
+    unlink_own_file(file.path());
+    use_self_test_files(false);
+}

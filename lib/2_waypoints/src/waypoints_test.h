@@ -1,0 +1,14 @@
+//
+// The self test of the waypoint files
+//
+
+#ifndef NAVIPUTER_WAYPOINTS_TEST_H
+#define NAVIPUTER_WAYPOINTS_TEST_H
+
+struct self_test_t;
+
+// In the self test's main waypoint file: adding, reading back, changing, deleting and reusing a slot, adopting one of
+// another device, compaction, and the copies on both media the same
+void test_waypoints(self_test_t *test);
+
+#endif //NAVIPUTER_WAYPOINTS_TEST_H

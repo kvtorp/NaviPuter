@@ -13,7 +13,8 @@ written only when its text changes, so an unchanged definition costs no rebuild.
   alone, and CHECK_<NAME>, how far the data may stray.
 - lib/1_file_formats/src/file_formats.h, a foundational header (info/layering.md): <Format>HeaderLayout and
   <Format>RecordLayout, on HeaderRecord and LineRecord. Each field has a named getter, and a record's getIndex() comes
-  from its index rule; a header's plain fields have setters too, for a header the device makes; isAt() adds the bounds of its key fields, so that a record read has one place only, and
+  from its index rule; a header's plain fields have setters too, for a header the device makes, and so do a record's
+  fields where the device makes the file; a header ending in the write mark is a MarkedHeader; isAt() adds the bounds of its key fields, so that a record read has one place only, and
   placeAt() gives it the key fields of a place, for repair to rebase it into another copy. A field
   removed or renamed in the definitions removes its getter, and the code that used it stops compiling. The behaviour
   stays handwritten, in classes built on the layouts (lib/2_astronomy/src/ephemeris_files.h).
@@ -162,6 +163,63 @@ def header_setters(fields):
     return lines
 
 
+# The write mark of the device's own files, in the ten bytes before the checksum (MarkedHeader, records.h): a header
+# that ends with these fields is a MarkedHeader
+WRITE_MARK_FIELDS = ("write_mark_device_high", "write_mark_device_low", "write_mark_boot")
+
+
+def is_marked(header):
+    names = tuple(f.name for f in header.fields[-len(WRITE_MARK_FIELDS):])
+
+    if names != WRITE_MARK_FIELDS:
+        return False
+
+    if header.fields[-3].offset != header.size - 2 - 10:
+        raise GenerationError("the write mark fields must be the last ten bytes before the checksum")
+
+    return True
+
+
+def record_setters(fields):
+    """Public setters for the fields of a record the device writes, the key fields left to placeAt()."""
+    lines = []
+
+    for field in fields:
+        if field.key:
+            continue
+
+        name = "set" + camel(field.name)
+
+        if field.base == "ascii":
+            if field.length != FILE_STRING_LENGTH:
+                raise GenerationError(f"field {field.name}: ascii[{field.length}], but file_string holds "
+                                      f"{FILE_STRING_LENGTH}")
+            lines += ["", f"    void {name}(const file_string &value) {{",
+                      f"        updateString({field.offset}, value);", "    }"]
+            continue
+
+        cpp_type = CPP_TYPES[field.base]
+
+        if field.base == "u24":
+            raise GenerationError(f"field {field.name}: u24, which a record the device writes does not take")
+
+        if not field.dimensions:
+            lines += ["", f"    void {name}(const {cpp_type} value) {{",
+                      f"        updateField<{cpp_type}>({field.offset}, value);", "    }"]
+            continue
+
+        parameters = ", ".join(f"const size_t i{n}" for n in range(len(field.dimensions)))
+        flat = "i0"
+
+        for n in range(1, len(field.dimensions)):
+            flat = f"({flat}) * {field.dimensions[n]} + i{n}"
+
+        lines += ["", f"    void {name}({parameters}, const {cpp_type} value) {{",
+                  f"        updateField<{cpp_type}>({field.offset} + ({flat}) * {field.element_size}, value);", "    }"]
+
+    return lines
+
+
 def place_at(rule, fields):
     """
     placeAt(): the key fields of the place index, the index rule taken apart term by term, the slowest first, like the
@@ -202,8 +260,9 @@ def format_classes(file_format):
     prefix = upper(file_format.name)
     header_class = f"{name}HeaderLayout"
     record_class = f"{name}RecordLayout"
+    header_base = "MarkedHeader" if is_marked(file_format.header) else "HeaderRecord"
     lines = [f"// {file_format.file_type.file}: {file_format.name}, file type {file_format.file_type.name}",
-             f"class {header_class} : public HeaderRecord<{prefix}_HEADER_SIZE> {{",
+             f"class {header_class} : public {header_base}<{prefix}_HEADER_SIZE> {{",
              "public:"]
 
     lines += getters(file_format.header.fields)
@@ -219,6 +278,10 @@ def format_classes(file_format):
 
     lines += getters(file_format.record.fields)
     lines += place_at(file_format.index, file_format.record.fields)
+
+    # A file the device makes is written field by field; the pipeline's files are only read on the device
+    if file_format.file_type.made_by == "device":
+        lines += record_setters(file_format.record.fields)
 
     lines += ["", "protected:"]
 

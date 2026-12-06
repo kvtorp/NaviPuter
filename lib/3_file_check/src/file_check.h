@@ -83,11 +83,23 @@ typedef enum {
     OWN_NOTHING,            // No flash copy, or flash-only mode
     OWN_FLASH_DELETED,      // The flash's copy, left from a time without the card, deleted
     OWN_TO_CHOOSE,          // A low-loss file newer in the flash: kept apart until the navigator chooses
+    OWN_SAME,               // A high-loss file: the same write mark on both
+    OWN_CARD_REFRESHED,     // A high-loss file: the flash's the newer, copied over the card's
+    OWN_FLASH_REFRESHED,    // A high-loss file: the card's the newer, or the flash had none, copied over the flash's
+    OWN_MERGED,             // A high-loss file of another device on the card: merged into the flash's, and copied back
     OWN_FAILED
 } own_reconcile_t;
 
 // When the card mounts: the flash's copy of a file kept in one copy, deleted, or kept apart for the navigator's choice
 own_reconcile_t reconcile_own_file(const own_file_info_t &info, const char *cardPath);
+
+/*
+ * The high-loss files, kept on both media (the waypoints): when the card mounts, the newer copy of the same device
+ * over the older, by the write mark; a card of another device merged into the flash's, which keeps this device's
+ * numbering, and the result copied back over the card. A merge that cannot be done keeps the flash's apart
+ */
+const own_file_info_t *high_loss_file(uint8_t fileType);
+own_reconcile_t reconcile_high_loss_file(const own_file_info_t &info, const char *cardPath);
 
 /*
  * Every own file, in the set in use; at startup, after the system store has set the write mark, before any is opened:

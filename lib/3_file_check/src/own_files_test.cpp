@@ -3,6 +3,8 @@
 #include <observation_files.h>
 #include <ephemeris_files.h>
 #include <result_log.h>
+#include <waypoints.h>
+#include <geodesy.h>
 #include <self_test.h>
 #include <fcntl.h>
 #include <string.h>
@@ -424,6 +426,135 @@ static void test_result_log_starts_over(self_test_t *test) {
 }
 
 
+// ************** The high-loss files: the waypoints
+
+// The card's and the flash's copies of a file the same, byte for byte
+static bool copies_same(const char *cardPath) {
+    return files_same(cardPath, flash_of(cardPath));
+}
+
+static waypoint_t test_waypoint(const char *name, const double latitude, const double longitude) {
+    waypoint_t waypoint;
+    strncpy(waypoint.name.buffer, name, FILE_STRING_LENGTH);
+    waypoint.position = position_at_lat_lon(latitude, longitude);
+    return waypoint;
+}
+
+// The waypoint of a name in the main file, by a look through it; false if there is none, or it is deleted
+static bool find_waypoint(WaypointFile &file, const char *name, waypoint_t *found) {
+    for (uint32_t slot = 0; slot < file.slotCount(); slot++) {
+        const bool read = file.get(slot, found);
+
+        if (read && !found->deleted && strcmp(found->name.buffer, name) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// A friend's waypoint file on the card, written by another device: the card's copy alone, the flash's left as it is
+static bool write_friends_card(const char *cardPath, const bool withHome) {
+    const write_mark_t mark = current_write_mark();
+    const working_path_t cardOnly = { cardPath, cardPath };
+    WaypointFile card = WaypointFile(cardOnly, false);
+
+    if (file_exists(cardPath)) {
+        unlink(cardPath);
+    }
+
+    set_write_mark({ OTHER_DEVICE, 3 });
+    waypoint_t lighthouse = test_waypoint("Friend's light", 39.0, 2.0);
+    lighthouse.creator = { OTHER_DEVICE, 3, 1 };
+    lighthouse.version = 1;
+    waypoint_t home = test_waypoint("home", 41.0, 2.1);
+    home.creator = { OTHER_DEVICE, 3, 2 };
+    home.version = 1;
+
+    const bool written = card.begin() && card.adopt(&lighthouse, false) && (!withHome || card.adopt(&home, false));
+    card.end();
+    set_write_mark(mark);
+
+    return written;
+}
+
+static void test_high_loss(self_test_t *test) {
+    WaypointFile &file = mainWaypoints;
+    const char *path = file.path();
+    const own_file_info_t *info = high_loss_file(FILE_TYPE_WAYPOINTS);
+    const write_mark_t mark = current_write_mark();
+    waypoint_t found;
+    int repaired = 0;
+    int failed = 0;
+    int lost = 0;
+
+    file.end();
+    unlink_own_file(path);
+
+    waypoint_t home = test_waypoint("Home", 39.5600, 2.6300);
+    waypoint_t reef = test_waypoint("Reef", 39.4000, 2.7000);
+    const bool made = file.begin() && file.add(&home) && file.add(&reef);
+    file.end();
+    check_true(test, "waypoints on both media: two added, the card's and the flash's the same",
+               made && copies_same(path) && info != nullptr && reconcile_high_loss_file(*info, path) == OWN_SAME);
+
+    // Without the card: written to the flash alone, which is then the newer
+    set_card_mounted(false);
+    set_write_mark({ mark.device, mark.boot + 5 });
+    waypoint_t buoy = test_waypoint("Buoy", 39.4500, 2.7500);
+    const bool flashOnly = file.begin() && file.add(&buoy);
+    file.end();
+    set_card_mounted(true);
+    set_write_mark(mark);
+    check_true(test, "waypoints on both media: one added without the card, in the flash alone",
+               flashOnly && !copies_same(path));
+    check_true(test, "waypoints on both media: the card comes back, the flash's newer copy over the card's",
+               info != nullptr && reconcile_high_loss_file(*info, path) == OWN_CARD_REFRESHED && copies_same(path));
+
+    // A friend's card: merged into the flash's, which keeps this device's numbers, and copied back
+    const bool friendsCard = write_friends_card(path, true);
+    check_true(test, "waypoints on both media: a card of another device merged, and copied back",
+               friendsCard && info != nullptr && reconcile_high_loss_file(*info, path) == OWN_MERGED &&
+               copies_same(path));
+
+    const bool opened = file.begin();
+    waypoint_t ownHome;
+    waypoint_t theirHome;
+    const bool numbersKept = opened && find_waypoint(file, "Home", &ownHome) && ownHome.number == home.number &&
+                             find_waypoint(file, "Buoy", &found) && found.number == buoy.number;
+    check_true(test, "waypoints merged: this device's keep their numbers", numbersKept);
+    check_true(test, "waypoints merged: the friend's added, the same name as one here given a suffix",
+               opened && find_waypoint(file, "Friend's light", &found) && found.creator.device == OTHER_DEVICE &&
+               found.provenance == WAYPOINT_MERGED && find_waypoint(file, "home-2", &theirHome) &&
+               file.count() == 5);
+
+    // Deleted here, still on the friend's card: it comes back
+    const bool removed = opened && find_waypoint(file, "Friend's light", &found) && file.remove(found.slot);
+    file.end();
+    const bool cardAgain = write_friends_card(path, false);
+    const bool mergedAgain = removed && cardAgain && info != nullptr &&
+                             reconcile_high_loss_file(*info, path) == OWN_MERGED;
+    const bool back = file.begin() && find_waypoint(file, "Friend's light", &found);
+    check_true(test, "waypoints merged: one deleted here, still on the other card, comes back",
+               mergedAgain && back && file.count() == 5 && file.deletedCount() == 0);
+    file.end();
+
+    // A line of the card's copy damaged: found, and repaired from the flash's
+    test_note(test, "a line of the card's waypoints damaged on purpose: the ER0106, ER0135 and ER1318 lines are "
+              "expected");
+    const bool damaged = flip_byte(path, (off_t) (WaypointsHeader::bufferLength + WaypointRecord::bufferLength + 20));
+    check_true(test, "waypoints: a line of the card's copy damaged, read from the flash's",
+               damaged && file.begin() && file.get(1, &found) && found.number == reef.number);
+    file.end();
+    check_near(test, "waypoints: the file check finds the damaged copy", check_own_copies(), 1, 0, " copies");
+    repair_own_copies(&repaired, &failed, &lost);
+    check_true(test, "waypoints: repaired from the flash's, the copies the same again",
+               repaired == 1 && failed == 0 && lost == 0 && copies_same(path));
+
+    unlink_own_file(path);
+}
+
+
 // ************** Flash-only mode
 
 static void test_flash_only(self_test_t *test) {
@@ -469,6 +600,7 @@ void test_own_files(self_test_t *test) {
     test_history(test);
     test_result_log_starts_over(test);
     clear_test_own_files();
+    test_high_loss(test);
     use_self_test_files(false);
 
     test_flash_only(test);

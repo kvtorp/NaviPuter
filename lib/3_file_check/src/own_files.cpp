@@ -12,6 +12,7 @@
 #include <persistence.h>
 #include <observation_files.h>
 #include <result_log.h>
+#include <waypoints.h>
 #include <logging.h>
 #include <fcntl.h>
 #include <string.h>
@@ -43,6 +44,13 @@ static const own_file_info_t HISTORY_FILES[] = {
 
 static constexpr size_t HISTORY_FILE_COUNT = sizeof(HISTORY_FILES) / sizeof(HISTORY_FILES[0]);
 
+// The files kept on both media, the high-loss ones
+static const own_file_info_t HIGH_LOSS_FILES[] = {
+    { "Waypoints", FILE_TYPE_WAYPOINTS, MAIN_WAYPOINTS, WaypointsHeader::bufferLength, WaypointRecord::bufferLength },
+};
+
+static constexpr size_t HIGH_LOSS_COUNT = sizeof(HIGH_LOSS_FILES) / sizeof(HIGH_LOSS_FILES[0]);
+
 // The largest header or record of an own file: the buffer they are read into, kept off the stack. An observation line
 // holds a whole observation
 static constexpr size_t larger(const size_t a, const size_t b) {
@@ -56,6 +64,9 @@ static constexpr size_t LARGEST_LINE =
                   larger(ResultInterceptRecord::bufferLength, larger(PersistenceHeader::bufferLength,
                                                                      ArchiveHeader::bufferLength))));
 
+static_assert(WaypointRecord::bufferLength <= LARGEST_LINE && WaypointsHeader::bufferLength <= LARGEST_LINE,
+              "A waypoint line fits the line buffer");
+
 static uint8_t lineBuffer[LARGEST_LINE];
 
 // What the last check found of the files kept in one copy: the copy in use not sound, or no usable copy at all, to be
@@ -68,6 +79,11 @@ static bool ownLost[OWN_FILE_COUNT] = {};
 static bool historyDamaged[HISTORY_FILE_COUNT][RESULT_LOG_PLACES] = {};
 static bool historyPlaceLost[RESULT_LOG_PLACES] = {};
 static bool historyLost = false;
+
+// What it found of the high-loss files: a copy not sound or missing, the card's and the flash's
+static bool highDamaged[HIGH_LOSS_COUNT][2] = {};
+static constexpr uint8_t CARD = 0;
+static constexpr uint8_t FLASH = 1;
 
 const own_file_info_t *own_file(const uint8_t fileType) {
     const own_file_info_t *found = nullptr;
@@ -243,6 +259,89 @@ own_reconcile_t reconcile_own_file(const own_file_info_t &info, const char *card
     return OWN_FLASH_DELETED;
 }
 
+// ************** The high-loss files
+
+const own_file_info_t *high_loss_file(const uint8_t fileType) {
+    const own_file_info_t *found = nullptr;
+
+    for (const own_file_info_t &info : HIGH_LOSS_FILES) {
+        found = info.fileType == fileType ? &info : found;
+    }
+
+    return found;
+}
+
+// The card's copy, of another device, merged into the flash's, and the result copied back over the card's
+static own_reconcile_t merge_copies(const own_file_info_t &info, const char *cardPath, const char *flashPath) {
+    const working_path_t cardOnly = { cardPath, cardPath };
+    const working_path_t flashOnly = { flashPath, flashPath };
+    WaypointFile card = WaypointFile(cardOnly, false);
+    WaypointFile flash = WaypointFile(flashOnly, false);
+    uint32_t added = 0;
+    uint32_t updated = 0;
+
+    const bool opened = info.fileType == FILE_TYPE_WAYPOINTS && card.begin() && flash.begin();
+    const bool merged = opened && merge_waypoints(card, flash, &added, &updated);
+    card.end();
+    flash.end();
+
+    if (!merged) {
+        LOG_ERROR("ER1316", "%s: the card's, of another device, could not be merged; the flash's kept apart", info.label);
+        keep_flash_copy_apart(cardPath);
+        return OWN_FAILED;
+    }
+
+    const own_copy_t result = examine(flashPath, info);
+    const bool copied = copy_own(flashPath, cardPath, info, result.lines);
+
+    if (!copied) {
+        LOG_ERROR("ER1317", "%s: merged in the flash, but not copied back to the card", info.label);
+        return OWN_FAILED;
+    }
+
+    LOG_STATUS("%s: the card's, of another device, merged: %lu added, %lu updated", info.label,
+               (unsigned long) added, (unsigned long) updated);
+    return OWN_MERGED;
+}
+
+own_reconcile_t reconcile_high_loss_file(const own_file_info_t &info, const char *cardPath) {
+    char flashPath[DATA_PATH_LENGTH];
+
+    if (!card_mounted() || !flash_path_of(cardPath, flashPath, sizeof(flashPath))) {
+        return OWN_NOTHING;
+    }
+
+    const own_copy_t card = examine(cardPath, info);
+    const own_copy_t flash = examine(flashPath, info);
+
+    if (!card.headerSound && !flash.headerSound) {
+        return OWN_NOTHING;
+    }
+
+    const bool otherDevice = card.headerSound && flash.headerSound && card.mark.device != flash.mark.device;
+
+    if (otherDevice) {
+        return merge_copies(info, cardPath, flashPath);
+    }
+
+    const bool flashNewer = flash.headerSound && (!card.headerSound || flash.mark.boot > card.mark.boot);
+    const bool cardNewer = card.headerSound && (!flash.headerSound || card.mark.boot > flash.mark.boot);
+
+    if (flashNewer) {
+        LOG_STATUS("%s: the flash's copy is the newer, boot %lu; the card's made from it", info.label,
+                   (unsigned long) flash.mark.boot);
+        return copy_own(flashPath, cardPath, info, flash.lines) ? OWN_CARD_REFRESHED : OWN_FAILED;
+    }
+
+    if (cardNewer) {
+        LOG_STATUS("%s: the card's copy is the newer, boot %lu; the flash's made from it", info.label,
+                   (unsigned long) card.mark.boot);
+        return copy_own(cardPath, flashPath, info, card.lines) ? OWN_FLASH_REFRESHED : OWN_FAILED;
+    }
+
+    return OWN_SAME;
+}
+
 /*
  * The results of a log in the flash added to the end of every copy on the card, each copy on its own; a first result
  * that is already the card's last is not added again. True if every copy took them
@@ -323,6 +422,10 @@ void reconcile_own_files() {
 
     for (const own_file_info_t &info : OWN_FILES) {
         reconcile_own_file(info, working_path(info.paths));
+    }
+
+    for (const own_file_info_t &info : HIGH_LOSS_FILES) {
+        reconcile_high_loss_file(info, working_path(info.paths));
     }
 
     // The results written without the card, then the last result, in case the card missed it; the flash's history
@@ -556,12 +659,51 @@ static int check_history() {
     return bad;
 }
 
+/*
+ * The high-loss files: each copy in use read through. A copy not sound, or missing where the other is there, is
+ * damaged, to be repaired from the other. One with no usable copy at all is reported, never deleted: it costs much to
+ * lose, and the device works on without it
+ */
+static int check_high_loss() {
+    char flashPath[DATA_PATH_LENGTH];
+    int bad = 0;
+
+    for (size_t n = 0; n < HIGH_LOSS_COUNT; n++) {
+        const own_file_info_t &info = HIGH_LOSS_FILES[n];
+        const char *cardPath = working_path(info.paths);
+        const bool flashNamed = flash_path_of(cardPath, flashPath, sizeof(flashPath));
+        const bool flashUsed = flashNamed && !(card_mounted() && flash_copy_kept_apart(cardPath));
+
+        const bool onCard = card_mounted() && file_exists(cardPath);
+        const bool inFlash = flashUsed && file_exists(flashPath);
+
+        highDamaged[n][CARD] = card_mounted() && (onCard || inFlash) && !copy_sound(cardPath, info);
+        highDamaged[n][FLASH] = flashUsed && (onCard || inFlash) && !copy_sound(flashPath, info);
+
+        if (highDamaged[n][CARD]) {
+            LOG_ERROR("ER1318", "%s: the card's copy not sound, or missing, %s", info.label, cardPath);
+        }
+
+        if (highDamaged[n][FLASH]) {
+            LOG_ERROR("ER1319", "%s: the flash's copy not sound, or missing, %s", info.label, flashPath);
+        }
+
+        bad += (highDamaged[n][CARD] ? 1 : 0) + (highDamaged[n][FLASH] ? 1 : 0);
+    }
+
+    return bad;
+}
+
 int check_own_copies() {
-    return check_single_copies() + check_history();
+    return check_single_copies() + check_history() + check_high_loss();
 }
 
 bool own_copies_marked() {
     bool marked = historyLost;
+
+    for (size_t n = 0; n < HIGH_LOSS_COUNT; n++) {
+        marked = marked || highDamaged[n][CARD] || highDamaged[n][FLASH];
+    }
 
     for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
         marked = marked || ownDamaged[n] || ownLost[n];
@@ -757,8 +899,36 @@ static void repair_history(int *repaired, int *failed, int *startedOver) {
     }
 }
 
+// A damaged copy of a high-loss file from the other, where the other is sound; else not repaired
+static void repair_high_loss(int *repaired, int *failed) {
+    char flashPath[DATA_PATH_LENGTH];
+
+    for (size_t n = 0; n < HIGH_LOSS_COUNT; n++) {
+        const own_file_info_t &info = HIGH_LOSS_FILES[n];
+        const char *cardPath = working_path(info.paths);
+        const bool together = card_mounted() && flash_path_of(cardPath, flashPath, sizeof(flashPath)) &&
+                              !flash_copy_kept_apart(cardPath);
+
+        for (uint8_t medium = CARD; medium <= FLASH; medium++) {
+            if (!highDamaged[n][medium]) {
+                continue;
+            }
+
+            const char *damaged = medium == CARD ? cardPath : flashPath;
+            const char *good = medium == CARD ? flashPath : cardPath;
+            const bool other = together && !highDamaged[n][1 - medium];
+            const bool done = other && repair_own_copy(damaged, good, info);
+
+            highDamaged[n][medium] = !done;
+            *repaired += done ? 1 : 0;
+            *failed += done ? 0 : 1;
+        }
+    }
+}
+
 void repair_own_copies(int *repaired, int *failed, int *startedOver) {
     delete_lost_files(startedOver, failed);
+    repair_high_loss(repaired, failed);
 
     // A low-loss file not sound has no other copy: counted as not repaired
     for (const bool damaged : ownDamaged) {
