@@ -1,5 +1,5 @@
 //
-// The screens of the device itself: its clock, and the self test
+// The screens of the device itself: its clock, its health, the self test, and the file check and repair
 //
 
 #ifndef NAVIPUTER_DEVICE_UI_H
@@ -87,6 +87,25 @@ public:
 
 protected:
     void enter() override;
+};
+
+/*
+ * The health of the device and its data files, as the system store keeps it: the card, the boots, the last self test
+ * and file check, the read errors and repairs, and every copy of every data file. Pages turned with ; and .
+ */
+class HealthScreen : public View {
+public:
+    HealthScreen() : View("Health") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    uint8_t page = 0;
+
+    void draw();
 };
 
 #endif //NAVIPUTER_DEVICE_UI_H

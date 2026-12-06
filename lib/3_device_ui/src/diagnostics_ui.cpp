@@ -129,7 +129,7 @@ void FileCheck::enter() {
     }
 
     screen.clearScreen();
-    screen.canvas->println(counts.bad == 0 ? "File check: all OK" : "File check: BAD");
+    screen.canvas->println(counts.bad + counts.ownCopiesBad == 0 ? "File check: all OK" : "File check: BAD");
     screen.canvas->printf("%d OK, %d absent\n", counts.ok, counts.absent);
     screen.canvas->printf("Copies bad %d\n", counts.copiesBad);
     screen.canvas->printf("Own files bad %d", counts.userBad + counts.ownCopiesBad);

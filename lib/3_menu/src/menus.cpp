@@ -78,10 +78,14 @@ Page *getRootMenu() {
     settings->add(new HeightOfEyeWizard());
     settings->add(new ShapeRatioWizard());
 
+    // Maintenance joins Health as its screens are built: the logging destination, the flash span, merging waypoint
+    // files, refreshing the copies
     MenuBase *device = mainMenu->add(new MenuBase("Device"));
-    device->add(new SelfTest());
-    device->add(new FileCheck());
-    device->add(new FileRepair());
+    MenuBase *health = device->add(new MenuBase("Health"));
+    health->add(new HealthScreen());
+    health->add(new SelfTest());
+    health->add(new FileCheck());
+    health->add(new FileRepair());
 
     return new Welcome(mainMenu);
 }

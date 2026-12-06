@@ -10,8 +10,8 @@ screen), {E} Enter, {X} Esc, {T} Tab, {D} Del, {W} a second's wait. STOP is a li
 "SELFTEST DONE"; --ready waits for a line before typing, such as "Init done" after a reset. The log is written to OUT
 as it comes. Prints STOP SEEN or TIMEOUT.
 
-Examples, from any screen: the self test, {O}{W}{E}{W}41 and SELFTEST DONE; the file check, {O}{W}{E}{W}42 and
-"File check done". Uses pyserial, which PlatformIO's Python has.
+Examples, from any screen, Device > Health: the health screen, {O}{W}{E}{W}41{W}1, its pages turned with . and ;; the
+self test, {O}{W}{E}{W}41{W}2 and SELFTEST DONE; the file check, {O}{W}{E}{W}41{W}3 and "File check done". Uses pyserial, which PlatformIO's Python has.
 """
 
 import argparse, sys, time

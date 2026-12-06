@@ -453,8 +453,8 @@ file_check_counts_t check_files() {
     userFilesDamaged = counts.userBad;
     counts.ownCopiesBad = check_own_copies();
 
-    LOG_STATUS("File check done: %d OK, %d absent, %d bad, of them %d copies of the data files", counts.ok,
-               counts.absent, counts.bad, counts.copiesBad);
+    LOG_STATUS("File check done: %d OK, %d absent, %d bad, of them %d copies of the data files; %d copies of own files "
+               "not sound", counts.ok, counts.absent, counts.bad, counts.copiesBad, counts.ownCopiesBad);
 
     return counts;
 }
