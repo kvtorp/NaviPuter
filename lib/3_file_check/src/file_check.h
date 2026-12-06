@@ -51,6 +51,7 @@ typedef struct file_repair_counts_t {
     int userFilesDamaged = 0;       // Found bad by the last check, as the card's copy was read
     int ownCopiesRepaired = 0;      // Copies of the device's own files repaired from the other medium's
     int ownCopiesFailed = 0;
+    int ownFilesStartedOver = 0;    // Own files with no usable copy, deleted: what they held is lost
     int copiesStillBad = 0;         // Checked again after the repair, joins included
 } file_repair_counts_t;
 
@@ -98,8 +99,9 @@ int check_own_copies();
 
 bool own_copies_marked();
 
-// The marked copies repaired from the other medium's, line by line, and the files with no usable copy deleted, to
-// start over when next written; counted into repaired and failed
-void repair_own_copies(int *repaired, int *failed);
+// The marked copies repaired from the other medium's, line by line, counted into repaired and failed; and the files
+// with no usable copy, looked at again, deleted to start over when next written, the result log's three together,
+// counted into startedOver
+void repair_own_copies(int *repaired, int *failed, int *startedOver);
 
 #endif //NAVIPUTER_FILE_CHECK_H

@@ -208,9 +208,17 @@ public:
 
     ArchiveFile(const working_path_t &paths, const uint8_t fileType) : paths(paths), fileType(fileType) { }
 
-    // Opens the file, creating it if there is none. Returns false if it cannot be opened, or is not of this type
-    bool open() {
-        const bool exists = own_file_exists(path());
+    // Whether the file must start over: there is none, or no copy is of this type, as one from before a change of
+    // layout. A header damaged with its type intact is not: it is left to the file check and repair
+    bool toStartOver() const {
+        return !own_file_exists(path()) || !own_file_of_type(path(), fileType);
+    }
+
+    /*
+     * Opens the file; with startOver, made again, empty (ResultLog::begin starts the three files over together). Returns
+     * false if it cannot be opened, or its header cannot be read
+     */
+    bool open(const bool startOver) {
         state = RecordState::Corrupt;
         file = open_own_file(path(), true);
 
@@ -219,31 +227,28 @@ public:
             return false;
         }
 
+        const bool restarted = !startOver || restart_own_file(file, path());
+
+        if (!restarted) {
+            LOG_ERROR("ER0398", "Result log file %s could not be started over", path());
+            close();
+            return false;
+        }
+
         header.setFileDescriptors(file);
         record.setFileDescriptors(file);
         header.reset();
 
-        if (exists) {
-            header.read();
-        }
-
-        // A file with no valid header, as one from before a change of layout, starts over, as the lists do: the device
-        // stays usable. Its count of nought invalidates every line in it
-        const bool valid = exists && header.getState() == RecordState::Synced && header.getFileType() == fileType;
-
-        if (exists && !valid) {
-            LOG_ERROR("ER0377", "Result log file %s has no valid header, starting it over", path());
-        }
-
-        if (!valid) {
-            header.reset();
+        if (startOver) {
             header.setFileType(fileType);
             header.setLineCount(0);
             header.saveHeader();
+        } else {
+            header.read();
         }
 
-        if (header.getState() != RecordState::Synced) {
-            LOG_ERROR("ER0398", "Result log file %s: its header could not be written", path());
+        if (header.getState() != RecordState::Synced || header.getFileType() != fileType) {
+            LOG_ERROR("ER0377", "Result log file %s has no valid header; the file check and repair see to it", path());
             close();
             return false;
         }

@@ -126,7 +126,8 @@ static void test_both_media(self_test_t *test, const char *path) {
 
     int repaired = 0;
     int failed = 0;
-    repair_own_copies(&repaired, &failed);
+    int lost = 0;
+    repair_own_copies(&repaired, &failed, &lost);
     check_near(test, "own files: repaired from the flash's copy", repaired, 1, 0, " copies");
     check_near(test, "own files: no repair failed", failed, 0, 0, " copies");
     check_true(test, "own files: after repair, the copies the same", copies_same(path));
@@ -162,52 +163,111 @@ static void test_reconcile(self_test_t *test, const char *path) {
     set_write_mark(mark);
 }
 
-// An observations file with no usable copy, as one from before a change of layout: on the card only, its header junk
-static void test_unrecoverable(self_test_t *test) {
-    static const uint8_t JUNK[ObservationsHeader::bufferLength + 8] = { 0x55, 0xAA };
-    const char *path = working_path(ASTRO_OBSERVATIONS);
-
+// Writes a file on the card alone: the flash copy removed first
+static bool write_card_only(const char *path, const uint8_t *bytes, const size_t size) {
     unlink_own_file(path);
     const int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
-    const bool written = fd >= 0 && write(fd, JUNK, sizeof(JUNK)) == (ssize_t) sizeof(JUNK);
+    const bool written = fd >= 0 && write(fd, bytes, size) == (ssize_t) size;
 
     if (fd >= 0) {
         close(fd);
     }
 
-    check_true(test, "own files: an observations file of junk written on the card", written);
+    return written;
+}
 
-    test_note(test, "an observations file with no usable copy, on purpose: the ER1308 line is expected");
+static off_t file_length(const char *path) {
+    const int fd = open(path, O_RDONLY);
+    const off_t length = fd >= 0 ? lseek(fd, 0, SEEK_END) : -1;
+
+    if (fd >= 0) {
+        close(fd);
+    }
+
+    return length;
+}
+
+// An observations file with no usable copy, as one from before a change of layout: on the card only, its header junk
+static void test_unrecoverable(self_test_t *test) {
+    static const uint8_t JUNK[ObservationsHeader::bufferLength + 3 * ObservationRecord::bufferLength] = { 0x55, 0xAA };
+    const char *path = working_path(ASTRO_OBSERVATIONS);
+    int repaired = 0;
+    int failed = 0;
+    int lost = 0;
+
+    check_true(test, "own files: an observations file of junk written on the card",
+               write_card_only(path, JUNK, sizeof(JUNK)));
+
+    test_note(test, "an observations file with no usable copy, on purpose: the ER1308 lines are expected");
     check_near(test, "own files: the file check marks the file with no usable copy", check_own_copies(), 1, 0,
                " copies");
 
-    int repaired = 0;
-    int failed = 0;
-    repair_own_copies(&repaired, &failed);
-    check_true(test, "own files: the file with no usable copy deleted by the repair",
-               repaired == 1 && failed == 0 && !own_file_exists(path));
+    // Started over by its list after the check, before the repair: looked at again, it is not deleted
+    const uint32_t count = observationList.getObservationCount();
+    check_true(test, "own files: the list starts the file over, empty", count == 0 && own_file_exists(path));
+    check_near(test, "own files: started over, nothing of the old file past the header", (double) file_length(path),
+               ObservationsHeader::bufferLength, 0, " bytes");
+    repair_own_copies(&repaired, &failed, &lost);
+    check_true(test, "own files: written since the check, not deleted by the repair",
+               lost == 0 && failed == 0 && own_file_exists(path));
+
+    // Left as it is: deleted, counted as lost, not as repaired
+    write_card_only(path, JUNK, sizeof(JUNK));
+    check_near(test, "own files: junk again, marked again", check_own_copies(), 1, 0, " copies");
+    repaired = 0;
+    repair_own_copies(&repaired, &failed, &lost);
+    check_true(test, "own files: the file with no usable copy deleted, counted as lost",
+               lost == 1 && repaired == 0 && failed == 0 && !own_file_exists(path));
     check_near(test, "own files: checked again, nothing marked", check_own_copies(), 0, 0, " copies");
 }
 
-// A results file with no valid header opens as an empty log, as the lists start over: the device stays usable
+// Flips a byte of the header's line count in both copies, the file type left: a damaged header, not another layout
+static bool damage_both_headers(const char *path) {
+    char flashPath[DATA_PATH_LENGTH];
+    const bool named = flash_path_of(path, flashPath, sizeof(flashPath));
+
+    return named && flip_byte(path, 2) && flip_byte(flashPath, 2);
+}
+
+static bool result_files_gone() {
+    return !own_file_exists(working_path(ASTRO_RESULTS)) && !own_file_exists(working_path(ASTRO_RESULT_OBSERVATIONS)) &&
+           !own_file_exists(working_path(ASTRO_RESULT_INTERCEPTS));
+}
+
+// The result log: started over only as a whole, and only for another layout; a damaged header is left to the repair
 static void test_result_log_starts_over(self_test_t *test) {
-    static const uint8_t JUNK[ArchiveHeader::bufferLength + 8] = { 0x55, 0xAA };
+    static const uint8_t OLD[ArchiveHeader::bufferLength + 2 * ResultRecord::bufferLength] = { 15, 0xAA };
     static ArchiveFile<ResultRecord> results = ArchiveFile<ResultRecord>(ASTRO_RESULTS, FILE_TYPE_RESULTS);
     const char *path = working_path(ASTRO_RESULTS);
+    int repaired = 0;
+    int failed = 0;
+    int lost = 0;
 
-    unlink_own_file(path);
-    const int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
-    const bool written = fd >= 0 && write(fd, JUNK, sizeof(JUNK)) == (ssize_t) sizeof(JUNK);
+    // A results file of a retired type: the three files start over together, nothing left past the headers
+    const bool begun = resultLog.begin();
+    resultLog.end();
+    const bool written = begun && write_card_only(path, OLD, sizeof(OLD));
+    check_true(test, "own files: a results file of a retired type", written && results.toStartOver());
+    test_note(test, "a results file of a retired type, on purpose: the result log starts over");
+    const bool begunAgain = resultLog.begin();
+    const uint32_t count = resultLog.results.getCount();
+    resultLog.end();
+    check_true(test, "own files: the result log started over, empty", begunAgain && count == 0);
+    check_near(test, "own files: started over, nothing of the old file past the header", (double) file_length(path),
+               ArchiveHeader::bufferLength, 0, " bytes");
 
-    if (fd >= 0) {
-        close(fd);
-    }
-
-    test_note(test, "a results file of junk, on purpose: the ER0106 and ER0377 lines are expected");
-    const bool opened = written && results.open();
-    check_true(test, "own files: a results file of junk opens, started over, empty", opened && results.getCount() == 0);
+    // A header damaged in both copies, its type intact: not started over, refused and left to the file check
+    const bool damaged = damage_both_headers(path);
+    test_note(test, "a results header damaged on purpose: the ER0106, ER0377 and ER1308 lines are expected");
+    check_true(test, "own files: a damaged results header, not to start over", damaged && !results.toStartOver());
+    check_true(test, "own files: a damaged results header, refused", !results.open(false));
     results.close();
-    unlink_own_file(path);
+
+    // The file check marks it lost; the repair deletes the three files together
+    check_near(test, "own files: the damaged results file marked", check_own_copies(), 1, 0, " copies");
+    repair_own_copies(&repaired, &failed, &lost);
+    check_true(test, "own files: the result log's three files deleted together, counted as lost",
+               lost == 3 && failed == 0 && result_files_gone());
 }
 
 static void test_flash_only(self_test_t *test) {

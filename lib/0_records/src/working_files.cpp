@@ -391,6 +391,36 @@ bool own_file_exists(const char *cardPath) {
     return onCard || inFlash;
 }
 
+static bool first_byte_is(const char *path, const uint8_t fileType) {
+    uint8_t first = 0;
+    const int fd = open(path, O_RDONLY);
+    const bool read = fd >= 0 && ::read(fd, &first, 1) == 1;
+
+    if (fd >= 0) {
+        close(fd);
+    }
+
+    return read && first == fileType;
+}
+
+bool own_file_of_type(const char *cardPath, const uint8_t fileType) {
+    char flashPath[DATA_PATH_LENGTH];
+    const bool onCard = cardMounted && first_byte_is(cardPath, fileType);
+    const bool flashUsed = !(cardMounted && flash_copy_kept_apart(cardPath));
+    const bool inFlash = flashUsed && flash_path_of(cardPath, flashPath, sizeof(flashPath)) &&
+                         first_byte_is(flashPath, fileType);
+
+    return onCard || inFlash;
+}
+
+bool restart_own_file(own_file_t &file, const char *cardPath) {
+    close_own_file(file);
+    unlink_own_file(cardPath);
+    file = open_own_file(cardPath, true);
+
+    return file.primary >= 0;
+}
+
 bool unlink_own_file(const char *cardPath) {
     char flashPath[DATA_PATH_LENGTH];
 

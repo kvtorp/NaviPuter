@@ -157,20 +157,28 @@ void ResultInterceptRecord::getEntry(result_intercept_t *entry) const {
 // Files
 
 bool ResultLog::begin() {
-    const bool resultsOpened = results.open();
+    // A result holds its place in the other two files, so the three start over together, or none does: a file missing
+    // or of before a change of layout starts all three over
+    const bool startOver = results.toStartOver() || observations.toStartOver() || intercepts.toStartOver();
+
+    if (startOver) {
+        LOG_STATUS("Result log new, or of an earlier layout: its three files started over");
+    }
+
+    const bool resultsOpened = results.open(startOver);
 
     if (!resultsOpened) {
         return false;
     }
 
-    const bool observationsOpened = observations.open();
+    const bool observationsOpened = observations.open(startOver);
 
     if (!observationsOpened) {
         results.close();
         return false;
     }
 
-    const bool interceptsOpened = intercepts.open();
+    const bool interceptsOpened = intercepts.open(startOver);
 
     if (!interceptsOpened) {
         results.close();

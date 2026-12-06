@@ -106,9 +106,11 @@ static void show_repair(const file_repair_counts_t &counts) {
     screen.canvas->println(notRepaired == 0 ? "Repair: done" : "Repair: NOT ALL");
     screen.canvas->printf("Copies %d fixed\n", counts.copiesRepaired);
     screen.canvas->printf("Failed %d, bad %d\n", counts.copiesFailed, counts.copiesStillBad);
-    screen.canvas->printf("Header copies %d\n", counts.headerSetsRepaired);
-    screen.canvas->printf("Body index %s\n", counts.bodyIndexRebuilt > 0 ? "rebuilt" : "-");
-    screen.canvas->printf("Own copies %d fixed, %d not", counts.ownCopiesRepaired, counts.ownCopiesFailed);
+    screen.canvas->printf("Headers %d, index %s\n", counts.headerSetsRepaired,
+                          counts.bodyIndexRebuilt > 0 ? "new" : "-");
+    screen.canvas->printf("Own copies %d fixed, %d not\n", counts.ownCopiesRepaired, counts.ownCopiesFailed);
+    // Nothing to repair them from: deleted, what they held lost
+    screen.canvas->printf("Own files lost %d", counts.ownFilesStartedOver);
     screen.update();
 }
 

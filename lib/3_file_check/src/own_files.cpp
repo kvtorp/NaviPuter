@@ -388,8 +388,75 @@ static bool repair_own_copy(const char *damagedPath, const char *goodPath, const
     return repaired && copy_sound(damagedPath, info);
 }
 
-void repair_own_copies(int *repaired, int *failed) {
+// The three files of the result log: a result holds its place in the other two, so they are deleted together
+static bool in_result_log(const own_file_info_t &info) {
+    return info.fileType == FILE_TYPE_RESULTS || info.fileType == FILE_TYPE_RESULT_OBSERVATIONS ||
+           info.fileType == FILE_TYPE_RESULT_INTERCEPTS;
+}
+
+// Whether a copy's header is usable, read twice: a read that fails once, the commonest fault of a card, is no reason
+static bool header_usable(const char *path, const own_file_info_t &info) {
+    return examine(path, info).headerSound || examine(path, info).headerSound;
+}
+
+/*
+ * Still no usable copy, looked at again just before deleting: the check may have met a passing read error, or the file
+ * may have been started over and written since
+ */
+static bool still_lost(const own_file_info_t &info) {
     char flashPath[DATA_PATH_LENGTH];
+    const char *cardPath = working_path(info.paths);
+    const bool flashNamed = flash_path_of(cardPath, flashPath, sizeof(flashPath));
+
+    return !header_usable(cardPath, info) && !(flashNamed && header_usable(flashPath, info));
+}
+
+/*
+ * The files marked with no usable copy, if they still have none, deleted, each to start over when next written; the
+ * result log's three files together. Counted into startedOver and failed
+ */
+static void delete_lost_files(int *startedOver, int *failed) {
+    bool confirmed[OWN_FILE_COUNT] = {};
+    bool resultLogLost = false;
+
+    for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
+        confirmed[n] = ownLost[n] && card_mounted() && still_lost(OWN_FILES[n]);
+        resultLogLost = resultLogLost || (confirmed[n] && in_result_log(OWN_FILES[n]));
+
+        if (ownLost[n] && !confirmed[n]) {
+            LOG_STATUS("%s: a copy usable when looked at again, not deleted", OWN_FILES[n].label);
+        }
+
+        ownLost[n] = false;
+    }
+
+    for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
+        const own_file_info_t &info = OWN_FILES[n];
+        const char *cardPath = working_path(info.paths);
+        const bool toDelete = confirmed[n] || (resultLogLost && in_result_log(info) && own_file_exists(cardPath));
+
+        if (!toDelete) {
+            continue;
+        }
+
+        const bool deleted = unlink_own_file(cardPath);
+
+        if (!deleted) {
+            LOG_ERROR("ER1309", "%s: could not be deleted, %s", info.label, cardPath);
+        }
+
+        // Its copies were deleted, or are still marked by the next check
+        ownDamaged[n][CARD] = false;
+        ownDamaged[n][FLASH] = false;
+        *startedOver += deleted ? 1 : 0;
+        *failed += deleted ? 0 : 1;
+    }
+}
+
+void repair_own_copies(int *repaired, int *failed, int *startedOver) {
+    char flashPath[DATA_PATH_LENGTH];
+
+    delete_lost_files(startedOver, failed);
 
     for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
         const own_file_info_t &info = OWN_FILES[n];
@@ -401,19 +468,6 @@ void repair_own_copies(int *repaired, int *failed) {
         const bool together = card_mounted() && flashNamed && !flash_copy_kept_apart(cardPath);
         const bool cardToRepair = ownDamaged[n][CARD] && together;
         const bool flashToRepair = ownDamaged[n][FLASH] && together;
-
-        // No usable copy: both deleted, as the lists clear themselves. Counted as one repair
-        if (ownLost[n] && card_mounted()) {
-            const bool deleted = unlink_own_file(cardPath);
-
-            if (!deleted) {
-                LOG_ERROR("ER1309", "%s: could not be deleted, %s", info.label, cardPath);
-            }
-
-            ownLost[n] = !deleted;
-            *repaired += deleted ? 1 : 0;
-            *failed += deleted ? 0 : 1;
-        }
 
         if (cardToRepair) {
             const bool done = repair_own_copy(cardPath, flashPath, info);

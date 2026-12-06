@@ -553,7 +553,7 @@ file_repair_counts_t repair_files() {
 
     // The navigator's own files, never while the self test repairs its own data copies
     if (!data_copies_testing()) {
-        repair_own_copies(&counts.ownCopiesRepaired, &counts.ownCopiesFailed);
+        repair_own_copies(&counts.ownCopiesRepaired, &counts.ownCopiesFailed, &counts.ownFilesStartedOver);
     }
 
     // The copies checked again, joins and header copies included: a copy whose records are sound, but do not follow
@@ -564,9 +564,9 @@ file_repair_counts_t repair_files() {
     counts.copiesStillBad = after.copiesBad;
 
     LOG_STATUS("File repair done: %d copies repaired, %d failed, %d sets of header copies repaired, %d failed, "
-               "%d copies still bad; own files %d copies repaired, %d failed", counts.copiesRepaired,
-               counts.copiesFailed, counts.headerSetsRepaired, counts.headerSetsFailed, counts.copiesStillBad,
-               counts.ownCopiesRepaired, counts.ownCopiesFailed);
+               "%d copies still bad; own files %d copies repaired, %d failed, %d files lost and started over",
+               counts.copiesRepaired, counts.copiesFailed, counts.headerSetsRepaired, counts.headerSetsFailed,
+               counts.copiesStillBad, counts.ownCopiesRepaired, counts.ownCopiesFailed, counts.ownFilesStartedOver);
 
     return counts;
 }

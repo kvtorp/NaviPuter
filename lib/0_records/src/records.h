@@ -180,6 +180,14 @@ bool own_file_exists(const char *cardPath);
 // Removes both copies; true if none is left
 bool unlink_own_file(const char *cardPath);
 
+// Starts a file over: both copies closed, removed and made again, empty, so that no line of the old file is left past
+// the new header. file holds the new copies; false if they could not be made
+bool restart_own_file(own_file_t &file, const char *cardPath);
+
+// Whether a copy of the file in use begins with this file type, the first byte of every header: false when no copy
+// does, as for a file of before a change of layout, whose type id is retired. A header damaged elsewhere still has it
+bool own_file_of_type(const char *cardPath, uint8_t fileType);
+
 // Keeps the flash copy of a file apart for the rest of the session, as when it was written by another device: it is
 // neither read nor written until the navigator chooses
 void keep_flash_copy_apart(const char *cardPath);

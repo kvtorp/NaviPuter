@@ -50,7 +50,17 @@ void ObservationList::begin() {
 }
 
 void ObservationList::initialise() {
-    // Resetting the count invalidates every line in the file; they are overwritten as observations are added
+    // Made again, empty: no line of the old file is left past the header, where the file check would find it unsound
+    const bool restarted = restart_own_file(file, working_path(ASTRO_OBSERVATIONS));
+
+    if (!restarted) {
+        LOG_ERROR("ER0399", "Observations file could not be started over");
+        state = RecordState::Corrupt;
+        return;
+    }
+
+    header.setFileDescriptors(file);
+    record.setFileDescriptors(file);
     header.reset();
     header.setFileType();
     header.setObservationCount(0);
