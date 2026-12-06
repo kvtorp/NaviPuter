@@ -11,6 +11,7 @@
 #include <vector.h>
 #include <Arduino.h>
 #include <logging.h>
+#include <ram_files.h>
 
 // ************** Shared by the astronomy tests
 
@@ -299,6 +300,12 @@ static void check_rebuilt_index(self_test_t *test, const char *how) {
     check_true(test, name, missing == 0);
 }
 
+static bool files_same(const char *pathA, const char *pathB);
+static bool copy_file(const char *from, const char *to, size_t length);
+
+// Where the index built in memory is kept aside, to compare with the one built in place
+static const char *TEST_BODY_INDEX_ASIDE = "/sd/navi/test/body-in-memory.idx";
+
 static void wrap_test_body_index_rebuild(self_test_t *test) {
     // Missing: built from nothing
     unlink(TEST_BODY_INDEX);
@@ -316,6 +323,35 @@ static void wrap_test_body_index_rebuild(self_test_t *test) {
     if (check_true(test, "vertex 0 damaged on purpose", vertexDamaged)) {
         check_rebuilt_index(test, "damaged vertex 0");
     }
+
+    // Built in its file, as when there is no memory to build it in, as an index too large would be
+    const bool aside = copy_file(TEST_BODY_INDEX, TEST_BODY_INDEX_ASIDE, SIZE_MAX);
+    unlink(TEST_BODY_INDEX);
+    ram_files_refuse(true);
+    check_rebuilt_index(test, "built in place, no memory to build in");
+    ram_files_refuse(false);
+    check_true(test, "built in place: the same bytes as built in memory",
+               aside && files_same(TEST_BODY_INDEX, TEST_BODY_INDEX_ASIDE));
+    unlink(TEST_BODY_INDEX_ASIDE);
+
+    // In the flash, where built in place it took 218 s (LittleFS rewrites the rest of a file for every change in its
+    // middle): built in memory, written out in a row
+    static const char *FLASH_TEST_BODY_INDEX = "/flash/navi/test/body.idx";
+
+    if (file_exists(FLASH_TEST_BODY_INDEX)) {
+        unlink(FLASH_TEST_BODY_INDEX);
+    }
+
+    const unsigned long started = millis();
+    BodyIndexFile flashIndex = BodyIndexFile(FLASH_TEST_BODY_INDEX);
+    flashIndex.initialise();
+    const double seconds = (millis() - started) / 1000.0;
+
+    check_true(test, "in the flash: built, one name for every body in the catalogues",
+               flashIndex.getState() == RecordState::Synced &&
+               flashIndex.getMatchCount() == BodyIndex.countCatalogueBodies());
+    check_at_most(test, "in the flash: built in seconds, not minutes", seconds, 10, " s");
+    unlink(FLASH_TEST_BODY_INDEX);
 }
 
 void test_body_index_rebuild(self_test_t *test) {

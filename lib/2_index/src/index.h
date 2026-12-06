@@ -151,6 +151,13 @@ protected:
         fileName = name;
     }
 
+    const char *getFileName() const {
+        return fileName;
+    }
+
+    // Replaces the file with a new, empty index: header and root vertex; leaves the file open
+    void startEmpty();
+
 private:
 
     const char *fileName = nullptr;
@@ -161,8 +168,6 @@ private:
     IndexVertex vertex = IndexVertex();
     IndexVertex nextVertex = IndexVertex();
 
-    // Replaces the file with a new, empty index: header and root vertex; leaves the file open
-    void startEmpty();
     void makeNextVertex(uint8_t edge);
     bool findFirstMatch(uint32_t root, index_result_t *result);
 

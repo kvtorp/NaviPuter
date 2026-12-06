@@ -40,7 +40,14 @@ public:
     bool keepFlashCopy();
 
 private:
+    /*
+     * Built in memory (ram_files.h), then written out in a row where it belongs: in place, every name added changes
+     * the file in its middle, which costs minutes on the flash. Where memory runs short, built in place instead: an
+     * index of many more names, such as of waypoints, may not fit
+     */
     void rebuild(uint32_t expectedMatches);
+    bool rebuildInMemory();
+    void rebuildInPlace();
     void wrapRebuild();
 
     uint32_t countStars();

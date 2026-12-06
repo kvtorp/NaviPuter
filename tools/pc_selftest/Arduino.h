@@ -58,9 +58,9 @@ inline unsigned long micros() {
     return (unsigned long) duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
-// A path under /sd/ or /flash/ in the copy of the card and the flash; any other as it is
+// A path under /sd/, /flash/ or /ram (ram_files.h) in the copy of the card and the flash; any other as it is
 inline const char *pc_path(const char *path, std::string *buffer) {
-    if (strncmp(path, "/sd/", 4) != 0 && strncmp(path, "/flash/", 7) != 0) {
+    if (strncmp(path, "/sd/", 4) != 0 && strncmp(path, "/flash/", 7) != 0 && strncmp(path, "/ram", 4) != 0) {
         return path;
     }
 

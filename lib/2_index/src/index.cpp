@@ -35,7 +35,10 @@ void Index::startEmpty() {
     vertex0.reset();
 
     // Start over in a new file: nothing of the old one is kept
-    close(fileDescriptor);
+    if (fileDescriptor >= 0) {
+        close(fileDescriptor);
+    }
+
     fileDescriptor = -1;
 
     if (file_exists(fileName)) {
@@ -94,7 +97,9 @@ void Index::initialise() {
         startEmpty();
     }
 
+    // Closed, and forgotten: a number kept would close another file that is given it next
     close(fileDescriptor);
+    fileDescriptor = -1;
 
     if (header.getState() != RecordState::Synced) {
         state = RecordState::Corrupt;

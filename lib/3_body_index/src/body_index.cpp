@@ -1,5 +1,6 @@
 #include "body_index.h"
 #include <ephemeris_files.h>
+#include <ram_files.h>
 #include <fcntl.h>
 #include <string.h>
 
@@ -94,19 +95,14 @@ static bool wrap_copy(const int from, const int to) {
     return written && readBytes == 0 && fsync(to) == 0;
 }
 
-bool BodyIndexFile::keepFlashCopy() {
-    const bool same = card_mounted() && files_same(INDEX_HEAVENLY_BODY, INDEX_HEAVENLY_BODY_FLASH);
-
-    if (!card_mounted() || same) {
-        return same;
+// A file copied whole over another, made afresh
+static bool copy_whole(const char *fromPath, const char *toPath) {
+    if (file_exists(toPath)) {
+        unlink(toPath);
     }
 
-    if (file_exists(INDEX_HEAVENLY_BODY_FLASH)) {
-        unlink(INDEX_HEAVENLY_BODY_FLASH);
-    }
-
-    const int from = open(INDEX_HEAVENLY_BODY, O_RDONLY);
-    const int to = from >= 0 ? open(INDEX_HEAVENLY_BODY_FLASH, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
+    const int from = open(fromPath, O_RDONLY);
+    const int to = from >= 0 ? open(toPath, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
     const bool copied = to >= 0 && wrap_copy(from, to);
 
     if (from >= 0) {
@@ -116,6 +112,18 @@ bool BodyIndexFile::keepFlashCopy() {
     if (to >= 0) {
         close(to);
     }
+
+    return copied;
+}
+
+bool BodyIndexFile::keepFlashCopy() {
+    const bool same = card_mounted() && files_same(INDEX_HEAVENLY_BODY, INDEX_HEAVENLY_BODY_FLASH);
+
+    if (!card_mounted() || same) {
+        return same;
+    }
+
+    const bool copied = copy_whole(INDEX_HEAVENLY_BODY, INDEX_HEAVENLY_BODY_FLASH);
 
     // A copy cut short does not match the catalogues: rebuilt in the flash, or copied again at the next start
     if (!copied) {
@@ -146,9 +154,69 @@ uint32_t BodyIndexFile::countSolarBodies() {
     return count;
 }
 
+// The body index while it is built in memory
+static const char *RAM_BODY_INDEX = "/ram/body.idx";
+
 void BodyIndexFile::rebuild(const uint32_t expectedMatches) {
     const unsigned long start = micros();
+    const bool builtInMemory = rebuildInMemory();
 
+    if (!builtInMemory) {
+        LOG_STATUS("Body index: not built in memory, built in its file instead");
+        rebuildInPlace();
+    }
+
+    LOG_STATUS("Body index rebuilt %s in %lu us", builtInMemory ? "in memory" : "in place", micros() - start);
+
+    // Not rebuilt again: a mismatch that a rebuild does not cure, such as a damaged catalogue or two names that read
+    // the same, would only repeat. The index is used as it is
+    if (getMatchCount() != expectedMatches) {
+        // TODO self-heal (info/verification-and-integrity.md): flag the body index for the file manager's repair
+        LOG_ERROR("ER0394", "Body index rebuilt with %lu names, the catalogues have %lu",
+                  (unsigned long) getMatchCount(), (unsigned long) expectedMatches);
+        return;
+    }
+}
+
+bool BodyIndexFile::rebuildInMemory() {
+    const char *target = getFileName();
+    const bool begun = ram_files_begin();
+
+    if (!begun) {
+        return false;
+    }
+
+    // A new, empty index in memory, every name added to it there
+    setFileName(RAM_BODY_INDEX);
+    startEmpty();
+    closeFile();
+    openFile(true);
+
+    const bool opened = getState() == RecordState::Synced;
+
+    // Nothing to sync in memory: on the PC, where /ram is a folder, every sync costs
+    if (opened) {
+        syncEachWrite(false);
+        wrapRebuild();
+        closeFile();
+        syncEachWrite(true);
+    }
+
+    // Written out in a row where it belongs, then read afresh from there
+    const bool built = opened && !ram_files_out_of_memory();
+    const bool written = built && copy_whole(RAM_BODY_INDEX, target);
+    ram_files_end();
+    setFileName(target);
+    Index::initialise();
+
+    if (built && !written) {
+        LOG_ERROR("ER1405", "Body index: built in memory, but not written to %s", target);
+    }
+
+    return written && getState() == RecordState::Synced;
+}
+
+void BodyIndexFile::rebuildInPlace() {
     /*
      * Builds on what Index::initialise() left: an index that did not load cleanly was replaced by an empty one there,
      * and an incomplete but sound index is completed, as adding a name that is already present changes nothing.
@@ -165,17 +233,6 @@ void BodyIndexFile::rebuild(const uint32_t expectedMatches) {
     wrapRebuild();
     closeFile();
     syncEachWrite(true);
-
-    LOG_STATUS("Body index rebuilt in %lu us", micros() - start);
-
-    // Not rebuilt again: a mismatch that a rebuild does not cure, such as a damaged catalogue or two names that read
-    // the same, would only repeat. The index is used as it is
-    if (getMatchCount() != expectedMatches) {
-        // TODO self-heal (info/verification-and-integrity.md): flag the body index for the file manager's repair
-        LOG_ERROR("ER0394", "Body index rebuilt with %lu names, the catalogues have %lu",
-                  (unsigned long) getMatchCount(), (unsigned long) expectedMatches);
-        return;
-    }
 }
 
 void BodyIndexFile::wrapRebuild() {
