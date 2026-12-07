@@ -13,7 +13,7 @@
 /*
  * Find: the waypoints whose names or numbers begin with what is typed, as the body chooser shows bodies; Tab completes
  * to where the names part, Del takes a letter back. Enter shows the first: its number, name and position, with
- * 1 use it as origin, 2 as destination, 3 delete it (3 again to confirm). Any other key leaves
+ * 1 use it as origin, 2 as destination, 0 delete it (1 to confirm: one thumb, then the other). Any other key leaves
  */
 class FindWaypoint : public Page {
 public:

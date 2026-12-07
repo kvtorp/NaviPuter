@@ -66,7 +66,7 @@ void FindWaypoint::drawChosen() {
     screen.clearScreen();
     screen.printf("WP%lu\n%s\n%s\n", (unsigned long) chosen.number, chosen.name.buffer, positionText);
     screen.println("1 Origin 2 Destin.");
-    screen.print("3 Delete");
+    screen.print("0 Delete");
     screen.update();
 }
 
@@ -138,22 +138,23 @@ void FindWaypoint::notifyEnter() {
     drawChosen();
 }
 
-// What a key does to the waypoint shown: 1 origin, 2 destination, 3 delete and 3 again to confirm; any other leaves
+// What a key does to the waypoint shown: 1 origin, 2 destination, 0 delete and 1 to confirm; any other leaves. Delete
+// and its confirmation sit at opposite ends of the keyboard, one for each thumb, against deleting by accident
 void FindWaypoint::act(const char c) {
     char text[MESSAGE_LENGTH];
 
-    if (state == CONFIRMING && c == '3') {
+    if (state == CONFIRMING && c == '1') {
         const bool removed = waypointLibrary.remove(chosen.slot);
         describe(text, sizeof(text), removed ? "Deleted" : "NOT deleted", chosen);
         screen.message.show(parent, text);
         return;
     }
 
-    if (state == SHOWING && c == '3') {
+    if (state == SHOWING && c == '0') {
         state = CONFIRMING;
         screen.clearScreen();
         screen.printf("Delete WP%lu\n%s?\n", (unsigned long) chosen.number, chosen.name.buffer);
-        screen.println("3: delete it");
+        screen.println("1: delete it");
         screen.print("Any other key: keep");
         screen.update();
         return;
