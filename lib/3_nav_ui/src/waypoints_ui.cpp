@@ -1,6 +1,7 @@
 #include "waypoints_ui.h"
 #include <waypoint_library.h>
 #include <persistence.h>
+#include <places.h>
 #include <result_log.h>
 #include <geodesy.h>
 #include <string.h>
@@ -161,13 +162,8 @@ void FindWaypoint::act(const char c) {
     if (state == SHOWING && (c == '1' || c == '2')) {
         const bool origin = c == '1';
 
-        if (origin) {
-            Persistence.setOriginLatLon(chosen.position.latitude, chosen.position.longitude, PROVIDED);
-        } else {
-            Persistence.setDestinationLatLon(chosen.position.latitude, chosen.position.longitude, PROVIDED);
-        }
-
-        const bool saved = save_persistence();
+        const bool saved = origin ? places.setOrigin(chosen.position, PROVIDED, chosen.provenance)
+                                  : places.setDestination(chosen.position, PROVIDED, chosen.provenance);
         describe(text, sizeof(text), origin ? "Origin:" : "Destination:", chosen);
         strncat(text, saved ? "" : "\nnot saved", sizeof(text) - strlen(text) - 1);
         screen.message.show(parent, text, chosen.position);
@@ -243,7 +239,7 @@ static bool last_fix(position_coords *position) {
 }
 
 void SavePositionWaypoint::enter() {
-    const position_p origin = Persistence.getOrigin();
+    const position_p origin = places.origin();
     const bool known = fromFix ? last_fix(&position) : origin.provenance != NOT_SET;
 
     if (!known) {

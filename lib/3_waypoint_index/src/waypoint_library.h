@@ -67,6 +67,18 @@ public:
     // Adds a waypoint made here (WaypointFile::add), its name made unique, and puts it in the index
     bool add(waypoint_t *waypoint);
 
+    // The waypoint of a name, as the index sees it, case left aside; false if there is none
+    bool findName(const file_string &name, waypoint_t *found);
+
+    /*
+     * A waypoint of a name reserved for the places (places.h), ORIGIN and the like: changed to the position and
+     * provenance where it is there, else added under that name as it is. A name the navigator gives can never be one
+     */
+    bool setReserved(const char *name, const position_coords &position, waypoint_provenance_t provenance);
+
+    // The waypoint of a reserved name deleted; true if there is none afterwards
+    bool removeReserved(const char *name);
+
     // Changes the waypoint in waypoint's slot, its name made unique, and the index with it
     bool change(waypoint_t *waypoint);
 
@@ -88,6 +100,7 @@ private:
     bool initialised = false;   // The index has its path: nothing is changed before
 
     bool indexWaypoint(const waypoint_t &waypoint, bool add);
+    bool addAsIs(waypoint_t *waypoint);
 };
 
 extern WaypointLibrary waypointLibrary;

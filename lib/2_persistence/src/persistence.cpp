@@ -20,8 +20,8 @@ void setup_persistence() {
 
     LOG_STATUS("Persistence setup");
 
-    // On the card and in the flash, kept open for the device's life: every save goes to both
-    const own_file_t file = open_own_file(PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, true);
+    // On the card, or in the flash without it, kept open for the device's life
+    own_file_t file = open_own_file(PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE, true);
 
     if (file.primary < 0) {
         LOG_ERROR("ER0123", "Failed to open persistence file for RW");
@@ -39,7 +39,19 @@ void setup_persistence() {
     const bool headerRight = header.getState() == RecordState::Synced &&
                              header.getFileType() == FILE_TYPE_PERSISTENCE;
 
-    if (!headerRight || Persistence.getState() != RecordState::Synced) {
+    // Started over, made again empty: a record of an older, longer layout would leave its end behind the new one
+    const bool startOver = !headerRight || Persistence.getState() != RecordState::Synced;
+    const bool restarted = !startOver || restart_own_file(file, PERSISTENCE_FILE, FILE_TYPE_PERSISTENCE);
+
+    if (!restarted) {
+        LOG_ERROR("ER0144", "Persistence file could not be started over; kept in memory only");
+        set_defaults();
+        return;
+    }
+
+    if (startOver) {
+        header.setFileDescriptors(file);
+        Persistence.setFileDescriptors(file);
         header.reset();
         header.setFileType();
         header.setVersion();
@@ -76,47 +88,9 @@ bool save_persistence() {
 
 // Record bodies
 
-void PersistenceRecord::setOriginLatLon(const double latitude, const double longitude, const provenance_option provenance) {
-    setPlace(ORIGIN, position_at_lat_lon(latitude, longitude), provenance);
-}
-
-
-void PersistenceRecord::setOriginLocation(const Vector3D &location, const provenance_option provenance) {
-    setPlace(ORIGIN, position_at_location(location), provenance);
-}
-
-
-void PersistenceRecord::setDestinationLatLon(const double latitude, const double longitude, const provenance_option provenance) {
-    setPlace(DESTINATION, position_at_lat_lon(latitude, longitude), provenance);
-}
-
-
-void PersistenceRecord::setDestinationLocation(const Vector3D &location, const provenance_option provenance) {
-    setPlace(DESTINATION, position_at_location(location), provenance);
-}
-
 
 void PersistenceRecord::setCourse(const double course, const provenance_option provenance) {
     setScalar(COURSE, normalise_course(course), provenance);
-}
-
-
-position_p PersistenceRecord::getPlace(const size_t offset) const {
-    position_p place;
-    place.position.longitude = getDouble(offset + PLACE_LONGITUDE);
-    place.position.latitude = getDouble(offset + PLACE_LATITUDE);
-    place.position.location = getField<Vector3D>(offset + PLACE_LOCATION);
-    place.provenance = provenance_option(getByte(offset + PLACE_PROVENANCE));
-
-    return place;
-}
-
-
-void PersistenceRecord::setPlace(const size_t offset, const position_coords &position, const provenance_option provenance) {
-    updateDouble(offset + PLACE_LONGITUDE, position.longitude);
-    updateDouble(offset + PLACE_LATITUDE, position.latitude);
-    updateField<Vector3D>(offset + PLACE_LOCATION, position.location);
-    updateByte(offset + PLACE_PROVENANCE, provenance);
 }
 
 

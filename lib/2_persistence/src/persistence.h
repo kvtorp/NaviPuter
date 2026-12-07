@@ -33,9 +33,10 @@ public:
     uint16_t getVersion() const {
         return getShort(1);
     }
-    // 2: origin and destination with their locations; 3: the logging destination
+    // 2: origin and destination with their locations; 3: the logging destination; 4: origin and destination out, kept
+    // as waypoints (info/waypoints.md)
     void setVersion() {
-        updateShort(1, 3);
+        updateShort(1, 4);
     }
 
     // Every header saved carries the write mark of this boot
@@ -56,17 +57,7 @@ public:
  * Month 1 byte
  * Day 1 byte
  *
- * Loxodromic data
- * Origin
- * Longitude 8 bytes
- * Latitude 8 bytes
- * Location x, y, z 8 bytes each, earth-fixed geocentric
- * Provenance 1 byte
- * Destination
- * Longitude 8 bytes
- * Latitude 8 bytes
- * Location x, y, z 8 bytes each, earth-fixed geocentric
- * Provenance 1 byte
+ * Loxodromic data; the origin and destination are waypoints of their own (places.h, info/waypoints.md)
  * Course 8 bytes
  * Provenance 1 byte
  * Distance 8 bytes
@@ -90,7 +81,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<152, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<70, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -143,31 +134,8 @@ public:
     /*
      * Loxodromic data
      * The record is where these are kept: they are read from it when needed, and the record is saved with
-     * save_persistence() after a change. A position is kept both ways, latitude and longitude and the location, and
-     * reads back exactly as it was set: a setter takes one way and computes the other.
+     * save_persistence() after a change. The origin and destination are not here: they are waypoints (places.h)
      */
-
-    position_p getOrigin() const {
-        return getPlace(ORIGIN);
-    }
-    void setOriginLatLon(const double latitude, const double longitude, const provenance_option provenance);
-    void setOriginLocation(const Vector3D &location, const provenance_option provenance);
-    // A copy of another place, both ways as they are
-    void setOrigin(const position_p &place) {
-        setPlace(ORIGIN, place.position, place.provenance);
-    }
-    void clearOrigin() {
-        setPlace(ORIGIN, position_coords{}, NOT_SET);
-    }
-
-    position_p getDestination() const {
-        return getPlace(DESTINATION);
-    }
-    void setDestinationLatLon(const double latitude, const double longitude, const provenance_option provenance);
-    void setDestinationLocation(const Vector3D &location, const provenance_option provenance);
-    void clearDestination() {
-        setPlace(DESTINATION, position_coords{}, NOT_SET);
-    }
 
     // Degrees, kept in [0, 360)
     scalar_p getCourse() const {
@@ -212,35 +180,35 @@ public:
     }
 
     double getOdometer() const {
-        return getDouble(125);
+        return getDouble(43);
     }
     void setOdometer(double odo) {
-        updateDouble(125, odo);
+        updateDouble(43, odo);
     }
 
     // Settings
 
     double getHeightOfEye() const {
-        return getDouble(133);
+        return getDouble(51);
     }
     void setHeightOfEye(double meters) {
-        updateDouble(133, meters);
+        updateDouble(51, meters);
     }
 
     double getShapeRatioThreshold() const {
-        return getDouble(141);
+        return getDouble(59);
     }
     void setShapeRatioThreshold(double ratio) {
-        updateDouble(141, ratio);
+        updateDouble(59, ratio);
     }
 
     // A value out of range, read from the file, is the default
     log_destination_t getLogDestination() const {
-        const uint8_t destination = getByte(149);
+        const uint8_t destination = getByte(67);
         return destination < LOG_DESTINATIONS ? (log_destination_t) destination : DEFAULT_LOG_DESTINATION;
     }
     void setLogDestination(const log_destination_t destination) {
-        updateByte(149, destination);
+        updateByte(67, destination);
     }
 
 
@@ -250,24 +218,12 @@ protected:
 
 private:
 
-    // Offsets of the origin and destination, and of the fields within each: longitude, latitude, location, provenance
-    static constexpr size_t ORIGIN = 7;
-    static constexpr size_t DESTINATION = 48;
-    static constexpr size_t PLACE_LONGITUDE = 0;
-    static constexpr size_t PLACE_LATITUDE = 8;
-    static constexpr size_t PLACE_LOCATION = 16;
-    static constexpr size_t PLACE_PROVENANCE = 40;
-
     // Offsets of the scalars with a provenance, each a value and its provenance
-    static constexpr size_t COURSE = 89;
-    static constexpr size_t DISTANCE = 98;
-    static constexpr size_t SPEED = 107;
-    static constexpr size_t DURATION = 116;
+    static constexpr size_t COURSE = 7;
+    static constexpr size_t DISTANCE = 16;
+    static constexpr size_t SPEED = 25;
+    static constexpr size_t DURATION = 34;
     static constexpr size_t SCALAR_PROVENANCE = 8;
-
-    position_p getPlace(const size_t offset) const;
-
-    void setPlace(const size_t offset, const position_coords &position, const provenance_option provenance);
 
     scalar_p getScalar(const size_t offset) const;
 

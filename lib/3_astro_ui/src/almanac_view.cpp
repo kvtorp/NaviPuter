@@ -5,6 +5,7 @@
 #include <ephemeris_files.h>
 #include <logging.h>
 #include <persistence.h>
+#include <places.h>
 #include <stars_calc.h>
 #include <stars_horizon.h>
 
@@ -60,7 +61,7 @@ void AlmanacView::computeBody() {
     // The last line of the screen ends without a newline, which would scroll it
     screen.printf("Dec %s", declination);
 
-    const position_p origin = Persistence.getOrigin();
+    const position_p origin = places.origin();
 
     if (origin.provenance == NOT_SET) {
         return;

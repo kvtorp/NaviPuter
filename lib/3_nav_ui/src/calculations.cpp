@@ -1,5 +1,6 @@
 #include "calculations.h"
 #include <persistence.h>
+#include <places.h>
 
 
 // The values a calculation could not do without, a line each
@@ -28,7 +29,7 @@ static void print_duration(const double hours) {
 void LoxoDistanceCalculation::enter() {
     screen.clearScreen();
 
-    const course_distance_t result = calculate_course_distance();
+    const course_distance_t result = calculate_course_distance(places.origin(), places.destination());
 
     print_missing(result.originMissing, "No Origin set");
     print_missing(result.destinationMissing, "No Destination set");
@@ -58,7 +59,7 @@ void LoxoDistanceCalculation::enter() {
 void LoxoDestinationCalculation::enter() {
     screen.clearScreen();
 
-    const destination_t result = calculate_destination();
+    const destination_t result = calculate_destination(places.origin());
 
     print_missing(result.originMissing, "No Origin set");
     print_missing(result.courseMissing, "No Course set");
@@ -70,9 +71,11 @@ void LoxoDestinationCalculation::enter() {
         return;
     }
 
+    const bool kept = places.setDestination(result.destination, CALCULATED);
+
     screen.println("Destination:");
     screen.printPosition(result.destination);
-    print_not_saved(result.saved);
+    print_not_saved(result.saved && kept);
     screen.update();
 }
 
@@ -80,7 +83,8 @@ void LoxoDestinationCalculation::enter() {
 void CourseOffsetCalculation::enter() {
     screen.clearScreen();
 
-    const course_offset_result_t result = calculate_course_offset(*offset);
+    const course_offset_result_t result = calculate_course_offset(*offset, places.origin(), places.destination());
+    const bool cleared = !result.destinationPassed || places.clearDestination();
 
     print_missing(result.toDestination.originMissing, "No Origin set");
     print_missing(result.toDestination.destinationMissing, "No Destination set");
@@ -103,7 +107,7 @@ void CourseOffsetCalculation::enter() {
     screen.printf("Base course: %.1f°\n", result.toDestination.course);
     screen.printf("Course offset: %.1f°\n", result.offset);
     screen.printf("New course: %.1f°\n", result.course);
-    print_not_saved(result.saved);
+    print_not_saved(result.saved && cleared);
     screen.update();
 }
 
@@ -166,11 +170,11 @@ void CourseOffsetCalculationWizard::resume() {
 
 // The first value still missing, or the calculation when none is
 CourseOffsetCalculationWizard::step_t CourseOffsetCalculationWizard::missingStep() const {
-    if (Persistence.getOrigin().provenance == NOT_SET) {
+    if (places.origin().provenance == NOT_SET) {
         return ORIGIN;
     }
 
-    if (Persistence.getDestination().provenance == NOT_SET) {
+    if (places.destination().provenance == NOT_SET) {
         return DESTINATION;
     }
 

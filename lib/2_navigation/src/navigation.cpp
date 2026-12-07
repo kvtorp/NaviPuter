@@ -4,10 +4,8 @@
 #include <persistence.h>
 
 
-course_distance_t calculate_course_distance() {
+course_distance_t calculate_course_distance(const position_p &origin, const position_p &destination) {
     course_distance_t result;
-    const position_p origin = Persistence.getOrigin();
-    const position_p destination = Persistence.getDestination();
     result.originMissing = origin.provenance == NOT_SET;
     result.destinationMissing = destination.provenance == NOT_SET;
 
@@ -53,9 +51,8 @@ course_distance_t calculate_course_distance() {
 }
 
 
-destination_t calculate_destination() {
+destination_t calculate_destination(const position_p &origin) {
     destination_t result;
-    const position_p origin = Persistence.getOrigin();
     const scalar_p course = Persistence.getCourse();
     const scalar_p speed = Persistence.getSpeed();
     const scalar_p duration = Persistence.getDuration();
@@ -86,16 +83,15 @@ destination_t calculate_destination() {
     }
 
     result.calculated = true;
-    Persistence.setDestinationLatLon(result.destination.latitude, result.destination.longitude, CALCULATED);
-
     result.saved = save_persistence();
     return result;
 }
 
 
-course_offset_result_t calculate_course_offset(const course_offset_t &offset) {
+course_offset_result_t calculate_course_offset(const course_offset_t &offset, const position_p &origin,
+                                               const position_p &destination) {
     course_offset_result_t result;
-    result.toDestination = calculate_course_distance();
+    result.toDestination = calculate_course_distance(origin, destination);
 
     if (!result.toDestination.calculated) {
         return result;
@@ -117,17 +113,15 @@ course_offset_result_t calculate_course_offset(const course_offset_t &offset) {
     Persistence.setCourse(result.course, CALCULATED);
 
     // The course is the one to steer now; the destination it was made for is passed by
-    Persistence.clearDestination();
+    result.destinationPassed = true;
 
     result.saved = save_persistence();
     return result;
 }
 
 
-travel_t travel_to_destination() {
+travel_t travel_to_destination(const position_p &origin, const position_p &destination) {
     travel_t result;
-    const position_p origin = Persistence.getOrigin();
-    const position_p destination = Persistence.getDestination();
     result.originMissing = origin.provenance == NOT_SET;
     result.destinationMissing = destination.provenance == NOT_SET;
 
@@ -142,8 +136,6 @@ travel_t travel_to_destination() {
     result.travelled = true;
 
     Persistence.setOdometer(result.odometer);
-    Persistence.setOrigin(destination);
-    Persistence.clearDestination();
 
     result.saved = save_persistence();
     return result;

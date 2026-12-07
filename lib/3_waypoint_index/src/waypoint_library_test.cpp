@@ -1,5 +1,6 @@
 #include "waypoint_library_test.h"
 #include "waypoint_library.h"
+#include "places.h"
 #include <self_test.h>
 #include <geodesy.h>
 #include <string.h>
@@ -76,6 +77,57 @@ static void wrap_test_library(self_test_t *test, WaypointLibrary &library) {
                finds(library, "farformentor-", cabrera.slot));
 }
 
+// Origin, destination and the fix as waypoints of the library's file
+static void test_places(self_test_t *test, WaypointLibrary &library) {
+    Places testPlaces = Places(library);
+    const position_coords harbour = position_at_lat_lon(39.5600, 2.6300);
+    const position_coords island = position_at_lat_lon(39.1500, 2.9333);
+    const position_coords fix = position_at_lat_lon(39.3000, 2.8000);
+    waypoint_t found;
+
+    check_true(test, "places: no origin and no destination at first",
+               testPlaces.origin().provenance == NOT_SET && testPlaces.destination().provenance == NOT_SET);
+
+    const bool originSet = testPlaces.setOrigin(harbour, PROVIDED);
+    const position_p origin = testPlaces.origin();
+    check_true(test, "places: the origin set, read back as provided, the same position",
+               originSet && origin.provenance == PROVIDED && origin.position.latitude == harbour.latitude &&
+               origin.position.location.x == harbour.location.x);
+    check_true(test, "places: the origin found as a waypoint, ORIGIN", finds(library, "origin", 0) || 
+               library.lookup(typed("origin")).count > 0);
+
+    waypoint_t named = make_waypoint("Origin", 1, 1);
+    check_true(test, "places: a waypoint the navigator names Origin made unique, not the place",
+               library.add(&named) && strcmp(named.name.buffer, "Origin-2") == 0 &&
+               testPlaces.origin().position.latitude == harbour.latitude);
+
+    const bool destinationSet = testPlaces.setDestination(island, CALCULATED);
+    check_true(test, "places: a destination calculated, read back as calculated",
+               destinationSet && testPlaces.destination().provenance == CALCULATED);
+
+    // A fix: FIX and ORIGIN, and one of its time for reference
+    timepoint_t time;
+    time.year = 2030;
+    time.month = 2;
+    time.day = 20;
+    time.hour = 22;
+    time.minute = 5;
+    const bool recorded = testPlaces.recordFix(fix, true, time);
+    file_string fixName = {};
+    strncpy(fixName.buffer, "FIX", FILE_STRING_LENGTH);
+    file_string datedName = {};
+    strncpy(datedName.buffer, "FIX203002202205", FILE_STRING_LENGTH);
+    check_true(test, "places: a fix sets the origin, provided, to its position",
+               recorded && testPlaces.origin().provenance == PROVIDED &&
+               testPlaces.origin().position.latitude == fix.latitude);
+    check_true(test, "places: a fix sets FIX, and adds FIX203002202205",
+               library.findName(fixName, &found) && found.position.latitude == fix.latitude &&
+               found.provenance == WAYPOINT_FROM_FIX && library.findName(datedName, &found));
+
+    check_true(test, "places: the destination cleared, none",
+               testPlaces.clearDestination() && testPlaces.destination().provenance == NOT_SET);
+}
+
 void test_waypoint_library(self_test_t *test) {
     const bool folderMade = use_self_test_files(true);
 
@@ -99,6 +151,8 @@ void test_waypoint_library(self_test_t *test) {
     restarted.initialise();
     check_true(test, "waypoint library: the index deleted, rebuilt from the file at the start",
                finds(restarted, "sadrag", 2) && finds(restarted, "wp1", 0) && finds_nothing(restarted, "cabrera"));
+
+    test_places(test, restarted);
 
     unlink_own_file(working_path(MAIN_WAYPOINTS));
     unlink_own_file(working_path(WAYPOINT_INDEX));

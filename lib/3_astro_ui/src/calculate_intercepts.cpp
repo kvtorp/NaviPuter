@@ -1,6 +1,7 @@
 #include "stars_ui.h"
 #include <logging.h>
 #include <persistence.h>
+#include <places.h>
 #include <stars_fix.h>
 
 
@@ -16,8 +17,7 @@ void CalculateIntercepts::enter() {
         return;
     }
 
-    const position_p origin = Persistence.getOrigin();
-    screen.message.show(this, resultMessage, origin.position);
+    screen.message.show(this, resultMessage, result.position);
 }
 
 void CalculateIntercepts::resume() {
@@ -65,10 +65,10 @@ void CalculateIntercepts::wrapCalculate() {
     const size_t length = strlen(resultMessage);
     originSet = true;
 
-    // A converged fix is taken as provided: it takes precedence over any calculated value
+    // A converged fix is taken as provided: it takes precedence over any calculated value. FIX and ORIGIN are set to
+    // it, and a waypoint of its time added, for reference (places.h)
     const bool converged = result.outcome == fix_result_t::CONVERGED;
-    Persistence.setOriginLocation(result.position.location, converged ? PROVIDED : CALCULATED);
-    const bool saved = save_persistence();
+    const bool saved = places.recordFix(result.position, converged, result.fixTime);
 
     snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s%s%s",
              converged ? "" : "\nOrigin calculated",

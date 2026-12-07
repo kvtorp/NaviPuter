@@ -1,27 +1,25 @@
 #include "navigation_values.h"
 #include <navigation.h>
 #include <persistence.h>
+#include <places.h>
+#include <geodesy.h>
 
 
 // Origin
 void OriginPointWizard::done() {
-    Persistence.setOriginLatLon(latitudeInput.degrees, longitudeInput.degrees, PROVIDED);
+    const position_coords origin = position_at_lat_lon(latitudeInput.degrees, longitudeInput.degrees);
+    const bool saved = places.setOrigin(origin, PROVIDED);
 
-    const bool saved = save_persistence();
-    const position_p origin = Persistence.getOrigin();
-
-    screen.message.show(parent, saved ? "Origin set" : "Origin set\nnot saved", origin.position);
+    screen.message.show(parent, saved ? "Origin set" : "Origin set\nnot saved", origin);
 }
 
 
 // Destination
 void DestinationPointWizard::done() {
-    Persistence.setDestinationLatLon(latitudeInput.degrees, longitudeInput.degrees, PROVIDED);
+    const position_coords destination = position_at_lat_lon(latitudeInput.degrees, longitudeInput.degrees);
+    const bool saved = places.setDestination(destination, PROVIDED);
 
-    const bool saved = save_persistence();
-    const position_p destination = Persistence.getDestination();
-
-    screen.message.show(parent, saved ? "Destination set" : "Destination set\nnot saved", destination.position);
+    screen.message.show(parent, saved ? "Destination set" : "Destination set\nnot saved", destination);
 }
 
 
@@ -130,24 +128,24 @@ static void show_cleared(Page *parent, const char *cleared, const char *notSaved
 
 
 void DisplayOrigin::enter() {
-    show_position(parent, Persistence.getOrigin(), "Origin", "Calculated Origin", "No Origin");
+    show_position(parent, places.origin(), "Origin", "Calculated Origin", "No Origin");
 }
 
 
 void ClearOrigin::enter() {
-    Persistence.clearOrigin();
-    show_cleared(parent, "Cleared origin", "Cleared origin\nnot saved");
+    const bool cleared = places.clearOrigin();
+    screen.message.show(parent, cleared ? "Cleared origin" : "Origin\nNOT cleared");
 }
 
 
 void DisplayDestination::enter() {
-    show_position(parent, Persistence.getDestination(), "Destination", "Calculated Destination", "No Destination");
+    show_position(parent, places.destination(), "Destination", "Calculated Destination", "No Destination");
 }
 
 
 void ClearDestination::enter() {
-    Persistence.clearDestination();
-    show_cleared(parent, "Cleared destination", "Cleared destination\nnot saved");
+    const bool cleared = places.clearDestination();
+    screen.message.show(parent, cleared ? "Cleared destination" : "Destination\nNOT cleared");
 }
 
 
@@ -210,7 +208,8 @@ void ClearOdometer::enter() {
 
 
 void TravelToDestination::enter() {
-    const travel_t travel = travel_to_destination();
+    const position_p destination = places.destination();
+    const travel_t travel = travel_to_destination(places.origin(), destination);
     char text[MESSAGE_LENGTH];
 
     if (!travel.travelled) {
@@ -220,7 +219,10 @@ void TravelToDestination::enter() {
         return;
     }
 
+    // The destination reached is the origin now, and no longer a destination
+    const bool moved = places.setOrigin(destination.position, destination.provenance) && places.clearDestination();
+
     snprintf(text, sizeof(text), "Leg %.1f nm\nOdometer %.1f nm\n%s", travel.leg, travel.odometer,
-             travel.saved ? "Origin now" : "Not saved, origin");
-    screen.message.show(parent, text, Persistence.getOrigin().position);
+             travel.saved && moved ? "Origin now" : "Not saved, origin");
+    screen.message.show(parent, text, destination.position);
 }

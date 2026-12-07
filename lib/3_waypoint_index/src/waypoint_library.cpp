@@ -3,6 +3,9 @@
 
 WaypointLibrary waypointLibrary = WaypointLibrary();
 
+// The names kept for the places (places.h): a name the navigator gives is never one of them
+static const char *const RESERVED_NAMES[] = { "ORIGIN", "DESTINATION", "FIX" };
+
 file_string waypoint_number_key(const uint32_t number) {
     file_string key = {};
     snprintf(key.buffer, sizeof(key.buffer), "WP%lu", (unsigned long) number);
@@ -131,6 +134,22 @@ bool WaypointLibrary::get(const uint32_t slot, waypoint_t *waypoint) {
     return found;
 }
 
+// Whether a name is one kept for the places, as the index sees it
+static bool reserved(Index &index, const file_string &name) {
+    const lookup_seq key = index.sanitise(name);
+    bool found = false;
+
+    for (const char *place : RESERVED_NAMES) {
+        file_string placeName = {};
+        strncpy(placeName.buffer, place, FILE_STRING_LENGTH);
+        const lookup_seq placeKey = index.sanitise(placeName);
+
+        found = found || (placeKey.length == key.length && memcmp(placeKey.buffer, key.buffer, key.length) == 0);
+    }
+
+    return found;
+}
+
 bool WaypointLibrary::uniqueName(file_string *name) {
     const file_string asGiven = *name;
 
@@ -138,7 +157,7 @@ bool WaypointLibrary::uniqueName(file_string *name) {
         return false;
     }
 
-    for (int suffix = 2; suffix < 1000 && index.exists(*name); suffix++) {
+    for (int suffix = 2; suffix < 1000 && (index.exists(*name) || reserved(index, *name)); suffix++) {
         char ending[8];
         const int endingLength = snprintf(ending, sizeof(ending), "-%d", suffix);
         const size_t kept = strnlen(asGiven.buffer, FILE_STRING_LENGTH);
@@ -195,10 +214,62 @@ bool WaypointLibrary::add(waypoint_t *waypoint) {
         return false;
     }
 
-    const bool added = file.begin() && file.add(waypoint);
+    return addAsIs(waypoint);
+}
+
+bool WaypointLibrary::addAsIs(waypoint_t *waypoint) {
+    const bool added = initialised && file.begin() && file.add(waypoint);
     file.end();
 
     return added && indexWaypoint(*waypoint, true);
+}
+
+bool WaypointLibrary::findName(const file_string &name, waypoint_t *found) {
+    const lookup_seq key = index.sanitise(name);
+    const index_result_t results = initialised && key.length > 0 ? index.lookup(key) : index_result_t();
+
+    // The lookup gives the names that begin with it too: the one whose name reads the same
+    for (int n = 0; n < results.count; n++) {
+        const bool read = get(results.results[n], found);
+        const lookup_seq foundKey = read ? index.sanitise(found->name) : lookup_seq();
+        const bool same = read && !found->deleted && foundKey.length == key.length &&
+                          memcmp(foundKey.buffer, key.buffer, key.length) == 0;
+
+        if (same) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool WaypointLibrary::setReserved(const char *name, const position_coords &position,
+                                  const waypoint_provenance_t provenance) {
+    waypoint_t waypoint;
+    strncpy(waypoint.name.buffer, name, FILE_STRING_LENGTH);
+    const bool present = findName(waypoint.name, &waypoint);
+
+    waypoint.position = position;
+    waypoint.provenance = provenance;
+
+    // Its position changes, not its name: the index stays as it is
+    if (present) {
+        const bool changed = file.begin() && file.change(&waypoint);
+        file.end();
+        return changed;
+    }
+
+    return addAsIs(&waypoint);
+}
+
+bool WaypointLibrary::removeReserved(const char *name) {
+    waypoint_t waypoint;
+    file_string placeName = {};
+    strncpy(placeName.buffer, name, FILE_STRING_LENGTH);
+
+    const bool present = findName(placeName, &waypoint);
+
+    return !present || remove(waypoint.slot);
 }
 
 bool WaypointLibrary::change(waypoint_t *waypoint) {

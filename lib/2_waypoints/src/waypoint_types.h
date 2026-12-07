@@ -12,7 +12,8 @@ typedef enum waypoint_provenance_t : uint8_t {
     WAYPOINT_TYPED = 0,
     WAYPOINT_FROM_FIX = 1,
     WAYPOINT_FROM_ORIGIN = 2,
-    WAYPOINT_MERGED = 3
+    WAYPOINT_MERGED = 3,
+    WAYPOINT_CALCULATED = 4         // Calculated, as a destination from a course and distance, or a fix not converged
 } waypoint_provenance_t;
 
 // What makes it the same waypoint on every device: the device that made it, its boot then, and the count of waypoints
