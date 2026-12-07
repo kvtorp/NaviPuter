@@ -1,5 +1,6 @@
 #include <navigation_values.h>
 #include <calculations.h>
+#include <waypoints_ui.h>
 #include <device_ui.h>
 #include <stars_ui.h>
 #include "menus.h"
@@ -50,6 +51,12 @@ Page *getRootMenu() {
 
     // Duration has its screens, and waits for its menu: DurationWizard, DisplayDuration, ClearDuration
 
+    MenuBase *waypointsMenu = positions->add(new MenuBase("Waypoints"));
+    waypointsMenu->add(new FindWaypoint());
+    waypointsMenu->add(new NewWaypoint());
+    waypointsMenu->add(new SavePositionWaypoint("Save the fix", true));
+    waypointsMenu->add(new SavePositionWaypoint("Save the origin", false));
+
     MenuBase *odometer = positions->add(new MenuBase("Odometer"));
     odometer->add(new DisplayOdometer());
     odometer->add(new ClearOdometer());
@@ -78,7 +85,7 @@ Page *getRootMenu() {
     settings->add(new HeightOfEyeWizard());
     settings->add(new ShapeRatioWizard());
 
-    // Maintenance is to have merging waypoint files and refreshing the copies as well
+    // Maintenance is to have refreshing the copies as well
     MenuBase *device = mainMenu->add(new MenuBase("Device"));
     MenuBase *health = device->add(new MenuBase("Health"));
     health->add(new HealthScreen());
@@ -89,6 +96,7 @@ Page *getRootMenu() {
     maintenance->add(new VitalsScreen());
     maintenance->add(new LoggingChoice());
     maintenance->add(new FlashSpanWizard());
+    maintenance->add(new CompactWaypoints());
 
     return new Welcome(mainMenu);
 }

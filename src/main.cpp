@@ -15,6 +15,7 @@
 #include <device_clock.h>
 #include <index.h>
 #include <body_index.h>
+#include <waypoint_library.h>
 #include <system_store.h>
 #include <file_check.h>
 #include <device_ui.h>
@@ -161,6 +162,7 @@ void setup() {
 
     BodyIndex.initialise();
     BodyIndex.keepFlashCopy();
+    waypointLibrary.initialise();
     Page *root = getRootMenu();
     keys.setRoot(root);
     root->open(root);

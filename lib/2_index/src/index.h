@@ -53,6 +53,8 @@ public:
 
     void incrementMatchCount();
 
+    void decrementMatchCount();
+
 };
 
 class IndexVertex : public LineRecord<171, IndexHeader::bufferLength> {
@@ -93,6 +95,9 @@ public:
 
     uint8_t getEdgeCount() const;
 
+    // No longer a result: the name stays in the tree, but finds nothing
+    void clearValue();
+
     uint32_t getNext(uint8_t edge) const;
     void setNext(uint8_t edge, uint32_t vertex);
 
@@ -123,6 +128,24 @@ public:
 
     void add(file_string input, uint32_t value);
     void add(lookup_seq input, uint32_t value);
+
+    /*
+     * A name no longer a result, its vertices kept (autocomplete-tree.md): the count of names lowered. As add(), with
+     * the file open for writing
+     */
+    void remove(file_string input);
+    void remove(lookup_seq input);
+
+    /*
+     * Builds the index afresh from its source, addAll() adding every name: in memory (ram_files.h), then written out in
+     * a row where it belongs; where memory runs short, in its file, as an index of many names may not fit. True if
+     * built in memory. Read afresh afterwards
+     */
+    bool rebuild();
+
+    // The index at fromPath copied whole to toPath, unless toPath holds the same: the flash's copy of an index on the
+    // card. True if toPath holds the same afterwards
+    static bool keepCopy(const char *fromPath, const char *toPath);
 
     void autocomplete(file_string *input);
 
@@ -158,6 +181,11 @@ protected:
     // Replaces the file with a new, empty index: header and root vertex; leaves the file open
     void startEmpty();
 
+    // Adds every name of the index's source, the file open for writing; false if a source could not be read whole
+    virtual bool addAll() {
+        return true;
+    }
+
 private:
 
     const char *fileName = nullptr;
@@ -168,6 +196,11 @@ private:
     IndexVertex vertex = IndexVertex();
     IndexVertex nextVertex = IndexVertex();
 
+    char memoryPath[DATA_PATH_LENGTH] = {};     // While built in memory: /ram/ and the file's name
+
+    bool rebuildInMemory();
+    void rebuildInPlace();
+    void wrapRemove(const lookup_seq &input);
     void makeNextVertex(uint8_t edge);
     bool findFirstMatch(uint32_t root, index_result_t *result);
 

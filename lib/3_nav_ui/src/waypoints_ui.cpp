@@ -1,0 +1,300 @@
+#include "waypoints_ui.h"
+#include <waypoint_library.h>
+#include <persistence.h>
+#include <result_log.h>
+#include <geodesy.h>
+#include <string.h>
+
+// The lines of a message: a waypoint's number, then its name
+static void describe(char *text, const size_t size, const char *heading, const waypoint_t &waypoint) {
+    snprintf(text, size, "%s WP%lu\n%s", heading, (unsigned long) waypoint.number, waypoint.name.buffer);
+}
+
+// A waypoint added, and what became of it on the screen; its name may have been given a suffix
+static void add_and_show(Page *parent, waypoint_t *waypoint) {
+    char text[MESSAGE_LENGTH];
+    const bool added = waypointLibrary.add(waypoint);
+
+    if (!added) {
+        screen.message.show(parent, "Waypoint\nNOT saved");
+        return;
+    }
+
+    describe(text, sizeof(text), "Saved", *waypoint);
+    screen.message.show(parent, text, waypoint->position);
+}
+
+
+// ************** Find
+
+void FindWaypoint::enter() {
+    state = CHOOSING;
+    input = {};
+    found = waypointLibrary.lookup(input);
+    drawChoices();
+}
+
+void FindWaypoint::drawChoices() {
+    waypoint_t waypoint;
+
+    screen.clearScreen();
+
+    if (found.count == 0) {
+        screen.print("No waypoints match");
+    }
+
+    // One line each: the number, then as much of the name as fits
+    for (int n = 0; n < found.count; n++) {
+        const bool read = waypointLibrary.get(found.results[n], &waypoint);
+        const char *end = n + 1 < found.count ? "\n" : "";
+
+        if (read) {
+            screen.printf("%lu %s%s", (unsigned long) waypoint.number, waypoint.name.buffer, end);
+        } else {
+            screen.printf("? not readable%s", end);
+        }
+    }
+
+    screen.update();
+}
+
+void FindWaypoint::drawChosen() {
+    char positionText[32];
+    format_position(positionText, sizeof(positionText), chosen.position);
+
+    screen.clearScreen();
+    screen.printf("WP%lu\n%s\n%s\n", (unsigned long) chosen.number, chosen.name.buffer, positionText);
+    screen.println("1 Origin 2 Destin.");
+    screen.print("3 Delete");
+    screen.update();
+}
+
+bool FindWaypoint::notifyCharacter(const char c) {
+    if (state != CHOOSING) {
+        act(c);
+        return false;
+    }
+
+    if (input.length >= FILE_STRING_LENGTH || !Index::isLegalCharacter(c)) {
+        return false;
+    }
+
+    input.buffer[input.length] = Index::getIndexEdge(c);
+    input.length++;
+    found = waypointLibrary.lookup(input);
+    drawChoices();
+
+    return true;
+}
+
+void FindWaypoint::notifyTab() {
+    if (state != CHOOSING) {
+        return;
+    }
+
+    file_string typed = {};
+    strncpy(typed.buffer, keys.text(), FILE_STRING_LENGTH);
+    waypointLibrary.autocomplete(&typed);
+    keys.setText(typed.buffer);
+
+    input = {};
+
+    for (int n = 0; n < FILE_STRING_LENGTH && typed.buffer[n] != 0; n++) {
+        if (Index::isLegalCharacter(typed.buffer[n])) {
+            input.buffer[input.length] = Index::getIndexEdge(typed.buffer[n]);
+            input.length++;
+        }
+    }
+
+    found = waypointLibrary.lookup(input);
+    drawChoices();
+}
+
+void FindWaypoint::notifyDel() {
+    if (state != CHOOSING || input.length == 0) {
+        return;
+    }
+
+    input.length--;
+    found = waypointLibrary.lookup(input);
+    drawChoices();
+}
+
+void FindWaypoint::notifyEnter() {
+    if (state != CHOOSING) {
+        act('\r');
+        return;
+    }
+
+    const bool read = found.count > 0 && waypointLibrary.get(found.results[0], &chosen);
+
+    if (!read) {
+        return;
+    }
+
+    keys.clearPrompt();
+    state = SHOWING;
+    drawChosen();
+}
+
+// What a key does to the waypoint shown: 1 origin, 2 destination, 3 delete and 3 again to confirm; any other leaves
+void FindWaypoint::act(const char c) {
+    char text[MESSAGE_LENGTH];
+
+    if (state == CONFIRMING && c == '3') {
+        const bool removed = waypointLibrary.remove(chosen.slot);
+        describe(text, sizeof(text), removed ? "Deleted" : "NOT deleted", chosen);
+        screen.message.show(parent, text);
+        return;
+    }
+
+    if (state == SHOWING && c == '3') {
+        state = CONFIRMING;
+        screen.clearScreen();
+        screen.printf("Delete WP%lu\n%s?\n", (unsigned long) chosen.number, chosen.name.buffer);
+        screen.println("3: delete it");
+        screen.print("Any other key: keep");
+        screen.update();
+        return;
+    }
+
+    if (state == SHOWING && (c == '1' || c == '2')) {
+        const bool origin = c == '1';
+
+        if (origin) {
+            Persistence.setOriginLatLon(chosen.position.latitude, chosen.position.longitude, PROVIDED);
+        } else {
+            Persistence.setDestinationLatLon(chosen.position.latitude, chosen.position.longitude, PROVIDED);
+        }
+
+        const bool saved = save_persistence();
+        describe(text, sizeof(text), origin ? "Origin:" : "Destination:", chosen);
+        strncat(text, saved ? "" : "\nnot saved", sizeof(text) - strlen(text) - 1);
+        screen.message.show(parent, text, chosen.position);
+        return;
+    }
+
+    leave();
+}
+
+
+// ************** New
+
+void NewWaypoint::enter() {
+    state = NAME;
+    nameInput.open(this);
+}
+
+void NewWaypoint::resume() {
+    switch (state) {
+        case NAME:
+            if (!nameInput.set) {
+                leave();
+                return;
+            }
+
+            state = LATITUDE;
+            latitudeInput.open(this);
+            return;
+
+        case LATITUDE:
+            if (!latitudeInput.set) {
+                leave();
+                return;
+            }
+
+            state = LONGITUDE;
+            longitudeInput.open(this);
+            return;
+
+        case LONGITUDE:
+            break;
+    }
+
+    if (!longitudeInput.set) {
+        leave();
+        return;
+    }
+
+    waypoint_t waypoint;
+    waypoint.name = nameInput.name;
+    waypoint.position = position_at_lat_lon(latitudeInput.degrees, longitudeInput.degrees);
+    waypoint.provenance = WAYPOINT_TYPED;
+    add_and_show(parent, &waypoint);
+}
+
+
+// ************** Save the fix, the origin
+
+// The position of the last fix of the result log; false if there is none, or it did not converge
+static bool last_fix(position_coords *position) {
+    result_entry_t entry;
+    ResultLog &log = last_result_log();
+    const bool opened = log.begin();
+    const uint32_t count = opened ? log.results.getCount() : 0;
+    const bool read = count > 0 && log.results.get(count - 1, &entry);
+
+    if (opened) {
+        log.end();
+    }
+
+    *position = entry.fix.position;
+    return read && entry.fix.outcome == fix_result_t::CONVERGED;
+}
+
+void SavePositionWaypoint::enter() {
+    const position_p origin = Persistence.getOrigin();
+    const bool known = fromFix ? last_fix(&position) : origin.provenance != NOT_SET;
+
+    if (!known) {
+        screen.message.show(parent, fromFix ? "No fix to save\nCalculate first" : "No origin to save");
+        return;
+    }
+
+    position = fromFix ? position : origin.position;
+    nameInput.open(this);
+}
+
+void SavePositionWaypoint::resume() {
+    if (!nameInput.set) {
+        leave();
+        return;
+    }
+
+    waypoint_t waypoint;
+    waypoint.name = nameInput.name;
+    waypoint.position = position;
+    waypoint.provenance = fromFix ? WAYPOINT_FROM_FIX : WAYPOINT_FROM_ORIGIN;
+    add_and_show(parent, &waypoint);
+}
+
+
+// ************** Maintenance
+
+void CompactWaypoints::enter() {
+    const uint32_t slots = waypointLibrary.slotCount();
+    const uint32_t waypoints = waypointLibrary.count();
+
+    screen.clearScreen();
+    screen.println("Waypoints");
+    screen.printf("%lu kept\n", (unsigned long) waypoints);
+    screen.printf("%lu slots deleted\n", (unsigned long) (slots - waypoints));
+    screen.println("Enter: compact");
+    screen.print("Any other key: leave");
+    screen.update();
+}
+
+void CompactWaypoints::notifyEnter() {
+    uint32_t moved = 0;
+    char text[MESSAGE_LENGTH];
+
+    screen.clearScreen();
+    screen.println("Waypoints");
+    screen.print("Compacting");
+    screen.update();
+
+    const bool compacted = waypointLibrary.compact(&moved);
+    snprintf(text, sizeof(text), "Waypoints %s\n%lu moved\n%lu kept", compacted ? "compacted" : "NOT compacted",
+             (unsigned long) moved, (unsigned long) waypointLibrary.count());
+    screen.message.show(parent, text);
+}

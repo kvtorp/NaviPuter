@@ -295,6 +295,76 @@ bool file_exists(const char *path) {
     return true;
 }
 
+static bool wrap_same(const int a, const int b) {
+    static uint8_t bufferA[256];
+    static uint8_t bufferB[256];
+
+    while (true) {
+        const ssize_t readA = read(a, bufferA, sizeof(bufferA));
+        const ssize_t readB = read(b, bufferB, sizeof(bufferB));
+
+        if (readA != readB || readA < 0) {
+            return false;
+        }
+
+        if (readA == 0) {
+            return true;
+        }
+
+        if (memcmp(bufferA, bufferB, readA) != 0) {
+            return false;
+        }
+    }
+}
+
+bool same_bytes(const char *pathA, const char *pathB) {
+    const int a = open(pathA, O_RDONLY);
+    const int b = a >= 0 ? open(pathB, O_RDONLY) : -1;
+    const bool same = b >= 0 && wrap_same(a, b);
+
+    if (a >= 0) {
+        close(a);
+    }
+
+    if (b >= 0) {
+        close(b);
+    }
+
+    return same;
+}
+
+static bool wrap_copy(const int from, const int to) {
+    static uint8_t buffer[1024];
+    ssize_t readBytes = 0;
+    bool written = true;
+
+    while (written && (readBytes = read(from, buffer, sizeof(buffer))) > 0) {
+        written = write(to, buffer, readBytes) == readBytes;
+    }
+
+    return written && readBytes == 0 && fsync(to) == 0;
+}
+
+bool copy_whole_file(const char *fromPath, const char *toPath) {
+    if (file_exists(toPath)) {
+        unlink(toPath);
+    }
+
+    const int from = open(fromPath, O_RDONLY);
+    const int to = from >= 0 ? open(toPath, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
+    const bool copied = to >= 0 && wrap_copy(from, to);
+
+    if (from >= 0) {
+        close(from);
+    }
+
+    if (to >= 0) {
+        close(to);
+    }
+
+    return copied;
+}
+
 bool data_copy_reachable(const uint8_t copy) {
     return copy >= DATA_SET_SD_COPIES || cardMounted;
 }

@@ -1,0 +1,102 @@
+//
+// The waypoint screens, Positions > Waypoints (info/waypoints.md): finding one by typing its name or number, and using
+// it as origin or destination, or deleting it; adding one typed in, or the fix, or the origin
+//
+
+#ifndef NAVIPUTER_WAYPOINTS_UI_H
+#define NAVIPUTER_WAYPOINTS_UI_H
+
+#include <screen.h>
+#include <index.h>
+#include <waypoint_types.h>
+
+/*
+ * Find: the waypoints whose names or numbers begin with what is typed, as the body chooser shows bodies; Tab completes
+ * to where the names part, Del takes a letter back. Enter shows the first: its number, name and position, with
+ * 1 use it as origin, 2 as destination, 3 delete it (3 again to confirm). Any other key leaves
+ */
+class FindWaypoint : public Page {
+public:
+    FindWaypoint() : Page("Find") { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyTab() override;
+
+    void notifyDel() override;
+
+    void notifyEnter() override;
+
+protected:
+    void enter() override;
+
+private:
+    enum {
+        CHOOSING,
+        SHOWING,
+        CONFIRMING
+    } state = CHOOSING;
+
+    lookup_seq input;
+    index_result_t found;
+    waypoint_t chosen;
+
+    void drawChoices();
+    void drawChosen();
+    void act(char c);
+};
+
+// New: a name, then a latitude and a longitude, kept as a waypoint typed in
+class NewWaypoint : public WizardBase {
+public:
+    NewWaypoint() : WizardBase("New") { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+private:
+    NameInput nameInput{"Waypoint name"};
+    CoordinateInput latitudeInput{"Enter Latitude", 'N', 'S'};
+    CoordinateInput longitudeInput{"Enter Longitude", 'E', 'W'};
+
+    enum {
+        NAME,
+        LATITUDE,
+        LONGITUDE
+    } state = NAME;
+};
+
+/*
+ * Save the fix, Save the origin: a name for the position of the last fix, or of the origin, kept as a waypoint. With
+ * no fix, or no origin, says so
+ */
+class SavePositionWaypoint : public WizardBase {
+public:
+    // fromFix: the last fix of the result log; else the origin
+    SavePositionWaypoint(const char *n, const bool fromFix) : WizardBase(n), fromFix(fromFix) { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+private:
+    const bool fromFix;
+    position_coords position = {};
+    NameInput nameInput{"Waypoint name"};
+};
+
+// Device > Maintenance > Waypoints: the count of waypoints and of deleted slots; Enter compacts the file
+class CompactWaypoints : public View {
+public:
+    CompactWaypoints() : View("Waypoints") { }
+
+    void notifyEnter() override;
+
+protected:
+    void enter() override;
+};
+
+#endif //NAVIPUTER_WAYPOINTS_UI_H

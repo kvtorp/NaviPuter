@@ -13,6 +13,7 @@
 #include <observation_files.h>
 #include <result_log.h>
 #include <waypoints.h>
+#include <waypoint_library.h>
 #include <logging.h>
 #include <fcntl.h>
 #include <string.h>
@@ -425,7 +426,14 @@ void reconcile_own_files() {
     }
 
     for (const own_file_info_t &info : HIGH_LOSS_FILES) {
-        reconcile_high_loss_file(info, working_path(info.paths));
+        const own_reconcile_t outcome = reconcile_high_loss_file(info, working_path(info.paths));
+        const bool changed = outcome == OWN_MERGED || outcome == OWN_CARD_REFRESHED || outcome == OWN_FLASH_REFRESHED;
+
+        // The waypoints changed under their index: deleted, to be built again from them (WaypointLibrary)
+        if (changed && info.fileType == FILE_TYPE_WAYPOINTS) {
+            unlink_own_file(working_path(WAYPOINT_INDEX));
+            LOG_STATUS("Waypoint index deleted, to be built again from the waypoints");
+        }
     }
 
     // The results written without the card, then the last result, in case the card missed it; the flash's history

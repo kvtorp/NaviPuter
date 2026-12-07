@@ -7,6 +7,7 @@
 #include <system_store_test.h>
 #include <own_files_test.h>
 #include <waypoints_test.h>
+#include <waypoint_library_test.h>
 #include <body_index.h>
 #include <persistence.h>
 #include <system_store.h>
@@ -17,7 +18,7 @@ typedef void (*test_function_t)(self_test_t *test);
 
 typedef struct suite_t {
     const char *name;
-    test_function_t tests[8];
+    test_function_t tests[9];
 } suite_t;
 
 // As in diagnostics_ui.cpp
@@ -25,7 +26,7 @@ static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
     { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records,
                 test_file_repair, test_system_store,
-                test_own_files, test_waypoints } },
+                test_own_files, test_waypoints, test_waypoint_library } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
     { "Fixes", { test_fixes, nullptr } },

@@ -324,6 +324,25 @@ private:
 };
 
 
+// A name, as the files keep it: up to FILE_STRING_LENGTH characters, as typed. Nothing typed leaves without
+class NameInput : public InputBase {
+public:
+    explicit NameInput(const char *question) : question(question) { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+    file_string name = {};
+
+protected:
+    void printQuestion() override;
+
+private:
+    const char *const question;
+};
+
+
 // Three whole numbers, as parse_triple reads them, such as a date or a time; not three numbers leaves without
 class TripleInput : public InputBase {
 public:

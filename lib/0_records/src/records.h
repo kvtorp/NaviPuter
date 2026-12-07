@@ -151,6 +151,12 @@ write_mark_t current_write_mark();
 // Whether any copy of any data file, or any header copy, is marked damaged
 bool copies_damaged();
 
+// Whether two files hold the same bytes; false if either cannot be read
+bool same_bytes(const char *pathA, const char *pathB);
+
+// A file copied whole over another, made afresh, in a row: appended, the only write LittleFS makes cheaply. Synced
+bool copy_whole_file(const char *fromPath, const char *toPath);
+
 // Whether a file is there, on any medium. access() is not implemented by the LittleFS of the flash, where it always
 // fails, as if nothing were there; opening the file works on the card and the flash alike
 bool file_exists(const char *path);

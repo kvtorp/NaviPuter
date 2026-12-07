@@ -1,4 +1,6 @@
 #include "index.h"
+#include <ram_files.h>
+#include <string.h>
 
 Index::Index(const char *fn) {
     fileName = fn;
@@ -262,6 +264,139 @@ void Index::add(lookup_seq in, uint32_t value) {
 //    openFile(true);
     wrapAdd(in, value);
 //    closeFile();
+}
+
+void Index::remove(file_string in) {
+    remove(sanitise(in));
+}
+
+void Index::remove(lookup_seq in) {
+    wrapRemove(in);
+}
+
+void Index::wrapRemove(const lookup_seq &in) {
+    vertex.reset();
+    vertex.readAt(0);
+
+    for (int i = 0; i < in.length && vertex.getState() == RecordState::Synced; i++) {
+        const uint32_t next = vertex.getNext(in.buffer[i]);
+
+        // Not in the index: nothing to remove
+        if (next == 0) {
+            return;
+        }
+
+        vertex.reset();
+        vertex.readAt(next);
+    }
+
+    if (vertex.getState() != RecordState::Synced || !vertex.isResult()) {
+        return;
+    }
+
+    // Record first, count second, as add() does: a removal cut short leaves the count high, and the index is rebuilt
+    vertex.clearValue();
+
+    if (vertex.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0219", "Could not clear the value of a vertex");
+        return;
+    }
+
+    header.decrementMatchCount();
+
+    if (header.getState() != RecordState::Synced) {
+        LOG_ERROR("ER0220", "Could not decrement match count");
+    }
+}
+
+bool Index::rebuild() {
+    const bool builtInMemory = rebuildInMemory();
+
+    if (!builtInMemory) {
+        LOG_STATUS("Index %s: not built in memory, built in its file instead", fileName);
+        rebuildInPlace();
+    }
+
+    return builtInMemory;
+}
+
+bool Index::rebuildInMemory() {
+    const char *target = fileName;
+    const char *slash = strrchr(target, '/');
+    const int length = snprintf(memoryPath, sizeof(memoryPath), "%s/%s", RAM_FOLDER, slash != nullptr ? slash + 1
+                                                                                                       : target);
+    const bool begun = length > 0 && (size_t) length < sizeof(memoryPath) && ram_files_begin();
+
+    if (!begun) {
+        return false;
+    }
+
+    // A new, empty index in memory, every name added to it there; nothing to sync in memory, and on the PC, where
+    // /ram is a folder, every sync costs
+    fileName = memoryPath;
+    startEmpty();
+    closeFile();
+    openFile(true);
+
+    const bool opened = state == RecordState::Synced;
+
+    if (opened) {
+        syncEachWrite(false);
+        addAll();
+        closeFile();
+        syncEachWrite(true);
+    }
+
+    // Written out in a row where it belongs, then read afresh from there
+    const bool built = opened && !ram_files_out_of_memory();
+    const bool written = built && copy_whole_file(memoryPath, target);
+    ram_files_end();
+    fileName = target;
+    Index::initialise();
+
+    if (built && !written) {
+        LOG_ERROR("ER1405", "Index: built in memory, but not written to %s", target);
+    }
+
+    return written && state == RecordState::Synced;
+}
+
+void Index::rebuildInPlace() {
+    /*
+     * Builds on what initialise() left: an index that did not load cleanly was replaced by an empty one there, and
+     * an incomplete but sound index is completed, as adding a name that is already present changes nothing
+     */
+    openFile(true);
+
+    if (state != RecordState::Synced) {
+        LOG_ERROR("ER0361", "Index %s could not be opened for writing", fileName);
+        return;
+    }
+
+    // Synced once, when closed
+    syncEachWrite(false);
+    addAll();
+    closeFile();
+    syncEachWrite(true);
+}
+
+bool Index::keepCopy(const char *fromPath, const char *toPath) {
+    const bool same = same_bytes(fromPath, toPath);
+
+    if (same) {
+        return true;
+    }
+
+    const bool copied = copy_whole_file(fromPath, toPath);
+
+    // A copy cut short does not match its source: rebuilt where it is used, or copied again at the next start
+    if (!copied) {
+        LOG_ERROR("ER1404", "Index: %s could not be copied to %s", fromPath, toPath);
+        return false;
+    }
+
+    LOG_STATUS("Index: %s copied to %s", fromPath, toPath);
+    return true;
 }
 
 void Index::wrapAdd(const lookup_seq &in, uint32_t value) {
@@ -544,6 +679,12 @@ void IndexHeader::incrementVertexCount() {
     save(syncEachSave);
 }
 
+void IndexHeader::decrementMatchCount() {
+    const uint32_t count = getMatchCount();
+    updateInteger(5, count > 0 ? count - 1 : 0);
+    save(syncEachSave);
+}
+
 void IndexHeader::incrementMatchCount() {
     updateInteger(5, getMatchCount() + 1);
     save(syncEachSave);
@@ -568,6 +709,17 @@ void IndexVertex::setValue(uint32_t value) {
 
     setFlags(getFlags() | uint8_t(1));
     updateInteger(9, value);
+    save(syncEachSave);
+}
+
+
+void IndexVertex::clearValue() {
+    if (!isResult()) {
+        return;
+    }
+
+    setFlags(getFlags() & (uint8_t) ~1);
+    updateInteger(9, 0);
     save(syncEachSave);
 }
 

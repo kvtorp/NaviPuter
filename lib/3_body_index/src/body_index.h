@@ -39,16 +39,13 @@ public:
     // With the card: the card's index copied whole to the flash, unless the flash holds the same. True if it does after
     bool keepFlashCopy();
 
+protected:
+    // Every star and solar system body in use, from the catalogues (Index::rebuild)
+    bool addAll() override;
+
 private:
-    /*
-     * Built in memory (ram_files.h), then written out in a row where it belongs: in place, every name added changes
-     * the file in its middle, which costs minutes on the flash. Where memory runs short, built in place instead: an
-     * index of many more names, such as of waypoints, may not fit
-     */
-    void rebuild(uint32_t expectedMatches);
-    bool rebuildInMemory();
-    void rebuildInPlace();
-    void wrapRebuild();
+    // Index::rebuild, its time and its count of names logged
+    void rebuildAndCheck(uint32_t expectedMatches);
 
     uint32_t countStars();
     uint32_t countSolarBodies();

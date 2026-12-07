@@ -1,8 +1,5 @@
 #include "body_index.h"
 #include <ephemeris_files.h>
-#include <ram_files.h>
-#include <fcntl.h>
-#include <string.h>
 
 BodyIndexFile BodyIndex = BodyIndexFile(INDEX_HEAVENLY_BODY);
 
@@ -27,14 +24,14 @@ void BodyIndexFile::initialise() {
 
     if (getState() != RecordState::Synced) {
         LOG_STATUS("Body index could not be opened, rebuilding");
-        rebuild(expectedMatches);
+        rebuildAndCheck(expectedMatches);
         return;
     }
 
     if (getMatchCount() != expectedMatches) {
         LOG_STATUS("Body index holds %lu names, the catalogues %lu, rebuilding", (unsigned long) getMatchCount(),
                    (unsigned long) expectedMatches);
-        rebuild(expectedMatches);
+        rebuildAndCheck(expectedMatches);
         return;
     }
 }
@@ -43,96 +40,8 @@ uint32_t BodyIndexFile::countCatalogueBodies() {
     return countStars() + countSolarBodies();
 }
 
-// Whether two files hold the same bytes; false if either cannot be read
-static bool wrap_same(const int a, const int b) {
-    static uint8_t bufferA[256];
-    static uint8_t bufferB[256];
-
-    while (true) {
-        const ssize_t readA = read(a, bufferA, sizeof(bufferA));
-        const ssize_t readB = read(b, bufferB, sizeof(bufferB));
-
-        if (readA != readB || readA < 0) {
-            return false;
-        }
-
-        if (readA == 0) {
-            return true;
-        }
-
-        if (memcmp(bufferA, bufferB, readA) != 0) {
-            return false;
-        }
-    }
-}
-
-static bool files_same(const char *pathA, const char *pathB) {
-    const int a = open(pathA, O_RDONLY);
-    const int b = a >= 0 ? open(pathB, O_RDONLY) : -1;
-    const bool same = b >= 0 && wrap_same(a, b);
-
-    if (a >= 0) {
-        close(a);
-    }
-
-    if (b >= 0) {
-        close(b);
-    }
-
-    return same;
-}
-
-// From one file into another made afresh, in a row: appended, the only write LittleFS makes cheaply
-static bool wrap_copy(const int from, const int to) {
-    static uint8_t buffer[1024];
-    ssize_t readBytes = 0;
-    bool written = true;
-
-    while (written && (readBytes = read(from, buffer, sizeof(buffer))) > 0) {
-        written = write(to, buffer, readBytes) == readBytes;
-    }
-
-    return written && readBytes == 0 && fsync(to) == 0;
-}
-
-// A file copied whole over another, made afresh
-static bool copy_whole(const char *fromPath, const char *toPath) {
-    if (file_exists(toPath)) {
-        unlink(toPath);
-    }
-
-    const int from = open(fromPath, O_RDONLY);
-    const int to = from >= 0 ? open(toPath, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
-    const bool copied = to >= 0 && wrap_copy(from, to);
-
-    if (from >= 0) {
-        close(from);
-    }
-
-    if (to >= 0) {
-        close(to);
-    }
-
-    return copied;
-}
-
 bool BodyIndexFile::keepFlashCopy() {
-    const bool same = card_mounted() && files_same(INDEX_HEAVENLY_BODY, INDEX_HEAVENLY_BODY_FLASH);
-
-    if (!card_mounted() || same) {
-        return same;
-    }
-
-    const bool copied = copy_whole(INDEX_HEAVENLY_BODY, INDEX_HEAVENLY_BODY_FLASH);
-
-    // A copy cut short does not match the catalogues: rebuilt in the flash, or copied again at the next start
-    if (!copied) {
-        LOG_ERROR("ER1404", "Body index: the card's could not be copied to the flash, %s", INDEX_HEAVENLY_BODY_FLASH);
-        return false;
-    }
-
-    LOG_STATUS("Body index: the card's copied to the flash, for a start without the card");
-    return true;
+    return card_mounted() && Index::keepCopy(INDEX_HEAVENLY_BODY, INDEX_HEAVENLY_BODY_FLASH);
 }
 
 uint32_t BodyIndexFile::countStars() {
@@ -154,17 +63,9 @@ uint32_t BodyIndexFile::countSolarBodies() {
     return count;
 }
 
-// The body index while it is built in memory
-static const char *RAM_BODY_INDEX = "/ram/body.idx";
-
-void BodyIndexFile::rebuild(const uint32_t expectedMatches) {
+void BodyIndexFile::rebuildAndCheck(const uint32_t expectedMatches) {
     const unsigned long start = micros();
-    const bool builtInMemory = rebuildInMemory();
-
-    if (!builtInMemory) {
-        LOG_STATUS("Body index: not built in memory, built in its file instead");
-        rebuildInPlace();
-    }
+    const bool builtInMemory = rebuild();
 
     LOG_STATUS("Body index rebuilt %s in %lu us", builtInMemory ? "in memory" : "in place", micros() - start);
 
@@ -174,68 +75,10 @@ void BodyIndexFile::rebuild(const uint32_t expectedMatches) {
         // TODO self-heal (info/verification-and-integrity.md): flag the body index for the file manager's repair
         LOG_ERROR("ER0394", "Body index rebuilt with %lu names, the catalogues have %lu",
                   (unsigned long) getMatchCount(), (unsigned long) expectedMatches);
-        return;
     }
 }
 
-bool BodyIndexFile::rebuildInMemory() {
-    const char *target = getFileName();
-    const bool begun = ram_files_begin();
-
-    if (!begun) {
-        return false;
-    }
-
-    // A new, empty index in memory, every name added to it there
-    setFileName(RAM_BODY_INDEX);
-    startEmpty();
-    closeFile();
-    openFile(true);
-
-    const bool opened = getState() == RecordState::Synced;
-
-    // Nothing to sync in memory: on the PC, where /ram is a folder, every sync costs
-    if (opened) {
-        syncEachWrite(false);
-        wrapRebuild();
-        closeFile();
-        syncEachWrite(true);
-    }
-
-    // Written out in a row where it belongs, then read afresh from there
-    const bool built = opened && !ram_files_out_of_memory();
-    const bool written = built && copy_whole(RAM_BODY_INDEX, target);
-    ram_files_end();
-    setFileName(target);
-    Index::initialise();
-
-    if (built && !written) {
-        LOG_ERROR("ER1405", "Body index: built in memory, but not written to %s", target);
-    }
-
-    return written && getState() == RecordState::Synced;
-}
-
-void BodyIndexFile::rebuildInPlace() {
-    /*
-     * Builds on what Index::initialise() left: an index that did not load cleanly was replaced by an empty one there,
-     * and an incomplete but sound index is completed, as adding a name that is already present changes nothing.
-     */
-    openFile(true);
-
-    if (getState() != RecordState::Synced) {
-        LOG_ERROR("ER0361", "Body index could not be opened for writing");
-        return;
-    }
-
-    // Synced once, when closed
-    syncEachWrite(false);
-    wrapRebuild();
-    closeFile();
-    syncEachWrite(true);
-}
-
-void BodyIndexFile::wrapRebuild() {
+bool BodyIndexFile::addAll() {
     // Each catalogue is added on its own; a failing one does not stop the other
     const bool starsAdded = addStars();
     const bool solarBodiesAdded = addSolarBodies();
@@ -243,8 +86,10 @@ void BodyIndexFile::wrapRebuild() {
     if (!starsAdded || !solarBodiesAdded) {
         LOG_ERROR("ER0362", "Body index is incomplete: stars %s, solar system %s",
                   starsAdded ? "added" : "missing", solarBodiesAdded ? "added" : "missing");
-        return;
+        return false;
     }
+
+    return true;
 }
 
 bool BodyIndexFile::addStars() {

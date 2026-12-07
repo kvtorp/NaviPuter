@@ -550,6 +550,27 @@ void TripleInput::notifyEnter() {
     accept();
 }
 
+bool NameInput::notifyCharacter(const char c) {
+    return c >= ' ' && c <= '~' && strlen(keys.text()) < FILE_STRING_LENGTH;
+}
+
+void NameInput::notifyEnter() {
+    name = {};
+    strncpy(name.buffer, keys.text(), FILE_STRING_LENGTH);
+
+    if (name.buffer[0] == 0) {
+        cancel();
+        return;
+    }
+
+    accept();
+}
+
+void NameInput::printQuestion() {
+    screen.println(question);
+    screen.printf("Up to %u characters", (unsigned) FILE_STRING_LENGTH);
+}
+
 void TripleInput::printQuestion() {
     screen.println(question);
     screen.println(format);
