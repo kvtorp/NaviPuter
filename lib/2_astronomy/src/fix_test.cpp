@@ -272,6 +272,181 @@ static void wrap_test_fixes(self_test_t *test) {
     }
 }
 
+/*
+ * Sights as entered by hand, from tools/test_sights/2030-02-20_mauritius.txt: altitudes read in Stellarium to 0.01
+ * degree, the centre of each body with refraction, height of eye 0, so up to 0.3' off each. One sight is botched on
+ * purpose, its decimals swapped, as a navigator might write it down; the fix is calculated with it, and again after
+ * the navigator excludes it, as the observation screens do
+ */
+typedef struct entered_sight_t {
+    uint8_t minute;         // After 22:00 UTC on 2030-02-20
+    const char *body;       // A star's name in the catalogue, or Moon or Jupiter
+    double altitude;        // Degrees, as read
+} entered_sight_t;
+
+typedef struct entered_set_t {
+    const char *name;
+    double latitude;        // Of the fix: the observer at the last sight
+    double longitude;
+    double course;          // Degrees, true
+    double speed;           // Knots; 0 is stationary
+    const entered_sight_t *sights;
+    uint32_t count;
+    uint32_t botched;       // The number of the botched sight, from 0
+} entered_set_t;
+
+// nm. Each sight off by up to 0.3', and the botched one, if not caught, pulls further
+static constexpr double ENTERED_TOLERANCE = 0.5;
+
+static const entered_sight_t STATIONARY_SIGHTS[] = {
+    { 0, "Moon", 76.39 }, { 2, "Jupiter", 36.96 }, { 4, "Rigil Kentaurus", 38.94 }, { 6, "Canopus", 19.11 },
+    { 8, "Sirius", 16.20 }, { 10, "Procyon", 21.54 }, { 12, "Arcturus", 39.84 }, { 14, "Moon", 77.71 },
+    { 16, "Jupiter", 39.97 },
+};
+
+static const entered_sight_t RUNNING_SIGHTS[] = {
+    { 0, "Moon", 76.39 }, { 2, "Jupiter", 36.07 }, { 4, "Rigil Kentaurus", 38.93 }, { 6, "Canopus", 19.06 },
+    { 8, "Sirius", 16.15 }, { 10, "Procyon", 21.49 }, { 12, "Arcturus", 39.94 }, { 14, "Moon", 77.82 },
+    { 16, "Jupiter", 40.05 },
+};
+
+// The body of a name: the moon, Jupiter, or a star of the catalogue; STAR_INVALID if none
+static uint8_t body_named(const char *name) {
+    if (strcmp(name, "Moon") == 0) {
+        return SOLAR_MOON;
+    }
+
+    if (strcmp(name, "Jupiter") == 0) {
+        return SOLAR_JUPITER;
+    }
+
+    for (size_t n = 0; n < REFERENCE_STAR_COUNT; n++) {
+        if (strcmp(REFERENCE_STAR_NAMES[n], name) == 0) {
+            return STAR(n);
+        }
+    }
+
+    return STAR_INVALID;
+}
+
+// A sight as the observation wizard takes it: body, time, altitude, the centre, no index error
+static bool add_entered_sight(const entered_sight_t &sight) {
+    const uint8_t body = body_named(sight.body);
+    const reference_time_t time = { 2030, 2, 20, 22, sight.minute, 0 };
+
+    if (body == STAR_INVALID) {
+        LOG_ERROR("ER1023", "Self test: no body named %s", sight.body);
+        return false;
+    }
+
+    testObservation = observation_t();
+    step0_set_measurements(&testObservation, body, test_timepoint(time), sight.altitude * DEG_TO_RAD, LIMB_CENTER, 0,
+                           0);
+
+    for (int i = 0; i < reduce_sight.length && testObservation.state != observation_t::ERROR; i++) {
+        reduce_sight.bullets[i](&testObservation);
+    }
+
+    if (testObservation.state != observation_t::COMPLETE) {
+        LOG_ERROR("ER1024", "Self test: the sight of %s could not be reduced", sight.body);
+        return false;
+    }
+
+    return observationList.addObservation(&testObservation);
+}
+
+// The botched sight left out, as the navigator does from the observation screens
+static bool exclude_sight(const uint32_t number) {
+    const bool read = observationList.getObservation(number, &testObservation);
+    testObservation.state = observation_t::EXCLUDED;
+
+    if (!read || !observationList.setObservation(number, &testObservation)) {
+        LOG_ERROR("ER1025", "Self test: observation %lu could not be excluded", (unsigned long) number);
+        return false;
+    }
+
+    return true;
+}
+
+static void check_entered_fix(self_test_t *test, const entered_set_t &set, const char *when,
+                              const position_coords &truth, const bool calculated, const fix_result_t &result) {
+    char name[128];
+
+    snprintf(name, sizeof(name), "%s, %s: converged", set.name, when);
+    const bool converged = check_true(test, name, calculated && result.outcome == fix_result_t::CONVERGED);
+    test_note(test, "%s, %s: %lu sights, %lu used, %lu suspect, %lu inaccurate, CEP50 %.2f nm", set.name, when,
+              (unsigned long) result.sightCount, (unsigned long) result.usedCount,
+              (unsigned long) result.suspectCount, (unsigned long) result.inaccurateCount, result.cep50);
+
+    if (!converged) {
+        return;
+    }
+
+    snprintf(name, sizeof(name), "%s, %s: fix from the true position", set.name, when);
+    check_at_most(test, name, great_circle_nm(result.position.location, truth.location), ENTERED_TOLERANCE, " nm");
+}
+
+static void run_entered_set(self_test_t *test, const entered_set_t &set) {
+    char name[128];
+    const position_coords truth = position_at_lat_lon(set.latitude, set.longitude);
+
+    snprintf(name, sizeof(name), "%s: working files cleared", set.name);
+
+    if (!check_true(test, name, clear_working_files())) {
+        return;
+    }
+
+    bool added = true;
+
+    for (uint32_t k = 0; k < set.count && added; k++) {
+        added = add_entered_sight(set.sights[k]);
+    }
+
+    snprintf(name, sizeof(name), "%s: %lu sights entered", set.name, (unsigned long) set.count);
+
+    if (!check_true(test, name, added)) {
+        return;
+    }
+
+    fix_result_t result;
+    const bool calculated = calculate_fix(DEFAULT_SHAPE_RATIO_THRESHOLD, set.course, set.speed, &result);
+    check_entered_fix(test, set, "with the botched sight", truth, calculated, result);
+
+    // Caught: the botched sight, and only it, in no averaged intercept
+    const bool botchedRead = observationList.getObservation(set.botched, &testObservation);
+    snprintf(name, sizeof(name), "%s: the botched sight, and no other, found suspect", set.name);
+    check_true(test, name, botchedRead && testObservation.state == observation_t::SUSPECT &&
+                           result.suspectCount == 1 && result.inaccurateCount == 0);
+
+    snprintf(name, sizeof(name), "%s: the botched sight excluded", set.name);
+
+    if (!check_true(test, name, exclude_sight(set.botched))) {
+        return;
+    }
+
+    fix_result_t again;
+    const bool calculatedAgain = calculate_fix(DEFAULT_SHAPE_RATIO_THRESHOLD, set.course, set.speed, &again);
+    check_entered_fix(test, set, "without it", truth, calculatedAgain, again);
+
+    snprintf(name, sizeof(name), "%s: without it, one sight fewer, none suspect or inaccurate", set.name);
+    check_true(test, name, calculatedAgain && again.sightCount + 1 == set.count && again.suspectCount == 0 &&
+                           again.inaccurateCount == 0);
+}
+
+static void test_entered_fixes(self_test_t *test) {
+    const entered_set_t SETS[] = {
+        { "Entered, stationary", -19.0, 57.0, 0, 0, STATIONARY_SIGHTS,
+          sizeof(STATIONARY_SIGHTS) / sizeof(STATIONARY_SIGHTS[0]), 1 },
+        { "Entered, running 045 at 30 kn", -18.905, 57.1, 45, 30, RUNNING_SIGHTS,
+          sizeof(RUNNING_SIGHTS) / sizeof(RUNNING_SIGHTS[0]), 1 },
+    };
+
+    for (const entered_set_t &set : SETS) {
+        test_note(test, "%s, fix at %.4f, %.4f", set.name, set.latitude, set.longitude);
+        run_entered_set(test, set);
+    }
+}
+
 void test_fixes(self_test_t *test) {
     const bool switched = use_self_test_files(true);
 
@@ -281,6 +456,7 @@ void test_fixes(self_test_t *test) {
 
     test_note(test, "working files in %s; the navigator's are not touched", SELF_TEST_FOLDER);
     wrap_test_fixes(test);
+    test_entered_fixes(test);
 
     use_self_test_files(false);
 }
