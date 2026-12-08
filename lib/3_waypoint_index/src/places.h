@@ -26,6 +26,9 @@ public:
     position_p origin();
     position_p destination();
 
+    // The last fix, the same way: CALCULATED where it did not converge
+    position_p fix();
+
     // The origin or destination set: CALCULATED kept as a calculated waypoint, PROVIDED with source, where it came from
     bool setOrigin(const position_coords &position, provenance_option provenance,
                    waypoint_provenance_t source = WAYPOINT_TYPED);

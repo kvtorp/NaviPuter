@@ -1,6 +1,7 @@
 //
 // The waypoint screens, Positions > Waypoints (info/waypoints.md): finding one by typing its name or number, and using
-// it as origin or destination, or deleting it; adding one typed in, or the fix, or the origin
+// it as origin or destination, or deleting it; adding one typed in, or the fix, or the origin. And in Positions >
+// Origin and > Destination: setting either from a waypoint found, or from the last fix
 //
 
 #ifndef NAVIPUTER_WAYPOINTS_UI_H
@@ -13,11 +14,18 @@
 /*
  * Find: the waypoints whose names or numbers begin with what is typed, as the body chooser shows bodies; Tab completes
  * to where the names part, Del takes a letter back. Enter shows the first: its number, name and position, with
- * 1 use it as origin, 2 as destination, 0 delete it (1 to confirm: one thumb, then the other). Any other key leaves
+ * 1 use it as origin, 2 as destination, 0 delete it (1 to confirm: one thumb, then the other). Any other key leaves.
+ * Found for the origin or the destination, Enter sets the first as that at once, and the message shows which
  */
+enum find_use_t {
+    FIND_ANY,
+    FIND_ORIGIN,
+    FIND_DESTINATION
+};
+
 class FindWaypoint : public Page {
 public:
-    FindWaypoint() : Page("Find") { }
+    explicit FindWaypoint(const char *n = "Find", const find_use_t use = FIND_ANY) : Page(n), use(use) { }
 
     bool notifyCharacter(char c) override;
 
@@ -31,6 +39,8 @@ protected:
     void enter() override;
 
 private:
+    const find_use_t use;
+
     enum {
         CHOOSING,
         SHOWING,
@@ -44,6 +54,19 @@ private:
     void drawChoices();
     void drawChosen();
     void act(char c);
+    void setPlace(bool origin);
+};
+
+// From last fix: the origin or the destination set to the FIX waypoint; with no fix, says so
+class PlaceFromFix : public View {
+public:
+    PlaceFromFix(const char *n, const bool origin) : View(n), origin(origin) { }
+
+protected:
+    void enter() override;
+
+private:
+    const bool origin;
 };
 
 // New: a name, then a latitude and a longitude, kept as a waypoint typed in

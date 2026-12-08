@@ -134,6 +134,12 @@ void FindWaypoint::notifyEnter() {
     }
 
     keys.clearPrompt();
+
+    if (use != FIND_ANY) {
+        setPlace(use == FIND_ORIGIN);
+        return;
+    }
+
     state = SHOWING;
     drawChosen();
 }
@@ -161,17 +167,41 @@ void FindWaypoint::act(const char c) {
     }
 
     if (state == SHOWING && (c == '1' || c == '2')) {
-        const bool origin = c == '1';
-
-        const bool saved = origin ? places.setOrigin(chosen.position, PROVIDED, chosen.provenance)
-                                  : places.setDestination(chosen.position, PROVIDED, chosen.provenance);
-        describe(text, sizeof(text), origin ? "Origin:" : "Destination:", chosen);
-        strncat(text, saved ? "" : "\nnot saved", sizeof(text) - strlen(text) - 1);
-        screen.message.show(parent, text, chosen.position);
+        setPlace(c == '1');
         return;
     }
 
     leave();
+}
+
+// The waypoint chosen made the origin, or the destination, and the message says which it is
+void FindWaypoint::setPlace(const bool origin) {
+    char text[MESSAGE_LENGTH];
+
+    const bool saved = origin ? places.setOrigin(chosen.position, PROVIDED, chosen.provenance)
+                              : places.setDestination(chosen.position, PROVIDED, chosen.provenance);
+    describe(text, sizeof(text), origin ? "Origin:" : "Destination:", chosen);
+    strncat(text, saved ? "" : "\nnot saved", sizeof(text) - strlen(text) - 1);
+    screen.message.show(parent, text, chosen.position);
+}
+
+
+// ************** From last fix
+
+void PlaceFromFix::enter() {
+    const position_p fix = places.fix();
+
+    if (fix.provenance == NOT_SET) {
+        screen.message.show(parent, "No fix\nCalculate first");
+        return;
+    }
+
+    const bool saved = origin ? places.setOrigin(fix.position, fix.provenance, WAYPOINT_FROM_FIX)
+                              : places.setDestination(fix.position, fix.provenance, WAYPOINT_FROM_FIX);
+    char text[MESSAGE_LENGTH];
+    snprintf(text, sizeof(text), "%s the fix%s%s", origin ? "Origin:" : "Destination:",
+             fix.provenance == CALCULATED ? "\ncalculated" : "", saved ? "" : "\nnot saved");
+    screen.message.show(parent, text, fix.position);
 }
 
 

@@ -28,11 +28,15 @@ Page *getRootMenu() {
 
     MenuBase *origin = positions->add(new MenuBase("Origin"));
     Page *originWizard = origin->add(new OriginPointWizard());
+    origin->add(new PlaceFromFix("From last fix", true));
+    origin->add(new FindWaypoint("From waypoint", FIND_ORIGIN));
     origin->add(new DisplayOrigin());
     origin->add(new ClearOrigin());
 
     MenuBase *destination = positions->add(new MenuBase("Destination"));
     Page *destinationWizard = destination->add(new DestinationPointWizard());
+    destination->add(new PlaceFromFix("From last fix", false));
+    destination->add(new FindWaypoint("From waypoint", FIND_DESTINATION));
     destination->add(new DisplayDestination());
     destination->add(new ClearDestination());
 

@@ -41,6 +41,10 @@ position_p Places::destination() {
     return place(DESTINATION_WAYPOINT);
 }
 
+position_p Places::fix() {
+    return place(FIX_WAYPOINT);
+}
+
 bool Places::setOrigin(const position_coords &position, const provenance_option provenance,
                        const waypoint_provenance_t source) {
     return setPlace(ORIGIN_WAYPOINT, position, provenance, source);

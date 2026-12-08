@@ -132,6 +132,13 @@ static void test_places(self_test_t *test, WaypointLibrary &library) {
                recordedAgain && library.count() == waypointsBefore && library.findName(datedName, &found) &&
                found.position.latitude == again.latitude && found.provenance == WAYPOINT_CALCULATED);
 
+    // From last fix: the origin set to FIX, as it is, calculated where it did not converge
+    const position_p lastFix = testPlaces.fix();
+    const bool originFromFix = testPlaces.setOrigin(lastFix.position, lastFix.provenance, WAYPOINT_FROM_FIX);
+    check_true(test, "places: the origin set from the last fix, calculated as the fix",
+               originFromFix && lastFix.provenance == CALCULATED && testPlaces.origin().provenance == CALCULATED &&
+               testPlaces.origin().position.latitude == again.latitude);
+
     check_true(test, "places: the destination cleared, none",
                testPlaces.clearDestination() && testPlaces.destination().provenance == NOT_SET);
 }
