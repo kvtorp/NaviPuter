@@ -71,8 +71,9 @@ public:
     bool findName(const file_string &name, waypoint_t *found);
 
     /*
-     * A waypoint of a name reserved for the places (places.h), ORIGIN and the like: changed to the position and
-     * provenance where it is there, else added under that name as it is. A name the navigator gives can never be one
+     * A waypoint of a name the places keep (places.h), ORIGIN, FIX<yyyymmdd><hhmm> and the like: changed to the
+     * position and provenance where it is there, else added under that name as it is. A name the navigator gives can
+     * never be one of the reserved ones
      */
     bool setReserved(const char *name, const position_coords &position, waypoint_provenance_t provenance);
 

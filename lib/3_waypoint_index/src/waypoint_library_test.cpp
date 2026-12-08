@@ -117,12 +117,20 @@ static void test_places(self_test_t *test, WaypointLibrary &library) {
     strncpy(fixName.buffer, "FIX", FILE_STRING_LENGTH);
     file_string datedName = {};
     strncpy(datedName.buffer, "FIX203002202205", FILE_STRING_LENGTH);
-    check_true(test, "places: a fix sets the origin, provided, to its position",
+    check_true(test, "places: a fix leaves the origin as it was",
                recorded && testPlaces.origin().provenance == PROVIDED &&
-               testPlaces.origin().position.latitude == fix.latitude);
+               testPlaces.origin().position.latitude == harbour.latitude);
     check_true(test, "places: a fix sets FIX, and adds FIX203002202205",
                library.findName(fixName, &found) && found.position.latitude == fix.latitude &&
                found.provenance == WAYPOINT_FROM_FIX && library.findName(datedName, &found));
+
+    // The same sights calculated again: the same time, its waypoint changed rather than another added
+    const uint32_t waypointsBefore = library.count();
+    const position_coords again = position_at_lat_lon(39.3100, 2.8100);
+    const bool recordedAgain = testPlaces.recordFix(again, false, time);
+    check_true(test, "places: the same fix again changes FIX203002202205, adds no other",
+               recordedAgain && library.count() == waypointsBefore && library.findName(datedName, &found) &&
+               found.position.latitude == again.latitude && found.provenance == WAYPOINT_CALCULATED);
 
     check_true(test, "places: the destination cleared, none",
                testPlaces.clearDestination() && testPlaces.destination().provenance == NOT_SET);

@@ -12,7 +12,7 @@ void CalculateIntercepts::enter() {
 
     wrapCalculate();
 
-    if (!originSet) {
+    if (!fixFound) {
         screen.message.show(parent, resultMessage);
         return;
     }
@@ -27,7 +27,7 @@ void CalculateIntercepts::resume() {
 
 
 void CalculateIntercepts::wrapCalculate() {
-    originSet = false;
+    fixFound = false;
 
     // A running fix needs both the course and a speed; without either, the fix is stationary
     const scalar_p course = Persistence.getCourse();
@@ -50,28 +50,29 @@ void CalculateIntercepts::wrapCalculate() {
     }
 
     if (result.outcome == fix_result_t::RUN_TOO_LONG) {
-        snprintf(resultMessage, sizeof(resultMessage), "Running fix\nRun %.1f nm, over\nthe %.0f nm limit\nNo fix\n"
-                 "Origin not set", result.runDistance, FIX_MAX_RUN);
+        snprintf(resultMessage, sizeof(resultMessage), "Running fix\nRun %.1f nm, over\nthe %.0f nm limit\nNo fix",
+                 result.runDistance, FIX_MAX_RUN);
         return;
     }
 
     if (result.outcome == fix_result_t::NO_FIX) {
-        snprintf(resultMessage, sizeof(resultMessage), "%lu sights\nNo intercepts\nOrigin not set",
+        snprintf(resultMessage, sizeof(resultMessage), "%lu sights\nNo intercepts\nNo fix",
                  (unsigned long) result.sightCount);
         return;
     }
 
     describe_fix(result, resultMessage, sizeof(resultMessage));
     const size_t length = strlen(resultMessage);
-    originSet = true;
+    fixFound = true;
 
-    // A converged fix is taken as provided: it takes precedence over any calculated value. FIX and ORIGIN are set to
-    // it, and a waypoint of its time added, for reference (places.h)
+    // A converged fix is taken as provided: it takes precedence over any calculated value. FIX is set to it, and a
+    // waypoint of its time set, for reference (places.h). The origin stays as it is: the navigator makes the fix the
+    // origin, from Find
     const bool converged = result.outcome == fix_result_t::CONVERGED;
     const bool saved = places.recordFix(result.position, converged, result.fixTime);
 
     snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s%s%s",
-             converged ? "" : "\nOrigin calculated",
-             saved ? "" : "\nOrigin not saved",
+             converged ? "" : "\nFix calculated",
+             saved ? "" : "\nFix not saved",
              result.logged ? "" : "\nResult not logged");
 }

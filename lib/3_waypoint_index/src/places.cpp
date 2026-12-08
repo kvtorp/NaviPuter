@@ -62,20 +62,18 @@ bool Places::clearDestination() {
 bool Places::recordFix(const position_coords &position, const bool converged, const timepoint_t &time) {
     const provenance_option provenance = converged ? PROVIDED : CALCULATED;
     const bool fixSet = setPlace(FIX_WAYPOINT, position, provenance, WAYPOINT_FROM_FIX);
-    const bool originSet = setPlace(ORIGIN_WAYPOINT, position, provenance, WAYPOINT_FROM_FIX);
 
-    // For reference, as the log book would have it: one for every fix, its name its time
+    // For reference, as the log book would have it: one for every fix, its name its time. The same sights calculated
+    // again give the same time: that waypoint is changed, not another added
     if (time.year == 0) {
-        return fixSet && originSet;
+        return fixSet;
     }
 
-    waypoint_t dated;
-    snprintf(dated.name.buffer, sizeof(dated.name.buffer), "FIX%04lu%02lu%02lu%02lu%02lu", (unsigned long) time.year,
+    char dated[FILE_STRING_LENGTH + 1] = {};
+    snprintf(dated, sizeof(dated), "FIX%04lu%02lu%02lu%02lu%02lu", (unsigned long) time.year,
              (unsigned long) time.month, (unsigned long) time.day, (unsigned long) time.hour,
              (unsigned long) time.minute);
-    dated.position = position;
-    dated.provenance = converged ? WAYPOINT_FROM_FIX : WAYPOINT_CALCULATED;
 
-    const bool datedAdded = library.add(&dated);
-    return fixSet && originSet && datedAdded;
+    const bool datedSet = setPlace(dated, position, provenance, WAYPOINT_FROM_FIX);
+    return fixSet && datedSet;
 }

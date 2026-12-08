@@ -37,8 +37,9 @@ public:
     bool clearDestination();
 
     /*
-     * A fix with a position: FIX and ORIGIN set to it, provided if it converged, else calculated; and, where the fix
-     * has a time, a waypoint FIX<yyyymmdd><hhmm> added for reference. True if every one was written
+     * A fix with a position: FIX set to it, provided if it converged, else calculated; and, where the fix has a
+     * time, FIX<yyyymmdd><hhmm> set the same way, for reference: added, or changed where the same sights are
+     * calculated again. The origin is left as it is. True if every one was written
      */
     bool recordFix(const position_coords &position, bool converged, const timepoint_t &time);
 

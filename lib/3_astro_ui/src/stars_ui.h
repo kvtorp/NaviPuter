@@ -257,9 +257,9 @@ protected:
 private:
     fix_result_t result;
     char resultMessage[128] = {};
-    bool originSet = false;
+    bool fixFound = false;    // The calculation gave a position, kept as FIX
 
-    // Runs the calculation; leaves the outcome in resultMessage and originSet
+    // Runs the calculation; leaves the outcome in resultMessage and fixFound
     void wrapCalculate();
 };
 
