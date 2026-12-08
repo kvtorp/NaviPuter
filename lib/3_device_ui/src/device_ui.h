@@ -51,7 +51,7 @@ protected:
     void enter() override;
 
 private:
-    TripleInput timeInput{"Enter UTC time", "hh-mm-ss, 24h format"};
+    TimeInput timeInput{"Enter UTC time"};
 };
 
 

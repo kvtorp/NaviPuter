@@ -550,6 +550,116 @@ void TripleInput::notifyEnter() {
     accept();
 }
 
+// hh:mm:ss: the places of the digits and the separators
+static constexpr size_t TIME_TEXT_LENGTH = 8;
+
+void TimeInput::enter() {
+    invalid = false;
+
+    InputBase::enter();
+}
+
+void TimeInput::printQuestion() {
+    if (context[0] != '\0') {
+        screen.println(context);
+    }
+
+    screen.println(question);
+    screen.printf("Last: %02lu:%02lu:%02lu\n", (unsigned long) reference.hour, (unsigned long) reference.minute,
+                  (unsigned long) reference.second);
+    screen.printf("Date: %04lu-%02lu-%02lu\n", (unsigned long) reference.year, (unsigned long) reference.month,
+                  (unsigned long) reference.day);
+    screen.println("/ repeats a digit");
+
+    if (invalid) {
+        screen.println("Not a time of day");
+    }
+}
+
+// Every key is put in here, not by the keyboard: a digit, the reference's digit for /, a field closed early
+bool TimeInput::notifyCharacter(const char c) {
+    const char *typed = keys.text();
+    const size_t length = strlen(typed);
+
+    if (length >= TIME_TEXT_LENGTH) {
+        return false;
+    }
+
+    char referenceText[TIME_TEXT_LENGTH + 1];
+    snprintf(referenceText, sizeof(referenceText), "%02lu:%02lu:%02lu", (unsigned long) (reference.hour % 100),
+             (unsigned long) (reference.minute % 100), (unsigned long) (reference.second % 100));
+
+    // The first digit of a field is at every third place; closed after it, the field is that digit with a 0 before
+    const bool closedEarly = (c == '-' || c == ':') && length % 3 == 1;
+    const bool digit = c >= '0' && c <= '9';
+    const bool repeated = c == '/';
+
+    if (closedEarly) {
+        char padded[TIME_TEXT_LENGTH + 1] = {};
+        memcpy(padded, typed, length - 1);
+        padded[length - 1] = '0';
+        padded[length] = typed[length - 1];
+        keys.setText(padded);
+    }
+
+    if (digit) {
+        keys.append(c);
+    }
+
+    if (repeated) {
+        keys.append(referenceText[length]);
+    }
+
+    if (closedEarly || digit || repeated) {
+        digitTyped();
+    }
+
+    return false;
+}
+
+// After a field's second digit its separator; after the sixth, the time
+void TimeInput::digitTyped() {
+    const char *typed = keys.text();
+    const size_t length = strlen(typed);
+
+    if (length == 2 || length == 5) {
+        keys.append(':');
+        return;
+    }
+
+    if (length < TIME_TEXT_LENGTH) {
+        return;
+    }
+
+    hour = (typed[0] - '0') * 10 + (typed[1] - '0');
+    minute = (typed[3] - '0') * 10 + (typed[4] - '0');
+    second = (typed[6] - '0') * 10 + (typed[7] - '0');
+
+    if (hour > 23 || minute > 59 || second > 59) {
+        LOG_ERROR("ER0610", "Not a time of day: %s", typed);
+        invalid = true;
+        keys.clearPrompt();
+        draw();
+        return;
+    }
+
+    accept();
+}
+
+// The keyboard takes back the last character after this: a separator goes here, so that its digit goes with it
+void TimeInput::notifyDel() {
+    const char *typed = keys.text();
+    const size_t length = strlen(typed);
+
+    if (length == 0 || typed[length - 1] != ':') {
+        return;
+    }
+
+    char shorter[TIME_TEXT_LENGTH + 1] = {};
+    memcpy(shorter, typed, length - 1);
+    keys.setText(shorter);
+}
+
 bool NameInput::notifyCharacter(const char c) {
     return c >= ' ' && c <= '~' && strlen(keys.text()) < FILE_STRING_LENGTH;
 }

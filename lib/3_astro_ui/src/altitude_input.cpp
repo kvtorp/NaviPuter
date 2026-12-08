@@ -10,6 +10,10 @@ void AltitudeInput::enter() {
 }
 
 void AltitudeInput::printQuestion() {
+    if (context[0] != '\0') {
+        screen.println(context);
+    }
+
     screen.println("Sextant altitude");
     screen.println("dd.ddddd or dd'mm.m'");
 
@@ -37,5 +41,7 @@ void AltitudeInput::notifyEnter() {
     }
 
     altitude = deg2rad(degrees);
+    strncpy(typed, keys.text(), INPUT_MAX_LENGTH);
+    typed[INPUT_MAX_LENGTH] = '\0';
     accept();
 }

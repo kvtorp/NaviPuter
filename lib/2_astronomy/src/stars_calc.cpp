@@ -48,6 +48,27 @@ uint32_t julian_day_number(const uint32_t year, const uint32_t month, const uint
 }
 
 // Fliegel and Van Flandern (1968)
+timepoint_t time_of_day_after(const timepoint_t &last, const uint32_t hour, const uint32_t minute,
+                              const uint32_t second, bool *nextDay) {
+    timepoint_t after;
+    after.year = last.year;
+    after.month = last.month;
+    after.day = last.day;
+    after.hour = hour;
+    after.minute = minute;
+    after.second = second;
+
+    const int32_t lastSeconds = (int32_t) (last.hour * 3600 + last.minute * 60 + last.second);
+    const int32_t afterSeconds = (int32_t) (hour * 3600 + minute * 60 + second);
+    *nextDay = lastSeconds - afterSeconds > 12 * 3600;
+
+    if (*nextDay) {
+        calendar_date_of(julian_day_number(last.year, last.month, last.day) + 1, &after.year, &after.month, &after.day);
+    }
+
+    return after;
+}
+
 void calendar_date_of(const uint32_t julianDayNumber, uint32_t *year, uint32_t *month, uint32_t *day) {
     int64_t l = (int64_t) julianDayNumber + 68569;
     const int64_t n = 4 * l / 146097;

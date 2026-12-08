@@ -47,6 +47,9 @@ protected:
     // Called on Enter with the first matching body
     virtual void bodyChosen(uint8_t body) = 0;
 
+    // Shown in place of the list while nothing is typed, such as the sight just saved; none if empty
+    const char *idleText = "";
+
 private:
 
     lookup_seq input;
@@ -76,6 +79,9 @@ public:
     BodyInput() : BodyChooser("") { }
 
     void notifyEsc() override;
+
+    // Set before opening: shown until a letter is typed; empty shows the bodies
+    void showUntilTyped(const char *text) { idleText = text; }
 
     uint8_t body = SOLAR_INVALID;
     bool set = false;
@@ -108,6 +114,12 @@ public:
 
     double altitude = 0; // Radians
 
+    // As typed, for showing it back
+    char typed[INPUT_MAX_LENGTH + 1] = {};
+
+    // Set before opening: lines shown above the question, such as the body and the time; empty for none
+    const char *context = "";
+
 protected:
     void enter() override;
 
@@ -119,7 +131,13 @@ private:
 };
 
 
-// The body, the limb for the Sun and the Moon, and the altitude; then reduces the sight and stores it
+/*
+ * Sights one after another: the body, the limb for the Sun and the Moon, the time, and the altitude; then the sight
+ * is reduced and stored, and the next body is asked for, with the sight just saved shown until a letter is typed. The
+ * time is typed against the last one set, its digits repeated with /; more than twelve hours before it is taken as
+ * the next date, past midnight UTC. Esc at any step goes back to the menu. A sight that cannot be reduced or saved
+ * stops on a message
+ */
 class ObservationWizard : public WizardBase {
 public:
     ObservationWizard() : WizardBase("New") { }
@@ -135,22 +153,32 @@ private:
     enum {
         BODY_ASKED,
         LIMB_ASKED,
+        TIME_ASKED,
         ALTITUDE_ASKED
     } state = BODY_ASKED;
 
     BodyInput bodyInput;
     LimbInput limbInput;
+    TimeInput timeInput{"UTC time of sight"};
     AltitudeInput altitudeInput;
 
     // Kept here rather than on the stack, it holds a full almanac
     observation_t observation;
     char resultMessage[48] = {};
 
+    // The body and its limb, above the time; with the date and time, above the altitude; the sight saved, in place
+    // of the bodies
+    char bodyText[40] = {};
+    char sightText[96] = {};
+    char savedText[128] = {};
+
+    void askBody();
+    void askTime();
     void askAltitude();
     void process();
 
-    // Runs the sight reduction and saves it; leaves the outcome in resultMessage
-    void wrapProcess();
+    // Runs the sight reduction and saves it; leaves the outcome in resultMessage, or the sight in savedText
+    bool wrapProcess();
 };
 
 

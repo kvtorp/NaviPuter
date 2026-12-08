@@ -55,6 +55,7 @@ void DateWizard::resume() {
 
 
 void TimeWizard::enter() {
+    timeInput.reference = get_now();
     timeInput.open(this);
 }
 
@@ -66,9 +67,9 @@ void TimeWizard::resume() {
     }
 
     timepoint_t now = get_now();
-    now.hour = timeInput.first;
-    now.minute = timeInput.second;
-    now.second = timeInput.third;
+    now.hour = timeInput.hour;
+    now.minute = timeInput.minute;
+    now.second = timeInput.second;
     set_now(now);
 
     char text[MESSAGE_LENGTH];

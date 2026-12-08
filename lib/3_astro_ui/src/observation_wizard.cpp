@@ -8,9 +8,28 @@
 #include <stars_calc.h>
 
 
+static const char *limb_name(const limb_t limb) {
+    return limb == LIMB_LOWER ? ", lower limb" : limb == LIMB_UPPER ? ", upper limb" : "";
+}
+
 void ObservationWizard::enter() {
+    savedText[0] = '\0';
+    askBody();
+}
+
+void ObservationWizard::askBody() {
     state = BODY_ASKED;
+    bodyInput.showUntilTyped(savedText);
     bodyInput.open(this);
+}
+
+void ObservationWizard::askTime() {
+    state = TIME_ASKED;
+    snprintf(bodyText, sizeof(bodyText), "%s%s", starNames.getName(bodyInput.body).buffer,
+             limb_name(limbInput.limb));
+    timeInput.reference = get_now();
+    timeInput.context = bodyText;
+    timeInput.open(this);
 }
 
 void ObservationWizard::resume() {
@@ -28,11 +47,20 @@ void ObservationWizard::resume() {
             }
 
             limbInput.limb = LIMB_CENTER;
-            askAltitude();
+            askTime();
             return;
 
         case LIMB_ASKED:
             if (!limbInput.set) {
+                leave();
+                return;
+            }
+
+            askTime();
+            return;
+
+        case TIME_ASKED:
+            if (!timeInput.set) {
                 leave();
                 return;
             }
@@ -51,18 +79,41 @@ void ObservationWizard::resume() {
     }
 }
 
+// The time on the device clock, on the next date past midnight UTC; the date shown with it, so that is seen
 void ObservationWizard::askAltitude() {
+    bool nextDay = false;
+    const timepoint_t sightTime = time_of_day_after(get_now(), timeInput.hour, timeInput.minute, timeInput.second,
+                                                    &nextDay);
+    set_now(sightTime);
+
+    if (nextDay) {
+        LOG_STATUS("Past midnight UTC: the date is now %04lu-%02lu-%02lu", (unsigned long) sightTime.year,
+                   (unsigned long) sightTime.month, (unsigned long) sightTime.day);
+    }
+
+    snprintf(sightText, sizeof(sightText), "%s\n%04lu-%02lu-%02lu %02lu:%02lu:%02lu%s", bodyText,
+             (unsigned long) sightTime.year, (unsigned long) sightTime.month, (unsigned long) sightTime.day,
+             (unsigned long) sightTime.hour, (unsigned long) sightTime.minute, (unsigned long) sightTime.second,
+             nextDay ? "\nThe date moved on" : "");
+
     state = ALTITUDE_ASKED;
+    altitudeInput.context = sightText;
     altitudeInput.open(this);
 }
 
+// Saved: the next body, the sight shown until it is typed; not saved: a message, and the menu
 void ObservationWizard::process() {
-    wrapProcess();
+    const bool saved = wrapProcess();
 
-    screen.message.show(parent, resultMessage);
+    if (!saved) {
+        screen.message.show(parent, resultMessage);
+        return;
+    }
+
+    askBody();
 }
 
-void ObservationWizard::wrapProcess() {
+bool ObservationWizard::wrapProcess() {
     observation = observation_t{};
 
     // Index correction is zero for now; height of eye is the setting, kept with the observation
@@ -78,7 +129,7 @@ void ObservationWizard::wrapProcess() {
     if (observation.state != observation_t::COMPLETE) {
         LOG_ERROR("ER0504", "Sight reduction failed");
         snprintf(resultMessage, sizeof(resultMessage), "Sight reduction failed\nNot saved");
-        return;
+        return false;
     }
 
     serial_dump_observation(observation);
@@ -90,9 +141,14 @@ void ObservationWizard::wrapProcess() {
     if (!added) {
         LOG_ERROR("ER0505", "Observation could not be saved");
         snprintf(resultMessage, sizeof(resultMessage), "Sight reduced, but\ncould not be saved");
-        return;
+        return false;
     }
 
-    snprintf(resultMessage, sizeof(resultMessage), "Observation %lu saved\n%s",
-             (unsigned long) number + 1, starNames.getName(bodyInput.body).buffer);
+    const timepoint_t sightTime = get_now();
+    snprintf(savedText, sizeof(savedText), "Saved %lu\n%s\n%04lu-%02lu-%02lu %02lu:%02lu:%02lu\nAltitude %s\n\n"
+             "Next body, or Esc", (unsigned long) number + 1, bodyText, (unsigned long) sightTime.year,
+             (unsigned long) sightTime.month, (unsigned long) sightTime.day, (unsigned long) sightTime.hour,
+             (unsigned long) sightTime.minute, (unsigned long) sightTime.second, altitudeInput.typed);
+    LOG_STATUS("Observation %lu saved: %s", (unsigned long) number + 1, bodyText);
+    return true;
 }

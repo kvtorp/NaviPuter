@@ -93,6 +93,23 @@ static void test_calendar(self_test_t *test) {
                " days");
     check_near(test, "the days of 2100, not one", julian_day_number(2101, 1, 1) - julian_day_number(2100, 1, 1), 365, 0,
                " days");
+
+    // Sights entered one after another: past midnight UTC the date goes on, at the end of a year too
+    timepoint_t last;
+    last.year = 2030;
+    last.month = 12;
+    last.day = 31;
+    last.hour = 23;
+    last.minute = 58;
+    last.second = 40;
+    bool nextDay = true;
+    const timepoint_t later = time_of_day_after(last, 23, 59, 30, &nextDay);
+    check_true(test, "a time after the last, the same date", !nextDay && later.day == 31 && later.minute == 59);
+    const timepoint_t past = time_of_day_after(last, 0, 1, 15, &nextDay);
+    check_true(test, "past midnight, the next date, the next year", nextDay && past.year == 2031 && past.month == 1 &&
+                     past.day == 1 && past.hour == 0 && past.minute == 1 && past.second == 15);
+    const timepoint_t earlier = time_of_day_after(last, 23, 50, 0, &nextDay);
+    check_true(test, "a little before the last, corrected, the same date", !nextDay && earlier.day == 31);
 }
 
 void test_almanac(self_test_t *test) {

@@ -367,6 +367,46 @@ private:
 
 
 /*
+ * A time of day, hh:mm:ss, typed against a reference time shown with its date: each digit typed, or / (the right
+ * arrow) for the reference's digit in that place, so that a time close to the reference takes few keys. The separators
+ * are put in after the second digit of a field; - or : after its first takes that digit as the whole field, 7 as 07.
+ * Del takes back a separator with the digit before it. The sixth digit gives the time; one that is not a time of day
+ * clears the prompt, and the question says so
+ */
+class TimeInput : public InputBase {
+public:
+    explicit TimeInput(const char *question) : question(question) { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyDel() override;
+
+    // Set before opening: the time shown, and copied from by /
+    timepoint_t reference;
+
+    // Set before opening: lines shown above the question, such as the body the time is for; empty for none
+    const char *context = "";
+
+    uint32_t hour = 0;
+    uint32_t minute = 0;
+    uint32_t second = 0;
+
+protected:
+    void enter() override;
+
+    void printQuestion() override;
+
+private:
+    const char *const question;
+
+    // Set when the last entry was not a time of day, and the question says so
+    bool invalid = false;
+
+    void digitTyped();
+};
+
+
+/*
  * Wizards: pages driven by a state. A wizard opens its inputs one by one, and when each one leaves, resume() takes
  * the state on from there. enter() starts from the first state.
  */

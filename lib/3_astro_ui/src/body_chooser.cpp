@@ -24,6 +24,13 @@ bool BodyChooser::notifyCharacter(char c) {
 
 void BodyChooser::draw() {
     screen.clearScreen();
+
+    if (input.length == 0 && idleText[0] != '\0') {
+        screen.print(idleText);
+        screen.update();
+        return;
+    }
+
     if (found.count == 0) {
         screen.println("No matches");
     }

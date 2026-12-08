@@ -18,6 +18,12 @@ uint32_t julian_day_number(uint32_t year, uint32_t month, uint32_t day);
 // The date at whose noon a Julian day number begins
 void calendar_date_of(uint32_t julianDayNumber, uint32_t *year, uint32_t *month, uint32_t *day);
 
+/*
+ * The time of day given for a time after last: on last's date, or on the next date where it is more than twelve hours
+ * before last's time of day, as when sights go on past midnight UTC. nextDay says which
+ */
+timepoint_t time_of_day_after(const timepoint_t &last, uint32_t hour, uint32_t minute, uint32_t second, bool *nextDay);
+
 
 void step0_set_time_body(almanac_t *almanac, timepoint_t timepoint, uint8_t body, Vector3D observerPosition);
 void step0_iterate_position(almanac_t *observation, Vector3D observerPosition);
