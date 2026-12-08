@@ -1,6 +1,6 @@
 """
 Makes the font of the screen, lib/1_screen/src/navi_font.cpp, from assets/fonts/JetBrainsMono-Regular.ttf: printable
-ASCII and the degree sign, antialiased, as a VLW font compiled into flash. Run by hand when the font is to change:
+ASCII, the degree sign and a right-pointing triangle, antialiased, as a VLW font compiled into flash. Run by hand when the font is to change:
 
     python tools/make_navi_font.py
 
@@ -34,8 +34,10 @@ OUTPUT = os.path.join("lib", "1_screen", "src", "navi_font.cpp")
 PIXEL_SIZE = 17
 LINE = 18
 
-# Printable ASCII, then the degree sign: the text is printed as UTF-8, so a "°" in a string shows as the ring
-CHARACTERS = [chr(c) for c in range(0x20, 0x7F)] + ["°"]
+# Printable ASCII, then the degree sign and the filled right-pointing triangle: the text is printed as UTF-8, so a "°"
+# in a string shows as the ring. The triangle stands for the right arrow key, whose / is all but hidden on the keyboard
+# under the orange arrow
+CHARACTERS = [chr(c) for c in range(0x20, 0x7F)] + ["°", "▶"]
 
 
 def rasterise(face, character):

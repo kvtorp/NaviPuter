@@ -569,7 +569,8 @@ void TimeInput::printQuestion() {
                   (unsigned long) reference.second);
     screen.printf("Date: %04lu-%02lu-%02lu\n", (unsigned long) reference.year, (unsigned long) reference.month,
                   (unsigned long) reference.day);
-    screen.println("/ repeats a digit");
+    // The right arrow key, which types /: the triangle as the key shows it
+    screen.println("▶ repeats a digit");
 
     if (invalid) {
         screen.println("Not a time of day");
