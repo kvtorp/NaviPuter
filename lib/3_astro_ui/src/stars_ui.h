@@ -47,7 +47,8 @@ protected:
     // Called on Enter with the first matching body
     virtual void bodyChosen(uint8_t body) = 0;
 
-    // Shown in place of the list while nothing is typed, such as the sight just saved; none if empty
+    // Shown in place of the list until a key is pressed, such as the sight just saved; none if empty. A letter starts
+    // the search, any other key but Esc shows the list
     const char *idleText = "";
 
 private:
@@ -55,7 +56,13 @@ private:
     lookup_seq input;
     index_result_t found;
 
+    // The idle text is on the screen, no key pressed yet
+    bool idle = false;
+
     void draw();
+
+    // The idle text put away for the list; true if it was shown, and the key that did it does nothing else
+    bool leaveIdle();
 
 };
 

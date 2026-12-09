@@ -6,13 +6,30 @@
 void BodyChooser::enter() {
     input = {};
     found = BodyIndex.lookup(input);
+    idle = idleText[0] != 0;
     draw();
 }
 
-bool BodyChooser::notifyCharacter(char c) {
-    if (input.length >= FILE_STRING_LENGTH || !Index::isLegalCharacter(c)) {
+bool BodyChooser::leaveIdle() {
+    if (!idle) {
         return false;
     }
+
+    idle = false;
+    draw();
+    return true;
+}
+
+bool BodyChooser::notifyCharacter(char c) {
+    // From the idle text, only a letter starts the search
+    const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+
+    if ((idle && !letter) || input.length >= FILE_STRING_LENGTH || !Index::isLegalCharacter(c)) {
+        leaveIdle();
+        return false;
+    }
+
+    idle = false;
 
     input.buffer[input.length] = Index::getIndexEdge(c);
     input.length++;
@@ -25,7 +42,7 @@ bool BodyChooser::notifyCharacter(char c) {
 void BodyChooser::draw() {
     screen.clearScreen();
 
-    if (input.length == 0 && idleText[0] != '\0') {
+    if (idle) {
         screen.print(idleText);
         screen.update();
         return;
@@ -41,6 +58,10 @@ void BodyChooser::draw() {
 }
 
 void BodyChooser::notifyTab() {
+    if (leaveIdle()) {
+        return;
+    }
+
     // Spool forward to the first vertex with a number of edges different from one
     // Autocompletes either to what is being written, or to the first choice of letter
     // Eg V - tab gives VE as VEnus and VEga are the two options
@@ -67,7 +88,7 @@ void BodyChooser::notifyTab() {
 
 void BodyChooser::notifyDel() {
     // Nothing typed, nothing to take back
-    if (input.length == 0) {
+    if (leaveIdle() || input.length == 0) {
         return;
     }
 
@@ -76,8 +97,9 @@ void BodyChooser::notifyDel() {
     draw();
 }
 
+// Nothing typed takes no body: the first of all is only first by the alphabet
 void BodyChooser::notifyEnter() {
-    if (found.count == 0) {
+    if (leaveIdle() || input.length == 0 || found.count == 0) {
         return;
     }
 
