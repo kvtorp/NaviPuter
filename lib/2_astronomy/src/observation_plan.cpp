@@ -46,9 +46,13 @@ bool place_planned_body(const plan_situation_t &situation, const uint8_t body, c
 
 // Placed, and above the sea horizon: put in among the others by azimuth, by insertion, while there is room
 static void keep_if_above(const planned_body_t &placed, planned_body_t *bodies, uint32_t *count,
-                          const uint32_t capacity) {
+                          const uint32_t capacity, const sky_body_kept kept, void *context) {
     if (!placed.placed || !(placed.altitude >= 0) || *count >= capacity) {
         return;
+    }
+
+    if (kept != nullptr) {
+        kept(placed, context);
     }
 
     uint32_t n = *count;
@@ -64,7 +68,8 @@ static void keep_if_above(const planned_body_t &placed, planned_body_t *bodies, 
 
 // The solar system's bodies that are seen: not the Earth, nor the Earth-Moon barycentre
 uint32_t list_bodies_above_horizon(const plan_situation_t &situation, const double heightOfEye,
-                                   planned_body_t *bodies, const uint32_t capacity) {
+                                   planned_body_t *bodies, const uint32_t capacity, const sky_body_kept kept,
+                                   void *context) {
     uint32_t count = 0;
 
     if (!situation.known) {
@@ -78,7 +83,7 @@ uint32_t list_bodies_above_horizon(const plan_situation_t &situation, const doub
 
     for (uint32_t n = 0; n < stars && n < STAR_BIT - 1; n++) {
         place_planned_body(situation, STAR((uint8_t) n), heightOfEye, &placed);
-        keep_if_above(placed, bodies, &count, capacity);
+        keep_if_above(placed, bodies, &count, capacity, kept, context);
     }
 
     for (uint32_t n = 0; n < solar && n <= SOLAR_SATURN; n++) {
@@ -89,7 +94,7 @@ uint32_t list_bodies_above_horizon(const plan_situation_t &situation, const doub
         }
 
         place_planned_body(situation, body, heightOfEye, &placed);
-        keep_if_above(placed, bodies, &count, capacity);
+        keep_if_above(placed, bodies, &count, capacity, kept, context);
     }
 
     LOG_STATUS("Sky: %lu of %lu bodies above the horizon, in %lu ms", (unsigned long) count,

@@ -73,10 +73,13 @@ constexpr uint32_t SKY_MAX_BODIES = STAR_BIT - 1 + SOLAR_SATURN + 1;
  * The bodies above the sea horizon from the situation's position at its time, for a height of eye in meters: every
  * star of the catalogue, and the Sun, the Moon and the planets, each placed as for the plan, kept if its sextant
  * altitude is 0 or more, sorted by azimuth from north through east. At most capacity are given; the number given is
- * returned, 0 without the situation. A body that cannot be placed is left out
+ * returned, 0 without the situation. A body that cannot be placed is left out. kept, if given, is called with each
+ * body as it is kept, before the next is placed, so that it can be shown at once
  */
+typedef void (*sky_body_kept)(const planned_body_t &body, void *context);
+
 uint32_t list_bodies_above_horizon(const plan_situation_t &situation, double heightOfEye, planned_body_t *bodies,
-                                   uint32_t capacity);
+                                   uint32_t capacity, sky_body_kept kept = nullptr, void *context = nullptr);
 
 extern ObservationPlan observationPlan;
 

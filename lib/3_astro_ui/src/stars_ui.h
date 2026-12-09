@@ -292,6 +292,24 @@ private:
     void draw();
 };
 
+/*
+ * Ortho > Plan > Planisphere: the sky at the plan's time and place, the zenith at the centre and the horizon the outer
+ * circle, the full height of the display, north up and east to the left as the sky is seen overhead. Altitude falls
+ * off evenly with the distance from the centre. A dark red ring for 0 to 5 degrees, grey circles at 0 and 45; stars
+ * white crosses, the Sun a filled circle, the Moon an empty one, the planets filled squares. Each body is drawn as it
+ * is placed. Any key goes back to the menu. Experimental
+ */
+class SkyPlanisphere : public View {
+public:
+    SkyPlanisphere() : View("Planisphere") { }
+
+protected:
+    void enter() override;
+
+    // Back to the usual layout, and leaves
+    void notifyAnyKey() override;
+};
+
 // Ortho > Plan > Clear: the plan deleted
 class ClearPlan : public View {
 public:
