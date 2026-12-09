@@ -284,6 +284,50 @@ bool copies_damaged() {
     return damaged;
 }
 
+// ************** The marks of the own files kept in several copies
+
+// The navigator's, and the self test's
+static uint8_t ownMarks[2][MULTI_COPY_COUNT] = {};
+
+static uint8_t multi_copy_slot(const uint8_t fileType) {
+    uint8_t slot = 0;
+
+    while (slot < MULTI_COPY_COUNT && MULTI_COPY_TYPES[slot] != fileType) {
+        slot++;
+    }
+
+    return slot;
+}
+
+bool own_copy_marked(const uint8_t fileType, const uint8_t copy) {
+    const uint8_t slot = multi_copy_slot(fileType);
+
+    return slot < MULTI_COPY_COUNT && copy < MOST_OWN_COPIES && (ownMarks[selfTestFiles ? 1 : 0][slot] >> copy & 1);
+}
+
+void mark_own_copy(const uint8_t fileType, const uint8_t copy, const bool marked) {
+    const uint8_t slot = multi_copy_slot(fileType);
+
+    if (slot == MULTI_COPY_COUNT || copy >= MOST_OWN_COPIES) {
+        LOG_ERROR("ER0145", "No mark kept for file type %u, copy %u", (unsigned) fileType, (unsigned) copy + 1);
+        return;
+    }
+
+    uint8_t &marks = ownMarks[selfTestFiles ? 1 : 0][slot];
+    marks = marked ? marks | (uint8_t) (1 << copy) : marks & (uint8_t) ~(1 << copy);
+}
+
+uint8_t navigator_own_marks(const uint8_t slot) {
+    return slot < MULTI_COPY_COUNT ? ownMarks[0][slot] : 0;
+}
+
+void set_navigator_own_marks(const uint8_t slot, const uint8_t marks) {
+    if (slot < MULTI_COPY_COUNT) {
+        ownMarks[0][slot] = marks;
+    }
+}
+
+
 // ************** The media
 
 // Descriptors are small numbers, reused as files close: each noted again as it is opened

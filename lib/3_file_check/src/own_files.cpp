@@ -80,14 +80,38 @@ static bool ownLost[OWN_FILE_COUNT] = {};
 
 // What it found of the result log: a copy on the card not sound, by file and place; a place of the flash with no
 // usable copy of a file, to be deleted with its other two; and no usable copy of a file on the card at all
-static bool historyDamaged[HISTORY_FILE_COUNT][RESULT_LOG_PLACES] = {};
+// The copies on the card not sound are marked in the records layer, kept across restarts (own_copy_marked)
 static bool historyPlaceLost[RESULT_LOG_PLACES] = {};
 static bool historyLost = false;
 
-// What it found of the high-loss files: a copy not sound or missing, the card's and the flash's
-static bool highDamaged[HIGH_LOSS_COUNT][2] = {};
-static constexpr uint8_t CARD = 0;
-static constexpr uint8_t FLASH = 1;
+static bool history_marked(const size_t n, const uint8_t place) {
+    return own_copy_marked(HISTORY_FILES[n].fileType, place);
+}
+
+static void mark_history(const size_t n, const uint8_t place, const bool marked) {
+    mark_own_copy(HISTORY_FILES[n].fileType, place, marked);
+}
+
+static void clear_history_marks() {
+    for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
+        for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
+            mark_history(n, place, false);
+        }
+    }
+}
+
+// What it found of the high-loss files: a copy not sound or missing, the card's and the flash's, marked as the
+// history's are
+static constexpr uint8_t CARD = OWN_COPY_CARD;
+static constexpr uint8_t FLASH = OWN_COPY_FLASH;
+
+static bool high_marked(const size_t n, const uint8_t medium) {
+    return own_copy_marked(HIGH_LOSS_FILES[n].fileType, medium);
+}
+
+static void mark_high(const size_t n, const uint8_t medium, const bool marked) {
+    mark_own_copy(HIGH_LOSS_FILES[n].fileType, medium, marked);
+}
 
 const own_file_info_t *own_file(const uint8_t fileType) {
     const own_file_info_t *found = nullptr;
@@ -626,7 +650,6 @@ static int check_history() {
     int bad = 0;
 
     historyLost = false;
-    memset(historyDamaged, 0, sizeof(historyDamaged));
     memset(historyPlaceLost, 0, sizeof(historyPlaceLost));
 
     for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
@@ -643,6 +666,11 @@ static int check_history() {
         historyLost = historyLost || (cardPresent > 0 && cardUsable == 0);
 
         for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
+            // A place out of reach, the card's without the card, keeps its mark until it is looked at again
+            if (!result_log_reachable(place)) {
+                continue;
+            }
+
             const bool onCard = place < RESULT_LOG_CARD_COPIES;
             const bool present = history_present(info, place, path, sizeof(path));
             const bool missing = onCard && !present && cardPresent > 0 && result_log_reachable(place);
@@ -650,14 +678,14 @@ static int check_history() {
             const bool sound = usable && copy_sound(path, info);
 
             historyPlaceLost[place] = historyPlaceLost[place] || (!onCard && present && !usable);
-            historyDamaged[n][place] = missing || (present && !sound && (onCard || usable));
+            mark_history(n, place, missing || (present && !sound && (onCard || usable)));
 
-            if (historyDamaged[n][place]) {
+            if (history_marked(n, place)) {
                 LOG_ERROR("ER1313", "%s at place %u of the result log: %s", info.label, (unsigned) place + 1,
                           missing ? "missing" : "not sound");
             }
 
-            bad += historyDamaged[n][place] || (!onCard && present && !usable) ? 1 : 0;
+            bad += history_marked(n, place) || (!onCard && present && !usable) ? 1 : 0;
         }
     }
 
@@ -687,18 +715,19 @@ static int check_high_loss() {
         const bool onCard = card_mounted() && file_exists(cardPath);
         const bool inFlash = flashUsed && file_exists(flashPath);
 
-        highDamaged[n][CARD] = card_mounted() && (onCard || inFlash) && !copy_sound(cardPath, info);
-        highDamaged[n][FLASH] = flashUsed && (onCard || inFlash) && !copy_sound(flashPath, info);
+        // A copy not looked at, the card's without the card, keeps its mark
+        mark_high(n, CARD, card_mounted() ? (onCard || inFlash) && !copy_sound(cardPath, info) : high_marked(n, CARD));
+        mark_high(n, FLASH, flashUsed ? (onCard || inFlash) && !copy_sound(flashPath, info) : high_marked(n, FLASH));
 
-        if (highDamaged[n][CARD]) {
+        if (high_marked(n, CARD)) {
             LOG_ERROR("ER1318", "%s: the card's copy not sound, or missing, %s", info.label, cardPath);
         }
 
-        if (highDamaged[n][FLASH]) {
+        if (high_marked(n, FLASH)) {
             LOG_ERROR("ER1319", "%s: the flash's copy not sound, or missing, %s", info.label, flashPath);
         }
 
-        bad += (highDamaged[n][CARD] ? 1 : 0) + (highDamaged[n][FLASH] ? 1 : 0);
+        bad += (high_marked(n, CARD) ? 1 : 0) + (high_marked(n, FLASH) ? 1 : 0);
     }
 
     return bad;
@@ -712,7 +741,7 @@ bool own_copies_marked() {
     bool marked = historyLost;
 
     for (size_t n = 0; n < HIGH_LOSS_COUNT; n++) {
-        marked = marked || highDamaged[n][CARD] || highDamaged[n][FLASH];
+        marked = marked || high_marked(n, CARD) || high_marked(n, FLASH);
     }
 
     for (size_t n = 0; n < OWN_FILE_COUNT; n++) {
@@ -721,7 +750,7 @@ bool own_copies_marked() {
 
     for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
         for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
-            marked = marked || historyDamaged[n][place] || historyPlaceLost[place];
+            marked = marked || history_marked(n, place) || historyPlaceLost[place];
         }
     }
 
@@ -880,7 +909,7 @@ static void repair_history(int *repaired, int *failed, int *startedOver) {
         *startedOver += removed ? 1 : 0;
         *failed += removed ? 0 : 1;
         historyLost = false;
-        memset(historyDamaged, 0, sizeof(historyDamaged));
+        clear_history_marks();
         return;
     }
 
@@ -889,7 +918,8 @@ static void repair_history(int *repaired, int *failed, int *startedOver) {
         const bool sourceFound = history_source(info, source, sizeof(source));
 
         for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
-            const bool toRepair = historyDamaged[n][place] && place < RESULT_LOG_CARD_COPIES;
+            const bool toRepair = history_marked(n, place) && place < RESULT_LOG_CARD_COPIES &&
+                                  result_log_reachable(place);
 
             if (!toRepair) {
                 continue;
@@ -897,14 +927,14 @@ static void repair_history(int *repaired, int *failed, int *startedOver) {
 
             const bool done = sourceFound && result_log_path(place, info.paths.navigator, path, sizeof(path)) &&
                               strcmp(path, source) != 0 && repair_own_copy(path, source, info);
-            historyDamaged[n][place] = !done;
+            mark_history(n, place, !done);
             *repaired += done ? 1 : 0;
             *failed += done ? 0 : 1;
         }
 
         // The flash's lines not sound have no other copy to be repaired from
         for (uint8_t place = RESULT_LOG_CARD_COPIES; place < RESULT_LOG_PLACES; place++) {
-            *failed += historyDamaged[n][place] ? 1 : 0;
+            *failed += history_marked(n, place) ? 1 : 0;
         }
     }
 }
@@ -920,16 +950,17 @@ static void repair_high_loss(int *repaired, int *failed) {
                               !flash_copy_kept_apart(cardPath);
 
         for (uint8_t medium = CARD; medium <= FLASH; medium++) {
-            if (!highDamaged[n][medium]) {
+            // The card's copy waits for the card, marked
+            if (!high_marked(n, medium) || (medium == CARD && !card_mounted())) {
                 continue;
             }
 
             const char *damaged = medium == CARD ? cardPath : flashPath;
             const char *good = medium == CARD ? flashPath : cardPath;
-            const bool other = together && !highDamaged[n][1 - medium];
+            const bool other = together && !high_marked(n, 1 - medium);
             const bool done = other && repair_own_copy(damaged, good, info);
 
-            highDamaged[n][medium] = !done;
+            mark_high(n, medium, !done);
             *repaired += done ? 1 : 0;
             *failed += done ? 0 : 1;
         }

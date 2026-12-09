@@ -38,6 +38,10 @@ device_record_t DeviceRecord::get() const {
     record.selfTestPassed = getInteger(12);
     record.selfTestFailed = getInteger(16);
 
+    for (uint8_t slot = 0; slot < MULTI_COPY_COUNT; slot++) {
+        record.ownMarks[slot] = getByte(20 + slot);
+    }
+
     return record;
 }
 
@@ -48,6 +52,10 @@ void DeviceRecord::set(const device_record_t &record) {
     setField<uint32_t>(8, record.selfTestBoot);
     setField<uint32_t>(12, record.selfTestPassed);
     setField<uint32_t>(16, record.selfTestFailed);
+
+    for (uint8_t slot = 0; slot < MULTI_COPY_COUNT; slot++) {
+        setField<uint8_t>(20 + slot, record.ownMarks[slot]);
+    }
 }
 
 static constexpr uint8_t MARK_DAMAGED = 1;
@@ -394,6 +402,11 @@ void merge_system_store(system_store_t &into, const system_store_t &from) {
     into.record.selfTestFailed = selfTestLater ? from.record.selfTestFailed : into.record.selfTestFailed;
     into.record.selfTestBoot = selfTestLater ? from.record.selfTestBoot : into.record.selfTestBoot;
 
+    // Marked by either, as the masters' copies are
+    for (uint8_t slot = 0; slot < MULTI_COPY_COUNT; slot++) {
+        into.record.ownMarks[slot] |= from.record.ownMarks[slot];
+    }
+
     for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
             merge_health(into.health[slot][copy], from.health[slot][copy]);
@@ -446,6 +459,10 @@ void system_store_begin() {
         }
     }
 
+    for (uint8_t slot = 0; slot < MULTI_COPY_COUNT; slot++) {
+        set_navigator_own_marks(slot, live.record.ownMarks[slot]);
+    }
+
     // Each medium's own misreads, added to any counted before they were read
     uint32_t kept = 0;
 
@@ -469,6 +486,10 @@ void save_system_store() {
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
             live.health[slot][copy] = navigator_copy_health(DATA_FILE_TYPES[slot], copy);
         }
+    }
+
+    for (uint8_t slot = 0; slot < MULTI_COPY_COUNT; slot++) {
+        live.record.ownMarks[slot] = navigator_own_marks(slot);
     }
 
     if (card_mounted()) {

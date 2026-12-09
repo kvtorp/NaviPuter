@@ -8,7 +8,7 @@
  * the navigator's, in pages of six lines. ; and . turn the pages, as in the lists; any other key leaves
  */
 
-static constexpr uint8_t COPY_PAGES_FIRST = 3;
+static constexpr uint8_t COPY_PAGES_FIRST = 4;
 static constexpr uint8_t COPY_LINES = MENU_MAX_ENTRIES - 1;
 static constexpr uint8_t COPY_COUNT = DATA_FILE_COUNT * DATA_COPIES;
 static constexpr uint8_t COPY_PAGES = (COPY_COUNT + COPY_LINES - 1) / COPY_LINES;
@@ -71,6 +71,59 @@ static health_totals_t health_totals() {
     return totals;
 }
 
+// The copies of the own files kept in copies, marked to be rebuilt: the bits of their marks
+static uint8_t own_marked(const uint8_t slot) {
+    uint8_t count = 0;
+
+    for (uint8_t copy = 0; copy < MOST_OWN_COPIES; copy++) {
+        count += navigator_own_marks(slot) >> copy & 1;
+    }
+
+    return count;
+}
+
+static uint32_t own_copies_marked_count() {
+    uint32_t count = 0;
+
+    for (uint8_t slot = 0; slot < MULTI_COPY_COUNT; slot++) {
+        count += own_marked(slot);
+    }
+
+    return count;
+}
+
+static const char *own_file_label(const uint8_t fileType) {
+    switch (fileType) {
+        case FILE_TYPE_RESULTS:
+            return "Results";
+        case FILE_TYPE_RESULT_OBSERVATIONS:
+            return "Res. obs.";
+        case FILE_TYPE_RESULT_INTERCEPTS:
+            return "Res. int.";
+        case FILE_TYPE_WAYPOINTS:
+            return "Waypoints";
+        default:
+            return "?";
+    }
+}
+
+// Each own file kept in copies: OK, or how many of its copies are marked to be rebuilt
+static void show_own_copies() {
+    screen.printf("Health 3/%u: own files\n", (unsigned) HEALTH_PAGES);
+
+    for (uint8_t slot = 0; slot < MULTI_COPY_COUNT; slot++) {
+        const uint8_t marked = own_marked(slot);
+        const char *end = slot + 1 < MULTI_COPY_COUNT ? "\n" : "";
+
+        if (marked == 0) {
+            screen.printf("%-10s OK%s", own_file_label(MULTI_COPY_TYPES[slot]), end);
+            continue;
+        }
+
+        screen.printf("%-10s %u to fix%s", own_file_label(MULTI_COPY_TYPES[slot]), (unsigned) marked, end);
+    }
+}
+
 static void show_device(const health_totals_t &totals) {
     const device_record_t &record = device_record();
 
@@ -109,7 +162,7 @@ static void show_device(const health_totals_t &totals) {
     }
 
     // The last line without a newline, which would scroll the heading off
-    screen.printf("Marked for repair %lu", (unsigned long) totals.marked);
+    screen.printf("Marked for repair %lu", (unsigned long) (totals.marked + own_copies_marked_count()));
 }
 
 // Each medium's misreads, kept on it: the card's go with the card
@@ -128,7 +181,7 @@ static void show_media() {
 }
 
 static void show_reads(const health_totals_t &totals) {
-    screen.printf("Health 3/%u: data reads\n", (unsigned) HEALTH_PAGES);
+    screen.printf("Health 4/%u: data reads\n", (unsigned) HEALTH_PAGES);
     screen.printf("Failed once    %lu\n", (unsigned long) totals.firstReadsFailed);
     screen.printf("Failed again   %lu\n", (unsigned long) totals.readsAgainFailed);
     screen.printf("Records fixed  %lu\n", (unsigned long) totals.recordsRepaired);
@@ -176,6 +229,9 @@ void HealthScreen::draw() {
             show_media();
             break;
         case 2:
+            show_own_copies();
+            break;
+        case 3:
             show_reads(health_totals());
             break;
         default:

@@ -36,6 +36,8 @@ static void make_store(system_store_t &store, const uint64_t device, const uint3
     store.health[TEST_SLOT][TEST_COPY].headerCopyDamaged[0] = damaged;
     store.health[TEST_SLOT][TEST_COPY].lastCheckBoot = boots;
     store.health[TEST_SLOT][TEST_COPY].lastCheckSound = !damaged;
+    // The second own file kept in copies: its first and third copies marked, or its second
+    store.record.ownMarks[1] = damaged ? 0x05 : 0x02;
 }
 
 // Flips every bit of one byte, so that the line holding it fails its checksum
@@ -83,6 +85,8 @@ static void wrap_test_system_store(self_test_t *test) {
     check_near(test, "a store read back: boots", readBack.record.boots, 5, 0, "");
     check_near(test, "a store read back: first reads failed", line.firstReadsFailed, 3, 0, "");
     check_true(test, "a store read back: damaged, and its header copy", line.damaged && line.headerCopyDamaged[0]);
+    check_true(test, "a store read back: the own copies marked", readBack.record.ownMarks[1] == 0x05 &&
+               readBack.record.ownMarks[0] == 0);
 
     // Nothing written again when nothing changed
     const uint32_t writesBefore = system_store_writes();
@@ -105,6 +109,7 @@ static void wrap_test_system_store(self_test_t *test) {
     check_near(test, "merged: the larger first reads failed", line.firstReadsFailed, 3, 0, "");
     check_near(test, "merged: the larger reads again failed", line.readsAgainFailed, 2, 0, "");
     check_true(test, "merged: damaged by either", line.damaged);
+    check_true(test, "merged: own copies marked by either", readBack.record.ownMarks[1] == 0x07);
     check_true(test, "merged: the later check, sound", line.lastCheckBoot == 7 && line.lastCheckSound);
 
     // Another device's store: read, but its device tells it apart

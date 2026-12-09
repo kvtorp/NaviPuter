@@ -1,7 +1,8 @@
 //
 // The system store (info/file-hardening.md): what the device learns about itself, kept across restarts. What the
 // navigator chooses stays in the persistence record. Two files, one for each entity:
-// - system.bin, the device: its boots, the boots without the card, the last self test;
+// - system.bin, the device: its boots, the boots without the card, the last self test, and the copies of its own
+//   files marked to be rebuilt;
 // - health.bin, one line for each copy of each data file: what was found of it (copy_health in records.h).
 // And on each medium, medium.bin: the medium's own misreads, of no device, never merged, so that the card's follow it.
 // Both are kept on the card and in the flash. The counts only grow, so two copies that differ are merged by taking the
@@ -44,14 +45,16 @@ typedef struct device_record_t {
     uint32_t selfTestBoot;      // The boot of the last self test, 0 if none
     uint32_t selfTestPassed;
     uint32_t selfTestFailed;
+    uint8_t ownMarks[MULTI_COPY_COUNT];     // The rebuild marks of the own files kept in copies, one bit a copy
 } device_record_t;
 
 /***
  * The device record:
  * Boots, boots without the card, self test boot, passed, failed: 4 bytes each
+ * The rebuild marks of the own files kept in copies, by MULTI_COPY_TYPES: 1 byte each, one bit a copy (records.h)
  * Checksum 2 bytes
  */
-class DeviceRecord : public LineRecord<22, StoreHeader::bufferLength> {
+class DeviceRecord : public LineRecord<22 + MULTI_COPY_COUNT, StoreHeader::bufferLength> {
 public:
     device_record_t get() const;
     void set(const device_record_t &record);
