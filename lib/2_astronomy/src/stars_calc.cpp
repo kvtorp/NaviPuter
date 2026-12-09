@@ -529,6 +529,43 @@ bool reduce_for_fix(observation_t *observation, const Vector3D &fixLocation) {
 }
 
 
+/*
+ * The Earth's orientation at an instant, the same for every body: the precession-nutation matrix (IAU 2006/2000A, its
+ * 1365 terms most of an almanac's time) and the apparent sidereal time. The last instant's is kept, and taken again
+ * when the instant is the very same, so that the sky of many bodies at one time is computed once; the values are
+ * exactly those computed
+ */
+static struct {
+    bool kept = false;
+    uint32_t julianDay = 0;
+    double julianDateFraction = 0;
+    double precessionNutation[3][3] = {};
+    double angleGAST = 0;
+} earthOrientation;
+
+static void set_earth_orientation(almanac_t *almanac) {
+    const timepoint_t &time = almanac->step0.timepoint;
+    const bool same = earthOrientation.kept && earthOrientation.julianDay == time.julianDay &&
+                      earthOrientation.julianDateFraction == time.julianDateFraction;
+
+    if (!same) {
+        eraPnm06a(time.julianDay, time.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD,
+                  earthOrientation.precessionNutation);
+        earthOrientation.angleGAST = eraGst06(time.julianDay, time.julianDateFraction + TIME_UT1_UTC_DIFFERENCE,
+                                              time.julianDay, time.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD,
+                                              earthOrientation.precessionNutation);
+        earthOrientation.julianDay = time.julianDay;
+        earthOrientation.julianDateFraction = time.julianDateFraction;
+        earthOrientation.kept = true;
+    }
+
+    const double (&pn)[3][3] = earthOrientation.precessionNutation;
+    almanac->step0.equinoxXAxis = { .x = pn[0][0], .y = pn[0][1], .z = pn[0][2] };
+    almanac->step0.equatorYAxis = { .x = pn[1][0], .y = pn[1][1], .z = pn[1][2] };
+    almanac->step0.celestialPoleZAxis = { .x = pn[2][0], .y = pn[2][1], .z = pn[2][2] };
+    almanac->step0.angleGAST = earthOrientation.angleGAST;
+}
+
 void step0_set_time_body(almanac_t *almanac, const timepoint_t timepoint, const uint8_t body, Vector3D observerPosition) {
     if (almanac->state != almanac_t::NEW) {
         return;
@@ -552,18 +589,7 @@ void step0_set_time_body(almanac_t *almanac, const timepoint_t timepoint, const 
 
     almanac->step0.timepoint.chebyshevTime = 2 * almanac->step0.timepoint.julianDateFraction - 1;
 
-    double precessionNutation[3][3] = {};
-
-    eraPnm06a(almanac->step0.timepoint.julianDay, almanac->step0.timepoint.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD, precessionNutation);
-
-    almanac->step0.equinoxXAxis = { .x = precessionNutation[0][0], .y = precessionNutation[0][1], .z = precessionNutation[0][2] };
-    almanac->step0.equatorYAxis = { .x = precessionNutation[1][0], .y = precessionNutation[1][1], .z = precessionNutation[1][2] };
-    almanac->step0.celestialPoleZAxis = { .x = precessionNutation[2][0], .y = precessionNutation[2][1], .z = precessionNutation[2][2] };
-
-    almanac->step0.angleGAST = eraGst06(
-        almanac->step0.timepoint.julianDay, almanac->step0.timepoint.julianDateFraction + TIME_UT1_UTC_DIFFERENCE,
-        almanac->step0.timepoint.julianDay, almanac->step0.timepoint.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD,
-        precessionNutation);
+    set_earth_orientation(almanac);
 
     almanac->state = almanac_t::TIME_BODY_SET;
 }
