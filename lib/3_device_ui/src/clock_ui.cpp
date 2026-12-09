@@ -67,9 +67,9 @@ void TimeWizard::resume() {
     }
 
     timepoint_t now = get_now();
-    now.hour = timeInput.hour;
-    now.minute = timeInput.minute;
-    now.second = timeInput.second;
+    now.hour = timeInput.hour();
+    now.minute = timeInput.minute();
+    now.second = timeInput.second();
     set_now(now);
 
     char text[MESSAGE_LENGTH];

@@ -29,6 +29,7 @@ static void add_and_show(Page *parent, waypoint_t *waypoint) {
 // ************** Find
 
 void FindWaypoint::enter() {
+    set = false;
     state = CHOOSING;
     input = {};
     found = waypointLibrary.lookup(input);
@@ -134,6 +135,12 @@ void FindWaypoint::notifyEnter() {
     }
 
     keys.clearPrompt();
+
+    if (use == FIND_CHOOSE) {
+        set = true;
+        leave();
+        return;
+    }
 
     if (use != FIND_ANY) {
         setPlace(use == FIND_ORIGIN);

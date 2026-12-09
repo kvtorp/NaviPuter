@@ -26,7 +26,7 @@ static const suite_t SUITES[] = {
                 test_own_files, test_waypoints, test_waypoint_library } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
-    { "Fixes", { test_fixes, nullptr } },
+    { "Fixes", { test_fixes, test_observation_plan } },
 };
 
 static constexpr size_t SUITE_COUNT = sizeof(SUITES) / sizeof(SUITES[0]);

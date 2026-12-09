@@ -550,56 +550,67 @@ void TripleInput::notifyEnter() {
     accept();
 }
 
-// hh:mm:ss: the places of the digits and the separators
-static constexpr size_t TIME_TEXT_LENGTH = 8;
+// ************** Fields
 
-void TimeInput::enter() {
+static constexpr size_t FIELDS_TEXT_LENGTH = 16;
+
+void FieldsInput::enter() {
     invalid = false;
 
     InputBase::enter();
 }
 
-void TimeInput::printQuestion() {
+void FieldsInput::printQuestion() {
     if (context[0] != '\0') {
         screen.println(context);
     }
 
     screen.println(question);
-    screen.printf("Last: %02lu:%02lu:%02lu\n", (unsigned long) reference.hour, (unsigned long) reference.minute,
-                  (unsigned long) reference.second);
-    screen.printf("Date: %04lu-%02lu-%02lu\n", (unsigned long) reference.year, (unsigned long) reference.month,
-                  (unsigned long) reference.day);
-    // The right arrow key, which types /: the triangle as the key shows it
+    printReference();
     screen.println("▶ repeats a digit");
 
     if (invalid) {
-        screen.println("Not a time of day");
+        screen.println(invalidText());
     }
 }
 
 // Every key is put in here, not by the keyboard: a digit, the reference's digit for /, a field closed early
-bool TimeInput::notifyCharacter(const char c) {
+bool FieldsInput::notifyCharacter(const char c) {
     const char *typed = keys.text();
     const size_t length = strlen(typed);
+    const size_t full = strlen(pattern);
 
-    if (length >= TIME_TEXT_LENGTH) {
+    if (length >= full) {
         return false;
     }
 
-    char referenceText[TIME_TEXT_LENGTH + 1];
-    snprintf(referenceText, sizeof(referenceText), "%02lu:%02lu:%02lu", (unsigned long) (reference.hour % 100),
-             (unsigned long) (reference.minute % 100), (unsigned long) (reference.second % 100));
+    char referenceText[FIELDS_TEXT_LENGTH + 1] = {};
+    formatReference(referenceText, sizeof(referenceText));
 
-    // The first digit of a field is at every third place; closed after it, the field is that digit with a 0 before
-    const bool closedEarly = (c == '-' || c == ':') && length % 3 == 1;
+    // The field the next digit goes in: from after the last separator to the next one
+    size_t start = length;
+
+    while (start > 0 && pattern[start - 1] == 'd') {
+        start--;
+    }
+
+    size_t end = length;
+
+    while (pattern[end] == 'd') {
+        end++;
+    }
+
+    const bool closedEarly = (c == '-' || c == ':') && length > start;
     const bool digit = c >= '0' && c <= '9';
     const bool repeated = c == '/';
 
     if (closedEarly) {
-        char padded[TIME_TEXT_LENGTH + 1] = {};
-        memcpy(padded, typed, length - 1);
-        padded[length - 1] = '0';
-        padded[length] = typed[length - 1];
+        // The digits typed are the whole field: zeros before them
+        char padded[FIELDS_TEXT_LENGTH + 1] = {};
+        const size_t zeros = end - length;
+        memcpy(padded, typed, start);
+        memset(padded + start, '0', zeros);
+        memcpy(padded + start + zeros, typed + start, length - start);
         keys.setText(padded);
     }
 
@@ -618,26 +629,56 @@ bool TimeInput::notifyCharacter(const char c) {
     return false;
 }
 
-// After a field's second digit its separator; after the sixth, the time
-void TimeInput::digitTyped() {
+// After a field's last digit its separator; after the last digit, the value
+void FieldsInput::digitTyped() {
+    const size_t length = strlen(keys.text());
+
+    if (pattern[length] != '\0' && pattern[length] != 'd') {
+        keys.append(pattern[length]);
+        return;
+    }
+
+    if (pattern[length] == 'd') {
+        return;
+    }
+
+    finish();
+}
+
+// The rest from the reference
+void FieldsInput::notifyEnter() {
+    char referenceText[FIELDS_TEXT_LENGTH + 1] = {};
+    formatReference(referenceText, sizeof(referenceText));
+
+    char completed[FIELDS_TEXT_LENGTH + 1] = {};
     const char *typed = keys.text();
     const size_t length = strlen(typed);
+    memcpy(completed, typed, length);
+    strncpy(completed + length, referenceText + length, FIELDS_TEXT_LENGTH - length);
+    keys.setText(completed);
 
-    if (length == 2 || length == 5) {
-        keys.append(':');
-        return;
+    finish();
+}
+
+void FieldsInput::finish() {
+    const char *typed = keys.text();
+    uint32_t field = 0;
+
+    for (int f = 0; f < 3; f++) {
+        fields[f] = 0;
     }
 
-    if (length < TIME_TEXT_LENGTH) {
-        return;
+    for (size_t n = 0; pattern[n] != '\0' && field < 3; n++) {
+        if (pattern[n] != 'd') {
+            field++;
+            continue;
+        }
+
+        fields[field] = fields[field] * 10 + (typed[n] - '0');
     }
 
-    hour = (typed[0] - '0') * 10 + (typed[1] - '0');
-    minute = (typed[3] - '0') * 10 + (typed[4] - '0');
-    second = (typed[6] - '0') * 10 + (typed[7] - '0');
-
-    if (hour > 23 || minute > 59 || second > 59) {
-        LOG_ERROR("ER0610", "Not a time of day: %s", typed);
+    if (!valid()) {
+        LOG_ERROR("ER0610", "Not valid: %s", typed);
         invalid = true;
         keys.clearPrompt();
         draw();
@@ -648,18 +689,86 @@ void TimeInput::digitTyped() {
 }
 
 // The keyboard takes back the last character after this: a separator goes here, so that its digit goes with it
-void TimeInput::notifyDel() {
+void FieldsInput::notifyDel() {
     const char *typed = keys.text();
     const size_t length = strlen(typed);
 
-    if (length == 0 || typed[length - 1] != ':') {
+    if (length == 0 || pattern[length - 1] == 'd') {
         return;
     }
 
-    char shorter[TIME_TEXT_LENGTH + 1] = {};
+    char shorter[FIELDS_TEXT_LENGTH + 1] = {};
     memcpy(shorter, typed, length - 1);
     keys.setText(shorter);
 }
+
+
+void TimeInput::formatReference(char *text, const size_t size) const {
+    snprintf(text, size, "%02lu:%02lu:%02lu", (unsigned long) (reference.hour % 100),
+             (unsigned long) (reference.minute % 100), (unsigned long) (reference.second % 100));
+}
+
+void TimeInput::printReference() const {
+    screen.printf("%s: %02lu:%02lu:%02lu\n", referenceLabel, (unsigned long) reference.hour,
+                  (unsigned long) reference.minute, (unsigned long) reference.second);
+    screen.printf("Date: %04lu-%02lu-%02lu\n", (unsigned long) reference.year, (unsigned long) reference.month,
+                  (unsigned long) reference.day);
+}
+
+bool TimeInput::valid() const {
+    return hour() <= 23 && minute() <= 59 && second() <= 59;
+}
+
+
+void DateInput::formatReference(char *text, const size_t size) const {
+    snprintf(text, size, "%04lu-%02lu-%02lu", (unsigned long) (reference.year % 10000),
+             (unsigned long) (reference.month % 100), (unsigned long) (reference.day % 100));
+}
+
+void DateInput::printReference() const {
+    screen.printf("%s: %04lu-%02lu-%02lu\n", referenceLabel, (unsigned long) reference.year,
+                  (unsigned long) reference.month, (unsigned long) reference.day);
+}
+
+// The days of the month, February with the Gregorian leap years
+static uint32_t days_in_month(const uint32_t year, const uint32_t month) {
+    static const uint8_t DAYS[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+
+    return month == 2 && leap ? 29 : DAYS[month - 1];
+}
+
+bool DateInput::valid() const {
+    return year() >= 1900 && year() <= 2199 && month() >= 1 && month() <= 12 && day() >= 1 &&
+           day() <= days_in_month(year(), month());
+}
+
+
+// ************** Choice
+
+void ChoiceInput::printQuestion() {
+    screen.println(question);
+
+    for (uint32_t n = 0; n < count; n++) {
+        screen.printf("%lu: %s\n", (unsigned long) (n + 1), choices[n]);
+    }
+}
+
+bool ChoiceInput::notifyCharacter(const char c) {
+    if (c < '1' || c >= '1' + (char) count) {
+        return false;
+    }
+
+    chosen = c - '1';
+    accept();
+    return false;
+}
+
+void ChoiceInput::notifyEnter() {
+    chosen = 0;
+    accept();
+}
+
 
 bool NameInput::notifyCharacter(const char c) {
     return c >= ' ' && c <= '~' && strlen(keys.text()) < FILE_STRING_LENGTH;

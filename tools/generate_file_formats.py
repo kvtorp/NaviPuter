@@ -13,7 +13,7 @@ written only when its text changes, so an unchanged definition costs no rebuild.
   alone, and CHECK_<NAME>, how far the data may stray.
 - lib/1_file_formats/src/file_formats.h, a foundational header (info/layering.md): <Format>HeaderLayout and
   <Format>RecordLayout, on HeaderRecord and LineRecord. Each field has a named getter, and a record's getIndex() comes
-  from its index rule; a header's plain fields have setters too, for a header the device makes, and so do a record's
+  from its index rule; a header's fields have setters too, for a header the device makes, and so do a record's
   fields where the device makes the file; a header ending in the write mark is a MarkedHeader; isAt() adds the bounds of its key fields, so that a record read has one place only, and
   placeAt() gives it the key fields of a place, for repair to rebase it into another copy. A field
   removed or renamed in the definitions removes its getter, and the code that used it stops compiling. The behaviour
@@ -147,18 +147,47 @@ def key_setter(field):
             "    }"]
 
 
+def field_setter(field):
+    """A public setter for a field: a string as a file_string, an array element by element, a u24 as its three bytes."""
+    name = "set" + camel(field.name)
+
+    if field.base == "ascii":
+        if field.length != FILE_STRING_LENGTH:
+            raise GenerationError(f"field {field.name}: ascii[{field.length}], but file_string holds "
+                                  f"{FILE_STRING_LENGTH}")
+        return ["", f"    void {name}(const file_string &value) {{", f"        updateString({field.offset}, value);",
+                "    }"]
+
+    cpp_type = CPP_TYPES[field.base]
+
+    if field.base == "u24" and field.dimensions:
+        raise GenerationError(f"field {field.name}: an array of u24, which has no setter")
+
+    if field.base == "u24":
+        return ["", f"    void {name}(const uint32_t value) {{", f"        update24BitInteger({field.offset}, value);",
+                "    }"]
+
+    if not field.dimensions:
+        return ["", f"    void {name}(const {cpp_type} value) {{",
+                f"        updateField<{cpp_type}>({field.offset}, value);", "    }"]
+
+    parameters = ", ".join(f"const size_t i{n}" for n in range(len(field.dimensions)))
+    flat = "i0"
+
+    for n in range(1, len(field.dimensions)):
+        flat = f"({flat}) * {field.dimensions[n]} + i{n}"
+
+    return ["", f"    void {name}({parameters}, const {cpp_type} value) {{",
+            f"        updateField<{cpp_type}>({field.offset} + ({flat}) * {field.element_size}, value);", "    }"]
+
+
 def header_setters(fields):
-    """Public setters for the plain fields of a header, for a header the device makes itself, such as a flash copy's
-    new span: a record is read from one copy into another, but a header with another span has nowhere to come from."""
+    """Public setters for the fields of a header, for a header the device makes itself, such as a flash copy's new span
+    or a file of its own: a record is read from one copy into another, but a new header has nowhere to come from."""
     lines = []
 
     for field in fields:
-        if field.base == "ascii" or field.dimensions:
-            continue
-
-        cpp_type = CPP_TYPES[field.base]
-        write = f"update24BitInteger({field.offset}, value)" if field.base == "u24" else             f"updateField<{cpp_type}>({field.offset}, value)"
-        lines += ["", f"    void set{camel(field.name)}(const {cpp_type} value) {{", f"        {write};", "    }"]
+        lines += field_setter(field)
 
     return lines
 
@@ -188,34 +217,10 @@ def record_setters(fields):
         if field.key:
             continue
 
-        name = "set" + camel(field.name)
-
-        if field.base == "ascii":
-            if field.length != FILE_STRING_LENGTH:
-                raise GenerationError(f"field {field.name}: ascii[{field.length}], but file_string holds "
-                                      f"{FILE_STRING_LENGTH}")
-            lines += ["", f"    void {name}(const file_string &value) {{",
-                      f"        updateString({field.offset}, value);", "    }"]
-            continue
-
-        cpp_type = CPP_TYPES[field.base]
-
         if field.base == "u24":
             raise GenerationError(f"field {field.name}: u24, which a record the device writes does not take")
 
-        if not field.dimensions:
-            lines += ["", f"    void {name}(const {cpp_type} value) {{",
-                      f"        updateField<{cpp_type}>({field.offset}, value);", "    }"]
-            continue
-
-        parameters = ", ".join(f"const size_t i{n}" for n in range(len(field.dimensions)))
-        flat = "i0"
-
-        for n in range(1, len(field.dimensions)):
-            flat = f"({flat}) * {field.dimensions[n]} + i{n}"
-
-        lines += ["", f"    void {name}({parameters}, const {cpp_type} value) {{",
-                  f"        updateField<{cpp_type}>({field.offset} + ({flat}) * {field.element_size}, value);", "    }"]
+        lines += field_setter(field)
 
     return lines
 

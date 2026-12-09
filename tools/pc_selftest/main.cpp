@@ -29,7 +29,7 @@ static const suite_t SUITES[] = {
                 test_own_files, test_waypoints, test_waypoint_library } },
     { "Almanac", { test_almanac, nullptr } },
     { "Horizon", { test_horizon, nullptr } },
-    { "Fixes", { test_fixes, nullptr } },
+    { "Fixes", { test_fixes, test_observation_plan } },
 };
 
 static bool chosen(const char *suite, const int argc, char **argv) {

@@ -78,6 +78,11 @@ Page *getRootMenu() {
     almanacMenu->add(new DisplayDate());
     almanacMenu->add(new DisplayTime());
     almanacMenu->add(new AlmanacChooser());
+    // Before the observations, as the work goes: plan, then shoot
+    MenuBase *plan = ortho->add(new MenuBase("Plan"));
+    plan->add(new PlanWizard());
+    plan->add(new ShowPlan());
+    plan->add(new ClearPlan());
     MenuBase *observations = ortho->add(new MenuBase("Observations"));
     observations->add(new ObservationWizard());
     observations->add(new ListObservations());

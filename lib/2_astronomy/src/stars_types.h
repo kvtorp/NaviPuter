@@ -292,6 +292,33 @@ typedef struct fix_result_t {
 } fix_result_t;
 
 
+// Where the position of an observation plan came from
+typedef enum : uint8_t {
+    PLAN_PLACE_NONE = 0,
+    PLAN_PLACE_ORIGIN = 1,
+    PLAN_PLACE_DESTINATION = 2,
+    PLAN_PLACE_FIX = 3,
+    PLAN_PLACE_WAYPOINT = 4
+} plan_place_t;
+
+// The date, time and position an observation plan is for: all three, or none, as the almanac needs all three
+typedef struct plan_situation_t {
+    bool known = false;
+    timepoint_t time;               // UTC
+    plan_place_t place = PLAN_PLACE_NONE;
+    file_string placeName = {};     // The waypoint's name, or ORIGIN, DESTINATION, FIX
+    position_coords position;
+} plan_situation_t;
+
+// A body of an observation plan: where it will be seen, if the plan has its situation
+typedef struct planned_body_t {
+    uint8_t body = SOLAR_INVALID;
+    bool placed = false;            // The plan has its situation, and the body could be placed
+    double altitude = 0;            // Radians: what the sextant reads, dip and refraction in; geometric below the horizon
+    double azimuth = 0;             // Radians, true
+} planned_body_t;
+
+
 
 
 #endif //NAVIPUTER_STARS_TYPES_H

@@ -367,42 +367,114 @@ private:
 
 
 /*
- * A time of day, hh:mm:ss, typed against a reference time shown with its date: each digit typed, or / (the right
- * arrow) for the reference's digit in that place, so that a time close to the reference takes few keys. The separators
- * are put in after the second digit of a field; - or : after its first takes that digit as the whole field, 7 as 07.
- * Del takes back a separator with the digit before it. The sixth digit gives the time; one that is not a time of day
- * clears the prompt, and the question says so
+ * Digits in fields with separators between, such as a time hh:mm:ss or a date yyyy-mm-dd, typed against a reference
+ * shown above: each digit typed, or / (the right arrow, shown as a triangle) for the reference's digit in that place,
+ * so that a value close to the reference takes few keys. The separators are put in after a field's last digit; - or :
+ * before it takes the digits typed as the whole field, 7 as 07. Del takes back a separator with the digit before it.
+ * Enter takes the rest from the reference, all of it on an empty prompt. The last digit gives the value; one that is
+ * not valid clears the prompt, and the question says so
  */
-class TimeInput : public InputBase {
+class FieldsInput : public InputBase {
 public:
-    explicit TimeInput(const char *question) : question(question) { }
+    // pattern: d for a digit, any other character a separator, such as "dd:dd:dd"; three fields at most
+    FieldsInput(const char *question, const char *pattern) : question(question), pattern(pattern) { }
 
     bool notifyCharacter(char c) override;
 
     void notifyDel() override;
 
-    // Set before opening: the time shown, and copied from by /
+    void notifyEnter() override;
+
+    // Set before opening: the value shown, and copied from by /
     timepoint_t reference;
+
+    // Set before opening: what the reference is called on the screen, such as Last or Now
+    const char *referenceLabel = "Last";
 
     // Set before opening: lines shown above the question, such as the body the time is for; empty for none
     const char *context = "";
 
-    uint32_t hour = 0;
-    uint32_t minute = 0;
-    uint32_t second = 0;
+    // The fields given, in order
+    uint32_t fields[3] = {};
 
 protected:
     void enter() override;
 
     void printQuestion() override;
 
+    // The reference written in the pattern
+    virtual void formatReference(char *text, size_t size) const = 0;
+
+    // The lines that show the reference, under the question
+    virtual void printReference() const = 0;
+
+    // Whether the fields make a value, and what the question says when they do not
+    virtual bool valid() const = 0;
+    virtual const char *invalidText() const = 0;
+
 private:
     const char *const question;
+    const char *const pattern;
 
-    // Set when the last entry was not a time of day, and the question says so
+    // Set when the last entry was not valid, and the question says so
     bool invalid = false;
 
     void digitTyped();
+    void finish();
+};
+
+// A time of day, hh:mm:ss, against a reference time shown with its date
+class TimeInput : public FieldsInput {
+public:
+    explicit TimeInput(const char *question) : FieldsInput(question, "dd:dd:dd") { }
+
+    uint32_t hour() const { return fields[0]; }
+    uint32_t minute() const { return fields[1]; }
+    uint32_t second() const { return fields[2]; }
+
+protected:
+    void formatReference(char *text, size_t size) const override;
+    void printReference() const override;
+    bool valid() const override;
+    const char *invalidText() const override { return "Not a time of day"; }
+};
+
+// A date, yyyy-mm-dd, against a reference date
+class DateInput : public FieldsInput {
+public:
+    explicit DateInput(const char *question) : FieldsInput(question, "dddd-dd-dd") { }
+
+    uint32_t year() const { return fields[0]; }
+    uint32_t month() const { return fields[1]; }
+    uint32_t day() const { return fields[2]; }
+
+protected:
+    void formatReference(char *text, size_t size) const override;
+    void printReference() const override;
+    bool valid() const override;
+    const char *invalidText() const override { return "Not a date"; }
+};
+
+
+/*
+ * One of a few choices, each on its line with its number: the number chooses, Enter the first. The question and the
+ * choices are set before opening
+ */
+class ChoiceInput : public InputBase {
+public:
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+    const char *question = "";
+    const char *const *choices = nullptr;
+    uint32_t count = 0;
+
+    // The choice made, from 0
+    uint32_t chosen = 0;
+
+protected:
+    void printQuestion() override;
 };
 
 

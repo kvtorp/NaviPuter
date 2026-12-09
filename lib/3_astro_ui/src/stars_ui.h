@@ -182,6 +182,82 @@ private:
 };
 
 
+/*
+ * Ortho > Plan > New: a new observation plan, replacing the old (observation_plan.h). First what it is for: now at the
+ * origin, which Enter takes; another date, time and place, the place the origin, the destination, the fix or a
+ * waypoint found; or neither, bodies only. Then the bodies, one after another until Esc, each written as it is chosen
+ * and shown, with a time and place, with its altitude and azimuth there and then. Esc at any step goes to the menu
+ */
+class PlanWizard : public WizardBase {
+public:
+    PlanWizard() : WizardBase("New") { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+private:
+    enum {
+        SITUATION_ASKED,
+        SITUATION_AGAIN,    // After a message that the place is not set: the situation asked again
+        DATE_ASKED,
+        TIME_ASKED,
+        PLACE_ASKED,
+        PLACE_AGAIN,
+        WAYPOINT_ASKED,
+        BODY_ASKED
+    } state = SITUATION_ASKED;
+
+    ChoiceInput situationInput;
+    DateInput dateInput{"Date of the sights"};
+    TimeInput timeInput{"UTC time of sights"};
+    ChoiceInput placeInput;
+    BodyInput bodyInput;
+
+    plan_situation_t situation;
+    char idleText[128] = {};
+
+    void askSituation();
+    void askPlace();
+    void askBody();
+
+    // The situation's place from the origin, the destination or the fix; false if that is not set
+    bool placeFrom(plan_place_t place);
+
+    // The plan made for the situation, and the first body asked for
+    void start();
+    void addBody();
+};
+
+// Ortho > Plan > Show: the plan, its time and place above, then each body with its altitude and azimuth in whole
+// degrees; ; and . turn the page
+class ShowPlan : public View {
+public:
+    ShowPlan() : View("Show") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    uint32_t first = 0;     // The body at the top of the page
+
+    void draw();
+    void wrapDraw();
+};
+
+// Ortho > Plan > Clear: the plan deleted
+class ClearPlan : public View {
+public:
+    ClearPlan() : View("Clear") { }
+
+protected:
+    void enter() override;
+};
+
+
 // One stored observation: body, entered altitude, azimuth if known, and the verdict of the last calculation.
 // 1 or Esc goes back to the list, 0 deletes it: 0 sits at the far end of the keyboard from Esc and 1.
 class ObservationDetail : public View {

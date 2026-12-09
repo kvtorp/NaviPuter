@@ -15,12 +15,14 @@
  * Find: the waypoints whose names or numbers begin with what is typed, as the body chooser shows bodies; Tab completes
  * to where the names part, Del takes a letter back. Enter shows the first: its number, name and position, with
  * 1 use it as origin, 2 as destination, 0 delete it (1 to confirm: one thumb, then the other). Any other key leaves.
- * Found for the origin or the destination, Enter sets the first as that at once, and the message shows which
+ * Found for the origin or the destination, Enter sets the first as that at once, and the message shows which. Found
+ * for another screen, Enter takes the first back to it, as chosen()
  */
 enum find_use_t {
     FIND_ANY,
     FIND_ORIGIN,
-    FIND_DESTINATION
+    FIND_DESTINATION,
+    FIND_CHOOSE
 };
 
 class FindWaypoint : public Page {
@@ -34,6 +36,13 @@ public:
     void notifyDel() override;
 
     void notifyEnter() override;
+
+    // Found for another screen: whether one was taken, and which
+    bool set = false;
+
+    const waypoint_t &choice() const {
+        return chosen;
+    }
 
 protected:
     void enter() override;

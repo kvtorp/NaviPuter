@@ -1,6 +1,6 @@
 //
 // The device's own files on the card and in the flash (info/file-hardening.md), each kept by its storage class
-// (file_storage, generated from NaviFication). The low-loss and distilled files live on the card, and in the flash only
+// (file_storage, generated from NaviFication). The low-loss and disposable files live on the card, and in the flash only
 // without it: when the card comes back, the flash's copy is deleted, or, for a low-loss file newer there, kept apart
 // until the navigator chooses. The result log, the history, is kept on the card in as many copies as the masters, the
 // copies repaired from each other line by line, and the results written without the card added to them. The copies of
@@ -11,6 +11,7 @@
 #include "file_check.h"
 #include <persistence.h>
 #include <observation_files.h>
+#include <observation_plan.h>
 #include <result_log.h>
 #include <waypoints.h>
 #include <waypoint_library.h>
@@ -28,6 +29,8 @@ static const own_file_info_t OWN_FILES[] = {
     { "Intercepts", FILE_TYPE_INTERCEPTS, ASTRO_INTERCEPTS,
       InterceptsHeader::bufferLength, InterceptRecord::bufferLength },
     { "Fixes", FILE_TYPE_FIXES, ASTRO_FIXES, FixesHeader::bufferLength, FixRecord::bufferLength },
+    { "Observation plan", FILE_TYPE_OBSERVATION_PLAN, OBSERVATION_PLAN, ObservationPlanHeader::bufferLength,
+      ObservationPlanRecord::bufferLength },
 };
 
 static constexpr size_t OWN_FILE_COUNT = sizeof(OWN_FILES) / sizeof(OWN_FILES[0]);
@@ -234,8 +237,8 @@ own_reconcile_t reconcile_own_file(const own_file_info_t &info, const char *card
 
     /*
      * A low-loss file whose flash copy, left by a voyage without the card, is newer than the card's, or the card's is
-     * not usable, or of another device: the navigator chooses. Otherwise the flash's is left over, and a distilled
-     * file's is made again from what it is distilled from
+     * not usable, or of another device: the navigator chooses. Otherwise the flash's is left over, and a disposable
+     * file is made again, by the device or the navigator
      */
     const bool otherDevice = card.headerSound && card.mark.device != flash.mark.device;
     const bool flashNewer = !card.headerSound || otherDevice || flash.mark.boot > card.mark.boot;
@@ -581,13 +584,12 @@ static int check_single_copies() {
 
         /*
          * With no usable header, as a file from before a change of layout, there is nothing to keep: the file repair
-         * deletes it, and it starts over when next written. So too a distilled file not sound, made again from what it
-         * is distilled from. Not persistence, open for the device's life: its startup starts such a file over
+         * deletes it, and it starts over when next written. So too a disposable file not sound, cheap to make again. Not persistence, open for the device's life: its startup starts such a file over
          */
         const bool usable = examine(path, info).headerSound;
         const bool sound = usable && copy_sound(path, info);
-        const bool distilled = file_storage(info.fileType) == STORAGE_DISTILLED;
-        ownLost[n] = (!usable || (!sound && distilled)) && info.fileType != FILE_TYPE_PERSISTENCE;
+        const bool disposable = file_storage(info.fileType) == STORAGE_DISPOSABLE;
+        ownLost[n] = (!usable || (!sound && disposable)) && info.fileType != FILE_TYPE_PERSISTENCE;
 
         // A low-loss file with lines not sound has no other copy to repair them from: the navigator clears it when
         // it is in the way
@@ -789,7 +791,7 @@ static bool repair_own_copy(const char *damagedPath, const char *goodPath, const
 
 /*
  * The files kept in one copy marked lost, if they are still not usable when looked at again, deleted, each to start
- * over when next written; a distilled file not sound deleted as it is, to be made again. Counted into startedOver and
+ * over when next written; a disposable file not sound deleted as it is, to be made again. Counted into startedOver and
  * failed
  */
 static void delete_lost_files(int *startedOver, int *failed) {
@@ -800,10 +802,10 @@ static void delete_lost_files(int *startedOver, int *failed) {
         const char *cardPath = working_path(info.paths);
         const char *path = card_mounted() ? cardPath : (flash_path_of(cardPath, flashPath, sizeof(flashPath))
                                                         ? flashPath : cardPath);
-        const bool distilled = file_storage(info.fileType) == STORAGE_DISTILLED;
+        const bool disposable = file_storage(info.fileType) == STORAGE_DISPOSABLE;
 
         // The check may have met a passing read error, or the file may have been started over and written since
-        const bool confirmed = ownLost[n] && (distilled || !header_usable(path, info));
+        const bool confirmed = ownLost[n] && (disposable || !header_usable(path, info));
 
         if (ownLost[n] && !confirmed) {
             LOG_STATUS("%s: usable when looked at again, not deleted", info.label);

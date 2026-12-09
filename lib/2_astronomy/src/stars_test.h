@@ -44,6 +44,10 @@ void test_horizon(self_test_t *test);
 // files: the navigator's observations and results are not touched
 void test_fixes(self_test_t *test);
 
+// The observation plan in the self test's working files: made for a time and place, its bodies placed against Skyfield,
+// read back; made without them, its bodies unplaced; cleared
+void test_observation_plan(self_test_t *test);
+
 
 /*
  * The references, in stars_references_test.cpp, made by tools/make_test_references.py with Skyfield from JPL DE440

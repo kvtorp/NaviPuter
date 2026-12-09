@@ -82,7 +82,7 @@ void ObservationWizard::resume() {
 // The time on the device clock, on the next date past midnight UTC; the date shown with it, so that is seen
 void ObservationWizard::askAltitude() {
     bool nextDay = false;
-    const timepoint_t sightTime = time_of_day_after(get_now(), timeInput.hour, timeInput.minute, timeInput.second,
+    const timepoint_t sightTime = time_of_day_after(get_now(), timeInput.hour(), timeInput.minute(), timeInput.second(),
                                                     &nextDay);
     set_now(sightTime);
 

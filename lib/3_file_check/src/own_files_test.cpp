@@ -110,7 +110,7 @@ static uint32_t header_boot(const char *path, const size_t size) {
 }
 
 
-// ************** Distilled and low-loss files: one copy
+// ************** Disposable and low-loss files: one copy
 
 static bool make_intercepts() {
     uint32_t number = 0;
@@ -133,7 +133,7 @@ static bool make_intercepts_without_card() {
     return made;
 }
 
-static void test_distilled(self_test_t *test) {
+static void test_disposable(self_test_t *test) {
     const char *path = working_path(ASTRO_INTERCEPTS);
     const own_file_info_t *info = own_file(FILE_TYPE_INTERCEPTS);
 
@@ -141,13 +141,13 @@ static void test_distilled(self_test_t *test) {
                make_intercepts() && file_exists(path) && !file_exists(flash_of(path)));
 
     own_file_t file = open_own_file(path, FILE_TYPE_INTERCEPTS, false);
-    check_true(test, "own files: a distilled file opened with the card has no flash copy",
+    check_true(test, "own files: a disposable file opened with the card has no flash copy",
                file.primary >= 0 && file.mirror < 0);
     close_own_file(file);
 
     check_true(test, "own files: intercepts written without the card, in the flash",
                make_intercepts_without_card() && file_exists(flash_of(path)));
-    check_true(test, "own files: the card comes back, the distilled flash copy deleted",
+    check_true(test, "own files: the card comes back, the disposable flash copy deleted",
                info != nullptr && reconcile_own_file(*info, path) == OWN_FLASH_DELETED &&
                !file_exists(flash_of(path)));
 }
@@ -593,7 +593,7 @@ void test_own_files(self_test_t *test) {
 
     check_true(test, "own files: the self test's own files from earlier runs removed", clear_test_own_files());
 
-    test_distilled(test);
+    test_disposable(test);
     interceptList.clear();
     test_low_loss(test);
     test_unrecoverable(test);
