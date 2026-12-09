@@ -2,6 +2,10 @@
 
 
 void LimbInput::printQuestion() {
+    if (context[0] != '\0') {
+        screen.println(context);
+    }
+
     screen.println("Observed limb");
     screen.println("1: Lower");
     screen.println("2: Center");
@@ -9,6 +13,10 @@ void LimbInput::printQuestion() {
 }
 
 bool LimbInput::notifyCharacter(const char c) {
+    if (skipKey(c)) {
+        return false;
+    }
+
     switch (c) {
         case '1':
             limb = LIMB_LOWER;

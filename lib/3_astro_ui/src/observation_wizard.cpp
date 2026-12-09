@@ -23,15 +23,31 @@ void ObservationWizard::askBody() {
     bodyInput.open(this);
 }
 
+void ObservationWizard::bodyTaken(const uint8_t taken) {
+    body = taken;
+
+    if (body == SOLAR_SUN || body == SOLAR_MOON) {
+        state = LIMB_ASKED;
+        snprintf(limbText, sizeof(limbText), "%s%s", stepText, starNames.getName(body).buffer);
+        limbInput.context = limbText;
+        limbInput.open(this);
+        return;
+    }
+
+    limbInput.limb = LIMB_CENTER;
+    askTime();
+}
+
 void ObservationWizard::askTime() {
     state = TIME_ASKED;
-    snprintf(bodyText, sizeof(bodyText), "%s%s", starNames.getName(bodyInput.body).buffer,
-             limb_name(limbInput.limb));
+    snprintf(bodyText, sizeof(bodyText), "%s%s", starNames.getName(body).buffer, limb_name(limbInput.limb));
+    snprintf(timeText, sizeof(timeText), "%s%s", stepText, bodyText);
     timeInput.reference = get_now();
-    timeInput.context = bodyText;
+    timeInput.context = timeText;
     timeInput.open(this);
 }
 
+// Esc at any step goes back to the menu; a skipped step, to the next body
 void ObservationWizard::resume() {
     switch (state) {
         case BODY_ASKED:
@@ -40,17 +56,15 @@ void ObservationWizard::resume() {
                 return;
             }
 
-            if (bodyInput.body == SOLAR_SUN || bodyInput.body == SOLAR_MOON) {
-                state = LIMB_ASKED;
-                limbInput.open(this);
-                return;
-            }
-
-            limbInput.limb = LIMB_CENTER;
-            askTime();
+            bodyTaken(bodyInput.body);
             return;
 
         case LIMB_ASKED:
+            if (limbInput.skipped) {
+                askBody();
+                return;
+            }
+
             if (!limbInput.set) {
                 leave();
                 return;
@@ -60,6 +74,11 @@ void ObservationWizard::resume() {
             return;
 
         case TIME_ASKED:
+            if (timeInput.skipped) {
+                askBody();
+                return;
+            }
+
             if (!timeInput.set) {
                 leave();
                 return;
@@ -69,6 +88,11 @@ void ObservationWizard::resume() {
             return;
 
         case ALTITUDE_ASKED:
+            if (altitudeInput.skipped) {
+                askBody();
+                return;
+            }
+
             if (!altitudeInput.set) {
                 leave();
                 return;
@@ -91,7 +115,7 @@ void ObservationWizard::askAltitude() {
                    (unsigned long) sightTime.month, (unsigned long) sightTime.day);
     }
 
-    snprintf(sightText, sizeof(sightText), "%s\n%04lu-%02lu-%02lu %02lu:%02lu:%02lu%s", bodyText,
+    snprintf(sightText, sizeof(sightText), "%s%s\n%04lu-%02lu-%02lu %02lu:%02lu:%02lu%s", stepText, bodyText,
              (unsigned long) sightTime.year, (unsigned long) sightTime.month, (unsigned long) sightTime.day,
              (unsigned long) sightTime.hour, (unsigned long) sightTime.minute, (unsigned long) sightTime.second,
              nextDay ? "\nThe date moved on" : "");
@@ -119,7 +143,7 @@ bool ObservationWizard::wrapProcess() {
     // Index correction is zero for now; height of eye is the setting, kept with the observation
     step0_set_measurements(
         &observation,
-        bodyInput.body, get_now(), altitudeInput.altitude, limbInput.limb,
+        body, get_now(), altitudeInput.altitude, limbInput.limb,
         0, Persistence.getHeightOfEye());
 
     for (int i = 0; i < reduce_sight.length && observation.state != observation_t::ERROR; i++) {

@@ -214,6 +214,20 @@ void Screen::printTime(const int hours, const int minutes) {
     printf("%d:%02d\n", hours, minutes);
 }
 
+// Drawn, not printed, so that the cursor and the text before stay as they are
+void Screen::printBottomCorners(const char *left, const char *right) {
+    canvas->setTextDatum(textdatum_t::bottom_left);
+    canvas->drawString(left, 0, CANVAS_HEIGHT - 1);
+    canvas->setTextDatum(textdatum_t::bottom_right);
+    canvas->drawString(right, CANVAS_WIDTH - 1, CANVAS_HEIGHT - 1);
+    canvas->setTextDatum(textdatum_t::top_left);
+
+    keep(left);
+    keep(" ... ");
+    keep(right);
+    keep("\n");
+}
+
 
 // ************** Text, on the canvas and in the log
 
@@ -480,6 +494,7 @@ void KeyboardInput::unlockCaps() {
 
 void InputBase::enter() {
     set = false;
+    skipped = false;
 
     draw();
 }
@@ -502,6 +517,16 @@ void InputBase::accept() {
 void InputBase::cancel() {
     set = false;
     leave();
+}
+
+bool InputBase::skipKey(const char c) {
+    if (!skippable || (c != 'x' && c != 'X')) {
+        return false;
+    }
+
+    skipped = true;
+    cancel();
+    return true;
 }
 
 
@@ -576,6 +601,10 @@ void FieldsInput::printQuestion() {
 
 // Every key is put in here, not by the keyboard: a digit, the reference's digit for /, a field closed early
 bool FieldsInput::notifyCharacter(const char c) {
+    if (skipKey(c)) {
+        return false;
+    }
+
     const char *typed = keys.text();
     const size_t length = strlen(typed);
     const size_t full = strlen(pattern);
@@ -745,6 +774,22 @@ bool DateInput::valid() const {
 
 
 // ************** Choice
+
+void YesNoInput::printQuestion() {
+    screen.println(question);
+    screen.printBottomCorners("1: Yes", "0: No");
+}
+
+bool YesNoInput::notifyCharacter(const char c) {
+    if (c != '1' && c != '0') {
+        return false;
+    }
+
+    yes = c == '1';
+    accept();
+    return false;
+}
+
 
 void ChoiceInput::printQuestion() {
     screen.println(question);

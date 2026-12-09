@@ -107,6 +107,9 @@ public:
 
     limb_t limb = LIMB_CENTER;
 
+    // Set before opening: lines shown above the question, such as the body; empty for none
+    const char *context = "";
+
 protected:
     void printQuestion() override;
 };
@@ -143,18 +146,17 @@ private:
  * is reduced and stored, and the next body is asked for, with the sight just saved shown until a letter is typed. The
  * time is typed against the last one set, its digits repeated with /; more than twelve hours before it is taken as
  * the next date, past midnight UTC. Esc at any step goes back to the menu. A sight that cannot be reduced or saved
- * stops on a message
+ * stops on a message.
+ * A subclass may give the bodies itself, in askBody, and make the inputs skippable: X then goes on to the next body
  */
 class ObservationWizard : public WizardBase {
 public:
-    ObservationWizard() : WizardBase("New") { }
+    explicit ObservationWizard(const char *n = "New") : WizardBase(n) { }
 
     void resume() override;
 
 protected:
     void enter() override;
-
-private:
 
     // The input opened last
     enum {
@@ -164,22 +166,35 @@ private:
         ALTITUDE_ASKED
     } state = BODY_ASKED;
 
-    BodyInput bodyInput;
     LimbInput limbInput;
     TimeInput timeInput{"UTC time of sight"};
     AltitudeInput altitudeInput;
+
+    // A line above the body on every input, such as the place in a plan; empty for none
+    char stepText[32] = {};
+
+    // The next body: asked for here, after each sight saved or skipped
+    virtual void askBody();
+
+    // The body is known: the limb for the Sun and the Moon, then the time
+    void bodyTaken(uint8_t taken);
+
+private:
+    BodyInput bodyInput;
+    uint8_t body = SOLAR_INVALID;
 
     // Kept here rather than on the stack, it holds a full almanac
     observation_t observation;
     char resultMessage[48] = {};
 
-    // The body and its limb, above the time; with the date and time, above the altitude; the sight saved, in place
-    // of the bodies
+    // The body and its limb; the step and the body, above the limb; the step, the body and its limb, above the time;
+    // with the date and time, above the altitude; the sight saved, in place of the bodies
     char bodyText[40] = {};
-    char sightText[96] = {};
+    char limbText[64] = {};
+    char timeText[72] = {};
+    char sightText[128] = {};
     char savedText[128] = {};
 
-    void askBody();
     void askTime();
     void askAltitude();
     void process();
@@ -430,6 +445,46 @@ private:
     // Returns a message if the observation cannot be shown
     const char *wrapOpenSelected();
 };
+
+
+/*
+ * Ortho > Plan > Execute: the sights of the plan, its bodies in their order. Observations in the list are offered
+ * for deletion first, 1 yes, 0 no. The device time is set to the plan's, if it has one, for the first time asked.
+ * Then for each body the limb for the Sun and the Moon, the time and the altitude, the body named on each; X skips
+ * the body. Each sight is saved as it is taken, so Esc ends with the ones taken kept. After the last body,
+ * Calculate runs
+ */
+class ExecutePlan : public ObservationWizard {
+public:
+    ExecutePlan() : ObservationWizard("Execute") { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+    // The next body of the plan; after the last, Calculate
+    void askBody() override;
+
+private:
+    YesNoInput deleteInput;
+    bool deleteAsked = false;   // The deletion question is open, the sights not begun
+
+    CalculateIntercepts calculate;
+    uint32_t next = 0;          // The index in the plan of the next body
+    uint32_t count = 0;
+    char deleteText[64] = {};
+
+    // The plan's time set, and the first body
+    void begin();
+
+    // Whether a body was found from next on; next then follows it. Bodies that cannot be read are stepped over
+    bool wrapNextBody(uint8_t *body);
+};
+
+
+// Deletes the observations, and the intercepts and fixes made from them; false if any could not be deleted
+bool clear_observation_lists();
 
 
 class ClearObservations : public CalculationBase {

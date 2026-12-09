@@ -24,6 +24,10 @@ void AltitudeInput::printQuestion() {
 }
 
 bool AltitudeInput::notifyCharacter(const char c) {
+    if (skipKey(c)) {
+        return false;
+    }
+
     return (c >= '0' && c <= '9') || c == '.' || c == '\'';
 }
 

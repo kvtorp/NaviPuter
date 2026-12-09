@@ -161,6 +161,10 @@ public:
 
     void printTime(int hours, int minutes);
 
+    // Text in the bottom left and bottom right corners of the canvas, such as 1: Yes and 0: No under the keys they
+    // name; the log has them as one line
+    void printBottomCorners(const char *left, const char *right);
+
     // The usual layout: the canvas above the prompt, cleared, and shown by update()
     void clearScreen();
 
@@ -274,7 +278,10 @@ bool parse_triple(const char *text, uint32_t *first, uint32_t *second, uint32_t 
 void format_position(char *text, size_t size, const position_coords &position);
 
 
-// An input: asks for one value, then leaves, set telling whether it was given. Esc leaves without
+/*
+ * An input: asks for one value, then leaves, set telling whether it was given. Esc leaves without. An input made
+ * skippable leaves without on X too, skipped telling so, for a wizard that steps over the item asked about
+ */
 class InputBase : public Page {
 public:
     InputBase() : Page("") { }
@@ -282,9 +289,16 @@ public:
     void notifyEsc() override;
 
     bool set = false;
+    bool skipped = false;
+
+    // Set before opening: X, in either case, skips
+    bool skippable = false;
 
 protected:
     void enter() override;
+
+    // Called first by notifyCharacter: true if the key skipped, and the input has left
+    bool skipKey(char c);
 
     // The question, on the cleared canvas
     virtual void printQuestion() = 0;
@@ -472,6 +486,21 @@ public:
 
     // The choice made, from 0
     uint32_t chosen = 0;
+
+protected:
+    void printQuestion() override;
+};
+
+
+// A question answered 1 for yes or 0 for no, each shown in the corner under its key. Esc leaves without
+class YesNoInput : public InputBase {
+public:
+    bool notifyCharacter(char c) override;
+
+    // Set before opening
+    const char *question = "";
+
+    bool yes = false;
 
 protected:
     void printQuestion() override;
