@@ -273,6 +273,25 @@ private:
     void wrapDraw();
 };
 
+// Ortho > Plan > Sky: the bodies above the horizon at the plan's time and place, by azimuth, with their sextant
+// altitude and azimuth in whole degrees; ; and . turn the page. The first of the ways to show the sky
+class SkyList : public View {
+public:
+    SkyList() : View("Sky") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    uint32_t first = 0;     // The body at the top of the page
+    uint32_t count = 0;
+    plan_situation_t situation;
+
+    void draw();
+};
+
 // Ortho > Plan > Clear: the plan deleted
 class ClearPlan : public View {
 public:

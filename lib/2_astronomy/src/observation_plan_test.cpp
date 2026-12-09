@@ -87,7 +87,42 @@ static void wrap_test_plan(self_test_t *test) {
                observationPlan.clear() && !observationPlan.begin());
 }
 
+// Kept off the stack
+static planned_body_t skyBodies[SKY_MAX_BODIES];
+
+/*
+ * The bodies above the horizon off Mauritius: some, each at 0 or more, in azimuth order; Canopus among them where
+ * Skyfield has it, Polaris, far below, not
+ */
+static void test_sky(self_test_t *test) {
+    const uint8_t canopus = star_named("Canopus");
+    const uint8_t polaris = star_named("Polaris");
+    const uint32_t count = list_bodies_above_horizon(off_mauritius(), 0, skyBodies, SKY_MAX_BODIES);
+    bool ordered = true;
+    bool above = true;
+    bool canopusPlaced = false;
+    bool polarisFound = false;
+
+    for (uint32_t n = 0; n < count; n++) {
+        ordered = ordered && (n == 0 || skyBodies[n - 1].azimuth <= skyBodies[n].azimuth);
+        above = above && skyBodies[n].altitude >= 0;
+        polarisFound = polarisFound || skyBodies[n].body == polaris;
+        canopusPlaced = canopusPlaced || (skyBodies[n].body == canopus &&
+                        fabs(rad2deg(skyBodies[n].altitude) - CANOPUS_ALTITUDE) < ALTITUDE_TOLERANCE &&
+                        fabs(rad2deg(skyBodies[n].azimuth) - CANOPUS_AZIMUTH) < AZIMUTH_TOLERANCE);
+    }
+
+    check_true(test, "sky: bodies above the horizon, by azimuth", count > 0 && ordered && above);
+    check_true(test, "sky: Canopus where Skyfield has it, Polaris not there", canopusPlaced && !polarisFound);
+    check_true(test, "sky: none without a time and place",
+               list_bodies_above_horizon(plan_situation_t(), 0, skyBodies, SKY_MAX_BODIES) == 0);
+    check_true(test, "sky: no more than room for",
+               list_bodies_above_horizon(off_mauritius(), 0, skyBodies, 3) == (count < 3 ? count : 3));
+}
+
 void test_observation_plan(self_test_t *test) {
+    test_sky(test);
+
     const bool switched = use_self_test_files(true);
 
     if (!check_true(test, "observation plan: the self test's working files in use", switched)) {

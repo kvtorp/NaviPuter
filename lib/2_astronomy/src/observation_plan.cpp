@@ -1,6 +1,7 @@
 #include "observation_plan.h"
 #include "stars_calc.h"
 #include "stars_horizon.h"
+#include "ephemeris_files.h"
 #include <logging.h>
 #include <math.h>
 #include <string.h>
@@ -41,6 +42,59 @@ bool place_planned_body(const plan_situation_t &situation, const uint8_t body, c
     placed->altitude = horizon.observable ? horizon.sextantAltitude : horizon.geometricAltitude;
     placed->azimuth = horizon.azimuth;
     return true;
+}
+
+// Placed, and above the sea horizon: put in among the others by azimuth, by insertion, while there is room
+static void keep_if_above(const planned_body_t &placed, planned_body_t *bodies, uint32_t *count,
+                          const uint32_t capacity) {
+    if (!placed.placed || !(placed.altitude >= 0) || *count >= capacity) {
+        return;
+    }
+
+    uint32_t n = *count;
+
+    while (n > 0 && bodies[n - 1].azimuth > placed.azimuth) {
+        bodies[n] = bodies[n - 1];
+        n--;
+    }
+
+    bodies[n] = placed;
+    (*count)++;
+}
+
+// The solar system's bodies that are seen: not the Earth, nor the Earth-Moon barycentre
+uint32_t list_bodies_above_horizon(const plan_situation_t &situation, const double heightOfEye,
+                                   planned_body_t *bodies, const uint32_t capacity) {
+    uint32_t count = 0;
+
+    if (!situation.known) {
+        return 0;
+    }
+
+    const uint32_t stars = starNames.countStars();
+    const uint32_t solar = starNames.countSolarBodies();
+    const unsigned long started = millis();
+    planned_body_t placed;
+
+    for (uint32_t n = 0; n < stars && n < STAR_BIT - 1; n++) {
+        place_planned_body(situation, STAR((uint8_t) n), heightOfEye, &placed);
+        keep_if_above(placed, bodies, &count, capacity);
+    }
+
+    for (uint32_t n = 0; n < solar && n <= SOLAR_SATURN; n++) {
+        const uint8_t body = SOLAR((uint8_t) n);
+
+        if (body == SOLAR_EARTH || body == SOLAR_BEAM) {
+            continue;
+        }
+
+        place_planned_body(situation, body, heightOfEye, &placed);
+        keep_if_above(placed, bodies, &count, capacity);
+    }
+
+    LOG_STATUS("Sky: %lu of %lu bodies above the horizon, in %lu ms", (unsigned long) count,
+               (unsigned long) (stars + solar), millis() - started);
+    return count;
 }
 
 bool ObservationPlan::create(const plan_situation_t &situation) {

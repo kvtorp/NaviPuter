@@ -83,6 +83,7 @@ Page *getRootMenu() {
     plan->add(new PlanWizard());
     plan->add(new ShowPlan());
     plan->add(new ExecutePlan());
+    plan->add(new SkyList());
     plan->add(new ClearPlan());
     MenuBase *observations = ortho->add(new MenuBase("Observations"));
     observations->add(new ObservationWizard());
