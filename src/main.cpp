@@ -7,6 +7,8 @@
 #include <M5GFX.h>
 #include <LittleFS.h>
 #include <esp_partition.h>
+#include <esp_system.h>
+#include <esp_ota_ops.h>
 #include <screen.h>
 #include <menus.h>
 
@@ -116,6 +118,26 @@ static void choose_own_files() {
     }
 }
 
+// Why the device started, and which build: a crash or a watchdog is an error, and its core dump is decoded against
+// the build of that id (tools/keep_elf.py)
+static void log_start_reason() {
+    const esp_reset_reason_t reason = esp_reset_reason();
+    char build[17] = {};
+    esp_ota_get_app_elf_sha256(build, sizeof(build));
+
+    const bool crashed = reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT || reason == ESP_RST_TASK_WDT ||
+                         reason == ESP_RST_WDT || reason == ESP_RST_BROWNOUT;
+
+    if (crashed) {
+        LOG_ERROR("ER0714", "Started after a %s, reset reason %d; build %s, core dump in its partition",
+                  reason == ESP_RST_PANIC ? "crash" : reason == ESP_RST_BROWNOUT ? "brownout" : "watchdog",
+                  (int) reason, build);
+        return;
+    }
+
+    LOG_STATUS("Started, reset reason %d; build %s", (int) reason, build);
+}
+
 void setup() {
     auto cfg = M5.config();
     M5Cardputer.begin(cfg, true);
@@ -151,6 +173,7 @@ void setup() {
     setup_persistence();
     // The log where the navigator chose, from here on; until here, the default
     apply_log_destination();
+    log_start_reason();
     load_now();
     // Without the card, said on the screen while the flash's files are opened
     if (!cardMounted) {
