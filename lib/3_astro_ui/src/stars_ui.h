@@ -297,8 +297,8 @@ private:
  * circle, the full height of the display, north up and east to the left as the sky is seen overhead. Altitude falls
  * off evenly with the distance from the centre. A dark red ring for 0 to 5 degrees, grey circles at 0 and 45; stars
  * white crosses, the Sun a filled circle, the Moon an empty one, the planets filled squares; those in the plan green.
- * N at the top. Each body is drawn as it is placed. Then one body is marked, outlined in blue, its name written
- * upright at the right: the arrow keys move the mark through the bodies by azimuth, ; and , back and . and / on,
+ * N, E, S and W inside the rings. Each body is drawn as it is placed. Then one body is marked, outlined in blue, its
+ * name written upright at the right, a long one running off the bottom: the arrow keys move the mark through the bodies by azimuth, ; and , back and . and / on,
  * around at the ends. Enter puts the marked body in the plan, or takes it out. Any other key goes back to the menu
  */
 class SkyPlanisphere : public View {

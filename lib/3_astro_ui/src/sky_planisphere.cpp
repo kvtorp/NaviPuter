@@ -49,7 +49,7 @@ static void draw_altitude_circle(const double altitudeDegrees, const uint16_t co
                                (int32_t) lround(r * frame.radiusDown), colour);
 }
 
-// The rings, and N inside the top, under the bodies so that none is hidden by it
+// The rings, and the cardinal points inside them, under the bodies so that none is hidden by them
 static void draw_frame() {
     screen.canvas->fillEllipse(frame.centreX, frame.centreY, (int32_t) lround(frame.radiusAcross),
                                (int32_t) lround(frame.radiusDown), SKY_LOW_COLOUR);
@@ -61,10 +61,18 @@ static void draw_frame() {
     draw_altitude_circle(0, SKY_CIRCLE_COLOUR);
     draw_altitude_circle(SKY_MIDDLE_ALTITUDE, SKY_CIRCLE_COLOUR);
 
-    const int32_t top = frame.centreY - (int32_t) lround(inner * frame.radiusDown) + 1;
+    // The cardinal points as the sky is seen from below: E on the left, W on the right
+    const int32_t down = (int32_t) lround(inner * frame.radiusDown) - 1;
+    const int32_t across = (int32_t) lround(inner * frame.radiusAcross) - 1;
     screen.canvas->setTextColor(SKY_CIRCLE_COLOUR, TFT_BLACK);
     screen.canvas->setTextDatum(textdatum_t::top_center);
-    screen.canvas->drawString("N", frame.centreX, top);
+    screen.canvas->drawString("N", frame.centreX, frame.centreY - down);
+    screen.canvas->setTextDatum(textdatum_t::bottom_center);
+    screen.canvas->drawString("S", frame.centreX, frame.centreY + down);
+    screen.canvas->setTextDatum(textdatum_t::middle_left);
+    screen.canvas->drawString("E", frame.centreX - across, frame.centreY);
+    screen.canvas->setTextDatum(textdatum_t::middle_right);
+    screen.canvas->drawString("W", frame.centreX + across, frame.centreY);
     screen.canvas->setTextDatum(textdatum_t::top_left);
     screen.canvas->setTextColor(TFT_WHITE, TFT_BLACK);
 }
@@ -111,25 +119,27 @@ static void draw_placed(const planned_body_t &body, void *context) {
     screen.canvas->pushSprite(0, 0);
 }
 
-// Upright at the right of the circle, read from the top down; a name too long for the height is made smaller
+/*
+ * Upright at the right of the circle, read from the top down, centred; a name too long for the height starts at the
+ * top and runs off the bottom. Never scaled: the font is thin and drawn to the pixel, and scaled it blurs
+ */
 static void draw_name(const char *name, const uint16_t colour) {
     if (!nameReady) {
         return;
     }
 
+    const int32_t height = screen.canvas->height();
+    const int32_t room = height - 4;
+    const bool tooLong = nameSprite.textWidth(name) > room;
+
     nameSprite.fillSprite(TFT_BLACK);
     nameSprite.setTextColor(colour, TFT_BLACK);
-    nameSprite.setTextDatum(textdatum_t::middle_center);
-    nameSprite.drawString(name, NAME_WIDTH / 2, NAME_HEIGHT / 2);
+    nameSprite.setTextDatum(tooLong ? textdatum_t::middle_left : textdatum_t::middle_center);
+    nameSprite.drawString(name, tooLong ? (NAME_WIDTH - room) / 2 : NAME_WIDTH / 2, NAME_HEIGHT / 2);
 
-    const int32_t height = screen.canvas->height();
     const int32_t left = frame.centreX + (int32_t) lround(frame.radiusAcross) + 1;
-    const double room = height - 4;
-    const double width = nameSprite.textWidth(name);
-    const float zoom = width > room ? (float) (room / width) : 1.0f;
-
-    nameSprite.pushRotateZoom(screen.canvas, (left + screen.canvas->width()) / 2.0f, (height - 1) / 2.0f, 90, zoom,
-                              zoom);
+    nameSprite.pushRotateZoom(screen.canvas, (left + screen.canvas->width()) / 2.0f, (height - 1) / 2.0f, 90, 1.0f,
+                              1.0f);
 }
 
 void SkyPlanisphere::readPlanned() {
