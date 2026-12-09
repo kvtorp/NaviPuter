@@ -296,18 +296,35 @@ private:
  * Ortho > Plan > Planisphere: the sky at the plan's time and place, the zenith at the centre and the horizon the outer
  * circle, the full height of the display, north up and east to the left as the sky is seen overhead. Altitude falls
  * off evenly with the distance from the centre. A dark red ring for 0 to 5 degrees, grey circles at 0 and 45; stars
- * white crosses, the Sun a filled circle, the Moon an empty one, the planets filled squares. Each body is drawn as it
- * is placed. Any key goes back to the menu. Experimental
+ * white crosses, the Sun a filled circle, the Moon an empty one, the planets filled squares; those in the plan green.
+ * N at the top. Each body is drawn as it is placed. Then one body is marked, outlined in blue, its name written
+ * upright at the right: the arrow keys move the mark through the bodies by azimuth, ; and , back and . and / on,
+ * around at the ends. Enter puts the marked body in the plan, or takes it out. Any other key goes back to the menu
  */
 class SkyPlanisphere : public View {
 public:
     SkyPlanisphere() : View("Planisphere") { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
 
 protected:
     void enter() override;
 
     // Back to the usual layout, and leaves
     void notifyAnyKey() override;
+
+private:
+    plan_situation_t situation;
+    uint32_t count = 0;         // The bodies above the horizon
+    uint32_t marked = 0;        // Their index in the list, by azimuth
+
+    // Which bodies are in the plan, read from it
+    void readPlanned();
+
+    // The sky from the list, the mark and its name
+    void draw();
 };
 
 // Ortho > Plan > Clear: the plan deleted

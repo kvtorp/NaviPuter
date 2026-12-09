@@ -5,6 +5,7 @@
 #include <logging.h>
 #include <math.h>
 #include <string.h>
+#include <unistd.h>
 
 ObservationPlan observationPlan;
 
@@ -252,6 +253,66 @@ bool ObservationPlan::add(const uint8_t body, const double heightOfEye, planned_
     }
 
     return saved;
+}
+
+bool ObservationPlan::remove(const uint8_t body) {
+    if (!open) {
+        return false;
+    }
+
+    const uint32_t count = header.getNumBodies();
+    uint32_t kept = 0;
+
+    for (uint32_t n = 0; n < count; n++) {
+        record.reset();
+        record.readAt(n);
+
+        if (record.getState() != RecordState::Synced) {
+            LOG_ERROR("ER1414", "Observation plan: body %lu could not be read to move it", (unsigned long) n);
+            return false;
+        }
+
+        if (record.getBody() == body) {
+            continue;
+        }
+
+        if (kept != n) {
+            record.placeAt(kept);
+            record.saveInto(file.primary);
+        }
+
+        if (record.getState() != RecordState::Synced) {
+            LOG_ERROR("ER1415", "Observation plan: body %lu could not be moved to %lu", (unsigned long) n,
+                      (unsigned long) kept);
+            return false;
+        }
+
+        kept++;
+    }
+
+    header.setNumBodies(kept);
+    const bool saved = saveHeader();
+
+    if (!saved) {
+        LOG_ERROR("ER1416", "Observation plan: the header could not be written after taking out body %u",
+                  (unsigned) body);
+        return false;
+    }
+
+    // The lines left past the header cut off, on both media, so that the file check finds none there; synced, so that
+    // the card's file system keeps the new length
+    const off_t length =
+        (off_t) (ObservationPlanHeader::bufferLength + (size_t) kept * ObservationPlanRecord::bufferLength);
+    const bool cut = ftruncate(file.primary, length) == 0 && fsync(file.primary) == 0;
+    const bool mirrorCut = file.mirror < 0 || (ftruncate(file.mirror, length) == 0 && fsync(file.mirror) == 0);
+
+    if (!cut || !mirrorCut) {
+        LOG_ERROR("ER1417", "Observation plan: could not be cut to %lu bodies", (unsigned long) kept);
+        return false;
+    }
+
+    LOG_STATUS("Observation plan: body %u taken out, %lu left", (unsigned) body, (unsigned long) kept);
+    return true;
 }
 
 bool ObservationPlan::clear() {

@@ -45,6 +45,13 @@ public:
      */
     bool add(uint8_t body, double heightOfEye, planned_body_t *added);
 
+    /*
+     * Takes every entry of a body out of the plan, the ones after moving up, each given its new place. False if a line
+     * could not be read or written. The lines are moved first, the header last: a write cut short leaves a body twice,
+     * never a line beyond the header
+     */
+    bool remove(uint8_t body);
+
     // Deletes the plan
     bool clear();
 

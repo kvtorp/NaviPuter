@@ -72,6 +72,19 @@ static void wrap_test_plan(self_test_t *test) {
                observationPlan.count() == 2 && observationPlan.get(0, &read) && read.body == canopus && read.placed &&
                fabs(rad2deg(read.altitude) - CANOPUS_ALTITUDE) < ALTITUDE_TOLERANCE &&
                observationPlan.get(1, &read) && read.body == polaris && !observationPlan.get(2, &read));
+
+    // Taken out: Canopus twice more, then every Canopus out, Polaris moved up to the first place and read there
+    observationPlan.add(canopus, 0, &added);
+    observationPlan.add(polaris, 0, &added);
+    observationPlan.add(canopus, 0, &added);
+    check_true(test, "observation plan: every Canopus taken out, the others moved up in order",
+               observationPlan.remove(canopus) && observationPlan.count() == 2 && observationPlan.get(0, &read) &&
+               read.body == polaris && observationPlan.get(1, &read) && read.body == polaris &&
+               !observationPlan.get(2, &read));
+    observationPlan.end();
+    check_true(test, "observation plan: after taking out, read back sound",
+               observationPlan.begin() && observationPlan.count() == 2 && observationPlan.get(0, &read) &&
+               read.body == polaris && observationPlan.get(1, &read) && read.body == polaris);
     observationPlan.end();
 
     // Without a time and place: the bodies only, none placed
