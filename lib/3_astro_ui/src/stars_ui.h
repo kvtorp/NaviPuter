@@ -252,6 +252,9 @@ private:
     void addBody();
 };
 
+// Now, at the origin: the device time and the origin as a plan's situation; false if the origin is not set
+bool situation_here_and_now(plan_situation_t *situation);
+
 // An azimuth in radians, in whole degrees, 0 to 359: 359.5 is 0, not 360
 double whole_azimuth(double azimuth);
 
@@ -293,13 +296,15 @@ private:
 };
 
 /*
- * Ortho > Plan > Planisphere: the sky at the plan's time and place, the zenith at the centre and the horizon the outer
- * circle, the full height of the display, north up and east to the left as the sky is seen overhead. Altitude falls
- * off evenly with the distance from the centre. A dark red ring for 0 to 5 degrees, grey circles at 0 and 45; stars
- * white crosses, the Sun a filled circle, the Moon an empty one, the planets filled squares; those in the plan green.
- * N, E, S and W inside the rings. Each body is drawn as it is placed. Then one body is marked, outlined in blue, its
- * name written upright at the right, a long one running off the bottom: the arrow keys move the mark through the bodies by azimuth, ; and , back and . and / on,
- * around at the ends. Enter puts the marked body in the plan, or takes it out. Any other key goes back to the menu
+ * Ortho > Plan > Planisphere: the sky at the plan's time and place; without a plan, one is made for now at the
+ * origin, as Plan > New does on Enter. A plan without a time and place cannot be drawn, and it is said so.
+ * The zenith at the centre and the horizon the outer circle, the full height of the display, north up and east to the
+ * left as the sky is seen overhead. Altitude falls off evenly with the distance from the centre. A dark red ring for 0
+ * to 5 degrees, grey circles at 0 and 45; stars white crosses, the Sun a filled circle, the Moon an empty one, the
+ * planets filled squares; those in the plan green. N, E, S and W inside the rings. Each body is drawn as it is
+ * placed. Then one body is marked, outlined in blue, its name written upright at the right, a long one running off
+ * the bottom: the arrow keys move the mark through the bodies by azimuth, ; and , back and . and / on, around at the
+ * ends. Enter puts the marked body in the plan, or takes it out. Any other key goes back to the menu
  */
 class SkyPlanisphere : public View {
 public:
@@ -322,6 +327,9 @@ private:
 
     // Which bodies are in the plan, read from it
     void readPlanned();
+
+    // A plan for now, at the origin; false, said on a message, if it could not be made
+    bool makePlan();
 
     // The sky from the list, the mark and its name
     void draw();

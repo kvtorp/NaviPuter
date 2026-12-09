@@ -30,6 +30,22 @@ static const char *place_name(const plan_place_t place) {
            place == PLAN_PLACE_FIX ? FIX_WAYPOINT : "";
 }
 
+bool situation_here_and_now(plan_situation_t *situation) {
+    const position_p origin = places.origin();
+
+    if (origin.provenance == NOT_SET) {
+        return false;
+    }
+
+    *situation = plan_situation_t();
+    situation->known = true;
+    situation->time = get_now();
+    situation->place = PLAN_PLACE_ORIGIN;
+    strncpy(situation->placeName.buffer, place_name(PLAN_PLACE_ORIGIN), FILE_STRING_LENGTH);
+    situation->position = origin.position;
+    return true;
+}
+
 
 // ************** New
 
@@ -182,15 +198,12 @@ void PlanWizard::resume() {
         return;
     }
 
-    situation.time = get_now();
-
-    if (!placeFrom(PLAN_PLACE_ORIGIN)) {
+    if (!situation_here_and_now(&situation)) {
         state = SITUATION_AGAIN;
         screen.message.show(this, "No origin set\nChoose another place");
         return;
     }
 
-    situation.known = true;
     start();
 }
 

@@ -179,6 +179,10 @@ bool ObservationPlan::begin() {
     return true;
 }
 
+bool ObservationPlan::exists() const {
+    return file_exists(working_path(OBSERVATION_PLAN));
+}
+
 void ObservationPlan::end() {
     close_own_file(file);
     open = false;

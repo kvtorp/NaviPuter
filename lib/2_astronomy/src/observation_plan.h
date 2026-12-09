@@ -28,6 +28,9 @@ public:
 
     // Opens the plan; false if there is none, or its header is not sound
     bool begin();
+
+    // Whether there is a plan file, sound or not
+    bool exists() const;
     void end();
 
     const plan_situation_t &situation() const {

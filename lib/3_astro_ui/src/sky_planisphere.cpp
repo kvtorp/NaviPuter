@@ -158,13 +158,40 @@ void SkyPlanisphere::readPlanned() {
     observationPlan.end();
 }
 
+// A plan for now, at the origin; false, said on a message, if there is no origin or the plan could not be made
+bool SkyPlanisphere::makePlan() {
+    plan_situation_t hereAndNow;
+
+    if (!situation_here_and_now(&hereAndNow)) {
+        screen.message.show(parent, "No plan, and no\norigin to make\none for");
+        return false;
+    }
+
+    const bool made = observationPlan.create(hereAndNow);
+    observationPlan.end();
+
+    if (!made) {
+        LOG_ERROR("ER0550", "Planisphere: a plan for now at the origin could not be made");
+        screen.message.show(parent, "Plan could not\nbe made");
+        return false;
+    }
+
+    LOG_STATUS("Planisphere: no plan, one made for now at the origin");
+    return true;
+}
+
 void SkyPlanisphere::enter() {
     count = 0;
     marked = 0;
+
+    if (!observationPlan.exists() && !makePlan()) {
+        return;
+    }
+
     readPlanned();
 
     if (!situation.known) {
-        screen.message.show(parent, "The plan has no time\nand place, or there\nis no plan");
+        screen.message.show(parent, "The plan has no time\nand place, or could\nnot be read");
         return;
     }
 
