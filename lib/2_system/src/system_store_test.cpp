@@ -7,6 +7,7 @@ static const char *TEST_SYSTEM_A = "/sd/navi/test/system-a.bin";
 static const char *TEST_HEALTH_A = "/sd/navi/test/health-a.bin";
 static const char *TEST_SYSTEM_B = "/sd/navi/test/system-b.bin";
 static const char *TEST_HEALTH_B = "/sd/navi/test/health-b.bin";
+static const char *TEST_MEDIUM = "/sd/navi/test/medium.bin";
 
 static constexpr uint64_t TEST_DEVICE = 0x0000123456789ABCULL;
 static constexpr uint64_t OTHER_DEVICE = 0x0000CBA987654321ULL;
@@ -59,6 +60,7 @@ static void remove_test_stores() {
     unlink(TEST_HEALTH_A);
     unlink(TEST_SYSTEM_B);
     unlink(TEST_HEALTH_B);
+    unlink(TEST_MEDIUM);
 }
 
 static void wrap_test_system_store(self_test_t *test) {
@@ -115,10 +117,36 @@ static void wrap_test_system_store(self_test_t *test) {
     const off_t lineByte = StoreHeader::bufferLength + TEST_LINE * HealthLine::bufferLength + 3;
     const bool damaged = flip_byte(TEST_HEALTH_A, lineByte);
     test_note(test, "a line of a test store damaged on purpose: the ER0106 and ER1204 lines are expected");
+    const uint32_t testMisreads = medium_misreads(MEDIUM_TEST);
+    const uint32_t cardMisreads = medium_misreads(MEDIUM_CARD);
     const bool readDamaged = damaged && read_system_store(TEST_SYSTEM_A, TEST_HEALTH_A, &readBack);
     check_true(test, "a damaged line: the store still read", readDamaged);
     check_true(test, "a damaged line: left at zero", line.firstReadsFailed == 0 && !line.damaged);
     check_near(test, "a damaged line: the device record still read", readBack.record.boots, 5, 0, "");
+
+    // The misread counted against the self test's medium, never the navigator's card
+    check_near(test, "a damaged line: one misread on the self test's medium",
+               medium_misreads(MEDIUM_TEST) - testMisreads, 1, 0, "");
+    check_near(test, "a damaged line: none on the card", medium_misreads(MEDIUM_CARD) - cardMisreads, 0, 0, "");
+}
+
+// A medium's misreads kept in its medium.bin, and read back; a damaged one read as none
+static void wrap_test_medium(self_test_t *test) {
+    uint32_t misreads = 0;
+
+    check_true(test, "medium.bin: none there, read as 0", !read_medium_health(TEST_MEDIUM, &misreads) && misreads == 0);
+    check_true(test, "medium.bin: 17 misreads written and read back",
+               write_medium_health(TEST_MEDIUM, 17) && read_medium_health(TEST_MEDIUM, &misreads) && misreads == 17);
+
+    const uint32_t writesBefore = system_store_writes();
+    write_medium_health(TEST_MEDIUM, 17);
+    check_near(test, "medium.bin: the same count again, nothing written", system_store_writes() - writesBefore, 0, 0,
+               " lines");
+
+    test_note(test, "medium.bin damaged on purpose: the ER0106 and ER1209 lines are expected");
+    const bool damaged = flip_byte(TEST_MEDIUM, StoreHeader::bufferLength + 1);
+    check_true(test, "medium.bin: damaged, read as 0",
+               damaged && !read_medium_health(TEST_MEDIUM, &misreads) && misreads == 0);
 }
 
 void test_system_store(self_test_t *test) {
@@ -131,6 +159,7 @@ void test_system_store(self_test_t *test) {
 
     remove_test_stores();
     wrap_test_system_store(test);
+    wrap_test_medium(test);
     remove_test_stores();
 
     check_true(test, "the device has a boot number", boot_number() > 0 || device_id() != 0);

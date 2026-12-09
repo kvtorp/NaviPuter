@@ -117,6 +117,38 @@ typedef struct copy_health_t {
     bool lastCheckSound;            // What that check found
 } copy_health_t;
 
+/*
+ * The media, and what each knows of itself (info/file-hardening.md): misreads, records whose checksum failed, one
+ * count for each medium, the card's kept on the card so that it follows the card into another device. An overall
+ * indicator, to look out for a sudden increase. Files are opened with open_file, which notes the medium of each
+ * descriptor by its path; the self test's files are a medium of their own, so that its planted faults never count
+ * against the navigator's. Counted by every record read (FileRecord), kept by the system store
+ */
+typedef enum medium_t : uint8_t {
+    MEDIUM_OTHER,       // Files in memory, and descriptors not opened with open_file: first, as a zeroed table says
+    MEDIUM_CARD,
+    MEDIUM_FLASH,
+    MEDIUM_TEST         // The self test's files, on either
+} medium_t;
+
+constexpr uint8_t MEDIUM_COUNT = 4;
+
+// The medium of a path: /sd/navi/test and /flash/navi/test the self test's
+medium_t medium_of_path(const char *path);
+
+// open(), the medium of the descriptor noted by the path
+int open_file(const char *path, int flags, int mode = 0);
+
+medium_t medium_of_descriptor(int fd);
+
+// A record read from fd whose checksum failed
+void count_misread(int fd);
+
+uint32_t medium_misreads(medium_t medium);
+
+// The count as kept, at startup
+void set_medium_misreads(medium_t medium, uint32_t misreads);
+
 // The health of a copy of the data file of fileType, 0 to DATA_COPIES - 1: of the copies in use, the navigator's or
 // the self test's
 copy_health_t &copy_health(uint8_t fileType, uint8_t copy);
@@ -355,6 +387,7 @@ protected:
 
         if (!checksum.check(buffer[bufferLength - 2], buffer[bufferLength - 1])) {
             LOG_ERROR("ER0106", "Checksum did not check");
+            count_misread(fd);
             return;
         }
 

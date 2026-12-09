@@ -284,8 +284,53 @@ bool copies_damaged() {
     return damaged;
 }
 
+// ************** The media
+
+// Descriptors are small numbers, reused as files close: each noted again as it is opened
+static constexpr int NOTED_DESCRIPTORS = 128;
+static medium_t descriptorMedium[NOTED_DESCRIPTORS] = {};
+static uint32_t misreads[MEDIUM_COUNT] = {};
+
+static bool starts_with(const char *text, const char *prefix) {
+    return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+medium_t medium_of_path(const char *path) {
+    return starts_with(path, "/sd/navi/test/") || starts_with(path, "/flash/navi/test/") ? MEDIUM_TEST :
+           starts_with(path, "/sd/") ? MEDIUM_CARD :
+           starts_with(path, "/flash/") ? MEDIUM_FLASH : MEDIUM_OTHER;
+}
+
+int open_file(const char *path, const int flags, const int mode) {
+    const int fd = open(path, flags, mode);
+
+    if (fd >= 0 && fd < NOTED_DESCRIPTORS) {
+        descriptorMedium[fd] = medium_of_path(path);
+    }
+
+    return fd;
+}
+
+medium_t medium_of_descriptor(const int fd) {
+    return fd >= 0 && fd < NOTED_DESCRIPTORS ? descriptorMedium[fd] : MEDIUM_OTHER;
+}
+
+void count_misread(const int fd) {
+    const medium_t medium = medium_of_descriptor(fd);
+    misreads[medium]++;
+    LOG_STATUS("Misread on medium %u, %lu there now", (unsigned) medium, (unsigned long) misreads[medium]);
+}
+
+uint32_t medium_misreads(const medium_t medium) {
+    return misreads[medium];
+}
+
+void set_medium_misreads(const medium_t medium, const uint32_t count) {
+    misreads[medium] = count;
+}
+
 bool file_exists(const char *path) {
-    const int fileDescriptor = open(path, O_RDONLY);
+    const int fileDescriptor = open_file(path, O_RDONLY);
 
     if (fileDescriptor < 0) {
         return false;
@@ -318,8 +363,8 @@ static bool wrap_same(const int a, const int b) {
 }
 
 bool same_bytes(const char *pathA, const char *pathB) {
-    const int a = open(pathA, O_RDONLY);
-    const int b = a >= 0 ? open(pathB, O_RDONLY) : -1;
+    const int a = open_file(pathA, O_RDONLY);
+    const int b = a >= 0 ? open_file(pathB, O_RDONLY) : -1;
     const bool same = b >= 0 && wrap_same(a, b);
 
     if (a >= 0) {
@@ -350,8 +395,8 @@ bool copy_whole_file(const char *fromPath, const char *toPath) {
         unlink(toPath);
     }
 
-    const int from = open(fromPath, O_RDONLY);
-    const int to = from >= 0 ? open(toPath, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
+    const int from = open_file(fromPath, O_RDONLY);
+    const int to = from >= 0 ? open_file(toPath, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
     const bool copied = to >= 0 && wrap_copy(from, to);
 
     if (from >= 0) {
@@ -415,10 +460,10 @@ static int open_one(const char *path, const bool create) {
     const bool present = file_exists(path);
 
     if (present) {
-        return open(path, O_RDWR);
+        return open_file(path, O_RDWR);
     }
 
-    return create ? open(path, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
+    return create ? open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
 }
 
 bool kept_on_both_media(const uint8_t fileType) {
@@ -469,7 +514,7 @@ bool own_file_exists(const char *cardPath) {
 
 bool file_of_type(const char *path, const uint8_t fileType) {
     uint8_t first = 0;
-    const int fd = open(path, O_RDONLY);
+    const int fd = open_file(path, O_RDONLY);
     const bool read = fd >= 0 && ::read(fd, &first, 1) == 1;
 
     if (fd >= 0) {

@@ -3,6 +3,7 @@
 // navigator chooses stays in the persistence record. Two files, one for each entity:
 // - system.bin, the device: its boots, the boots without the card, the last self test;
 // - health.bin, one line for each copy of each data file: what was found of it (copy_health in records.h).
+// And on each medium, medium.bin: the medium's own misreads, of no device, never merged, so that the card's follow it.
 // Both are kept on the card and in the flash. The counts only grow, so two copies that differ are merged by taking the
 // larger of each; the marks are merged by either. The boot number is the device's clock for all of it: the time of
 // day is set by hand. Each file carries the device it belongs to: a card from another device is not merged.
@@ -92,6 +93,32 @@ protected:
 
 constexpr uint32_t HEALTH_LINES = (uint32_t) DATA_FILE_COUNT * DATA_COPIES;
 
+/***
+ * medium.bin, on each medium: what the medium knows of itself (medium_t in records.h). The header of the store, of no
+ * device (0), as the card's goes with the card into another device; one line:
+ * Misreads 4 bytes
+ * Checksum 2 bytes
+ */
+class MediumRecord : public LineRecord<6, StoreHeader::bufferLength> {
+public:
+    uint32_t getMisreads() const {
+        return getInteger(0);
+    }
+
+    void setMisreads(const uint32_t misreads) {
+        setField<uint32_t>(0, misreads);
+    }
+
+protected:
+    uint32_t getIndex() const override { return 0; }
+};
+
+// The misreads kept in a medium.bin; false, and 0, if it is missing or not sound
+bool read_medium_health(const char *path, uint32_t *misreads);
+
+// The misreads into a medium.bin, made if missing; not written if it holds them already
+bool write_medium_health(const char *path, uint32_t misreads);
+
 // The whole store, as read from one medium or as kept
 typedef struct system_store_t {
     uint64_t device;
@@ -125,8 +152,12 @@ uint32_t system_store_writes();
  */
 void system_store_begin();
 
-// Saves the live store, with what copy_health holds of the navigator's copies, to the card, if mounted, and the flash
+// Saves the live store, with what copy_health holds of the navigator's copies, to the card, if mounted, and the flash;
+// and each medium's misreads to its own medium.bin
 void save_system_store();
+
+// Each medium's misreads to its medium.bin, if they grew since last saved: cheap, for the main loop to call
+void save_medium_health();
 
 // Keeps the outcome of a self test, and saves
 void record_self_test(uint32_t passed, uint32_t failed);

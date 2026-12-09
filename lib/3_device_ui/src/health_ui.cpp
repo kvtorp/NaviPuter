@@ -4,11 +4,11 @@
 #include <file_check.h>
 
 /*
- * The health screen: what the system store holds of the device and of every copy of the data files, the navigator's,
- * in pages of six lines. ; and . turn the pages, as in the lists; any other key leaves
+ * The health screen: what the system store holds of the device, of each medium and of every copy of the data files,
+ * the navigator's, in pages of six lines. ; and . turn the pages, as in the lists; any other key leaves
  */
 
-static constexpr uint8_t COPY_PAGES_FIRST = 2;
+static constexpr uint8_t COPY_PAGES_FIRST = 3;
 static constexpr uint8_t COPY_LINES = MENU_MAX_ENTRIES - 1;
 static constexpr uint8_t COPY_COUNT = DATA_FILE_COUNT * DATA_COPIES;
 static constexpr uint8_t COPY_PAGES = (COPY_COUNT + COPY_LINES - 1) / COPY_LINES;
@@ -75,7 +75,12 @@ static void show_device(const health_totals_t &totals) {
     const device_record_t &record = device_record();
 
     screen.printf("Health 1/%u: device\n", (unsigned) HEALTH_PAGES);
-    screen.println(card_mounted() ? "Card mounted" : "No card: flash only");
+    // The card's misreads first: the overall indicator, to look out for a sudden increase
+    if (card_mounted()) {
+        screen.printf("Card misreads %lu\n", (unsigned long) medium_misreads(MEDIUM_CARD));
+    } else {
+        screen.println("No card: flash only");
+    }
     screen.printf("Boot %lu, %lu no card\n", (unsigned long) record.boots,
                           (unsigned long) record.bootsWithoutCard);
 
@@ -107,8 +112,23 @@ static void show_device(const health_totals_t &totals) {
     screen.printf("Marked for repair %lu", (unsigned long) totals.marked);
 }
 
+// Each medium's misreads, kept on it: the card's go with the card
+static void show_media() {
+    screen.printf("Health 2/%u: media\n", (unsigned) HEALTH_PAGES);
+    screen.println("Misreads: records");
+    screen.println("not sound when read");
+
+    if (card_mounted()) {
+        screen.printf("Card   %lu\n", (unsigned long) medium_misreads(MEDIUM_CARD));
+    } else {
+        screen.println("Card   none in");
+    }
+
+    screen.printf("Flash  %lu", (unsigned long) medium_misreads(MEDIUM_FLASH));
+}
+
 static void show_reads(const health_totals_t &totals) {
-    screen.printf("Health 2/%u: reads\n", (unsigned) HEALTH_PAGES);
+    screen.printf("Health 3/%u: data reads\n", (unsigned) HEALTH_PAGES);
     screen.printf("Failed once    %lu\n", (unsigned long) totals.firstReadsFailed);
     screen.printf("Failed again   %lu\n", (unsigned long) totals.readsAgainFailed);
     screen.printf("Records fixed  %lu\n", (unsigned long) totals.recordsRepaired);
@@ -153,6 +173,9 @@ void HealthScreen::draw() {
             show_device(health_totals());
             break;
         case 1:
+            show_media();
+            break;
+        case 2:
             show_reads(health_totals());
             break;
         default:

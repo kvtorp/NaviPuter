@@ -198,4 +198,6 @@ void setup() {
 void loop() {
     M5Cardputer.update();
     keys.update();
+    // A misread is kept on its medium as soon as the screen it happened on is done; nothing is written otherwise
+    save_medium_health();
 }

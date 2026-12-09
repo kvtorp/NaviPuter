@@ -138,7 +138,7 @@ public:
 
         char path[DATA_PATH_LENGTH];
         const bool pathMade = data_copy_path(copy, name, path, sizeof(path));
-        fileDescriptor = pathMade ? ::open(path, O_RDONLY) : -1;
+        fileDescriptor = pathMade ? open_file(path, O_RDONLY) : -1;
 
         if (fileDescriptor < 0) {
             LOG_ERROR("ER1103", "%s: copy %u is missing, %s", name, (unsigned) copy + 1, path);
@@ -215,7 +215,7 @@ public:
             unlink(path);
         }
 
-        const int targetDescriptor = rebuild ? ::open(path, O_RDWR | O_CREAT | O_EXCL, 0666) : ::open(path, O_RDWR);
+        const int targetDescriptor = rebuild ? open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666) : open_file(path, O_RDWR);
 
         if (targetDescriptor < 0) {
             LOG_ERROR("ER1113", "%s: copy %u could not be opened for repair, %s", name, (unsigned) copy + 1, path);
@@ -387,7 +387,7 @@ private:
 
         data_before_read_again(path);
         ::close(fileDescriptor);
-        fileDescriptor = pathMade ? ::open(path, O_RDONLY) : -1;
+        fileDescriptor = pathMade ? open_file(path, O_RDONLY) : -1;
 
         if (fileDescriptor < 0) {
             LOG_ERROR("ER1111", "%s: copy %u could not be opened again, %s", name, (unsigned) copy + 1, path);
@@ -438,7 +438,7 @@ private:
 
         for (uint8_t number = 0; number < data_header_copies(copy); number++) {
             const bool pathMade = data_header_copy_path(copy, number, name, headerPath, sizeof(headerPath));
-            const int headerDescriptor = pathMade ? ::open(headerPath, O_RDONLY) : -1;
+            const int headerDescriptor = pathMade ? open_file(headerPath, O_RDONLY) : -1;
 
             if (headerDescriptor < 0) {
                 LOG_ERROR("ER1107", "%s: header copy %u is missing, %s", name, (unsigned) number + 1, headerPath);
@@ -494,7 +494,7 @@ private:
 
     // The header in the file at path into target: true if it is sound and of this file's type
     bool targetAt(const char *path) {
-        const int descriptor = ::open(path, O_RDONLY);
+        const int descriptor = open_file(path, O_RDONLY);
 
         if (descriptor < 0) {
             return false;
@@ -541,7 +541,7 @@ private:
 
     // Whether the file at path is there, and of the length target says
     bool lengthRight(const char *path) const {
-        const int descriptor = ::open(path, O_RDONLY);
+        const int descriptor = open_file(path, O_RDONLY);
 
         if (descriptor < 0) {
             return false;
@@ -711,7 +711,7 @@ private:
             unlink(path);
         }
 
-        const int descriptor = ::open(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+        const int descriptor = open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666);
 
         if (descriptor < 0) {
             LOG_ERROR("ER1123", "%s: copy %u could not be made afresh, %s", name, (unsigned) copy + 1, path);
@@ -754,7 +754,7 @@ private:
             unlink(path);
         }
 
-        const int descriptor = ::open(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+        const int descriptor = open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666);
 
         if (descriptor < 0) {
             LOG_ERROR("ER1119", "%s: header copy %u could not be made, %s", name, (unsigned) number + 1, path);

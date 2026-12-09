@@ -6,6 +6,14 @@ static const char *CARD_SYSTEM_FILE = "/sd/navi/system.bin";
 static const char *CARD_HEALTH_FILE = "/sd/navi/health.bin";
 static const char *FLASH_SYSTEM_FILE = "/flash/navi/system.bin";
 static const char *FLASH_HEALTH_FILE = "/flash/navi/health.bin";
+static const char *CARD_MEDIUM_FILE = "/sd/navi/medium.bin";
+static const char *FLASH_MEDIUM_FILE = "/flash/navi/medium.bin";
+
+// The count each medium's medium.bin was last read with or written with, or tried to be: written again only when the
+// count is another, so that a medium that fails is not tried on every pass of the main loop. NOT_KEPT: not there or
+// not sound, to be written
+static constexpr uint32_t NOT_KEPT = UINT32_MAX;
+static uint32_t mediumWritten[MEDIUM_COUNT] = { NOT_KEPT, NOT_KEPT, NOT_KEPT, NOT_KEPT };
 
 static system_store_t live = {};
 static uint32_t writes = 0;
@@ -16,6 +24,8 @@ static DeviceRecord deviceRecord;
 static DeviceRecord deviceOnFile;
 static HealthLine healthLine;
 static HealthLine healthOnFile;
+static MediumRecord mediumRecord;
+static MediumRecord mediumOnFile;
 
 
 // ************** Records
@@ -168,7 +178,7 @@ static void wrap_read_health(const int fd, system_store_t *store) {
 bool read_system_store(const char *systemPath, const char *healthPath, system_store_t *store) {
     *store = {};
 
-    const int fd = open(systemPath, O_RDONLY);
+    const int fd = open_file(systemPath, O_RDONLY);
 
     if (fd < 0) {
         return false;
@@ -181,7 +191,7 @@ bool read_system_store(const char *systemPath, const char *healthPath, system_st
         return false;
     }
 
-    const int healthFd = open(healthPath, O_RDONLY);
+    const int healthFd = open_file(healthPath, O_RDONLY);
 
     if (healthFd < 0) {
         LOG_STATUS("System store: no %s yet", healthPath);
@@ -201,7 +211,7 @@ bool read_system_store(const char *systemPath, const char *healthPath, system_st
 static int open_store_file(const char *path) {
     const bool present = file_exists(path);
 
-    return present ? open(path, O_RDWR) : open(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+    return present ? open_file(path, O_RDWR) : open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666);
 }
 
 // The header, unless the file holds it already. True if it is on the file
@@ -294,6 +304,58 @@ bool write_system_store(const char *systemPath, const char *healthPath, const sy
     return true;
 }
 
+// ************** The media
+
+bool read_medium_health(const char *path, uint32_t *misreads) {
+    *misreads = 0;
+
+    const int fd = open_file(path, O_RDONLY);
+
+    if (fd < 0) {
+        return false;
+    }
+
+    const bool headerSound = header_sound(fd, FILE_TYPE_MEDIUM_HEALTH);
+    const bool held = headerSound && holds(fd, StoreHeader::bufferLength, MediumRecord::bufferLength);
+    mediumRecord.setFileDescriptor(fd);
+    mediumRecord.reset();
+
+    if (held) {
+        mediumRecord.readAt(0);
+    }
+
+    close(fd);
+
+    if (mediumRecord.getState() != RecordState::Synced) {
+        LOG_ERROR("ER1209", "Medium health: %s not sound; its misreads start again from 0", path);
+        return false;
+    }
+
+    *misreads = mediumRecord.getMisreads();
+    return true;
+}
+
+bool write_medium_health(const char *path, const uint32_t misreads) {
+    const int fd = open_store_file(path);
+
+    if (fd < 0) {
+        LOG_ERROR("ER1210", "Medium health: %s could not be opened to write", path);
+        return false;
+    }
+
+    const bool headerWritten = write_header(fd, FILE_TYPE_MEDIUM_HEALTH, 0);
+    mediumRecord.reset();
+    mediumRecord.setMisreads(misreads);
+    const bool written = headerWritten && write_line(fd, 0, mediumRecord, mediumOnFile);
+    close(fd);
+
+    if (!written) {
+        LOG_ERROR("ER1211", "Medium health: %s not written", path);
+    }
+
+    return written;
+}
+
 uint32_t system_store_writes() {
     return writes;
 }
@@ -384,6 +446,17 @@ void system_store_begin() {
         }
     }
 
+    // Each medium's own misreads, added to any counted before they were read
+    uint32_t kept = 0;
+
+    if (card_mounted()) {
+        mediumWritten[MEDIUM_CARD] = read_medium_health(CARD_MEDIUM_FILE, &kept) ? kept : NOT_KEPT;
+        set_medium_misreads(MEDIUM_CARD, kept + medium_misreads(MEDIUM_CARD));
+    }
+
+    mediumWritten[MEDIUM_FLASH] = read_medium_health(FLASH_MEDIUM_FILE, &kept) ? kept : NOT_KEPT;
+    set_medium_misreads(MEDIUM_FLASH, kept + medium_misreads(MEDIUM_FLASH));
+
     set_write_mark({ live.device, live.record.boots });
     LOG_STATUS("Boot %lu of device %012llx, %lu of them without the card", (unsigned long) live.record.boots,
                (unsigned long long) live.device, (unsigned long) live.record.bootsWithoutCard);
@@ -403,6 +476,27 @@ void save_system_store() {
     }
 
     write_system_store(FLASH_SYSTEM_FILE, FLASH_HEALTH_FILE, live);
+    save_medium_health();
+}
+
+// A medium.bin written only when its count is another than last written, or tried
+static void save_medium(const medium_t medium, const char *path) {
+    const uint32_t misreads = medium_misreads(medium);
+
+    if (misreads == mediumWritten[medium]) {
+        return;
+    }
+
+    write_medium_health(path, misreads);
+    mediumWritten[medium] = misreads;
+}
+
+void save_medium_health() {
+    if (card_mounted()) {
+        save_medium(MEDIUM_CARD, CARD_MEDIUM_FILE);
+    }
+
+    save_medium(MEDIUM_FLASH, FLASH_MEDIUM_FILE);
 }
 
 void record_self_test(const uint32_t passed, const uint32_t failed) {

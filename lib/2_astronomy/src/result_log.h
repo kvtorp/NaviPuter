@@ -239,8 +239,8 @@ public:
 
         // O_CREAT on a file that is there does not open it on the card: opened as it is, or made
         file = own_file_t();
-        file.primary = file_exists(filePath) ? ::open(filePath, O_RDWR)
-                                             : ::open(filePath, O_RDWR | O_CREAT | O_EXCL, 0666);
+        file.primary = file_exists(filePath) ? open_file(filePath, O_RDWR)
+                                             : open_file(filePath, O_RDWR | O_CREAT | O_EXCL, 0666);
 
         if (file.primary < 0) {
             LOG_ERROR("ER0376", "Could not open result log file %s", filePath);

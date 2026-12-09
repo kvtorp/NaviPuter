@@ -63,7 +63,7 @@ bool WaypointFile::begin() {
     const bool present = !own && file_exists(path());
     file = own ? open_own_file(path(), FILE_TYPE_WAYPOINTS, true) : own_file_t();
     file.primary = own ? file.primary
-                       : present ? ::open(path(), O_RDWR) : ::open(path(), O_RDWR | O_CREAT | O_EXCL, 0666);
+                       : present ? open_file(path(), O_RDWR) : open_file(path(), O_RDWR | O_CREAT | O_EXCL, 0666);
 
     if (file.primary < 0) {
         LOG_ERROR("ER1501", "Waypoint file %s could not be opened", path());

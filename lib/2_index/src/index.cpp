@@ -52,7 +52,7 @@ void Index::startEmpty() {
         }
     }
 
-    fileDescriptor = open(fileName, O_RDWR | O_CREAT | O_EXCL, 0666);
+    fileDescriptor = open_file(fileName, O_RDWR | O_CREAT | O_EXCL, 0666);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0216", "Failed to create index file");
@@ -74,8 +74,8 @@ void Index::startEmpty() {
 
 void Index::initialise() {
     fileDescriptor = file_exists(fileName)
-                         ? open(fileName, O_RDWR) // known to exist
-                         : open(fileName, O_RDWR | O_CREAT | O_EXCL, 0666);
+                         ? open_file(fileName, O_RDWR) // known to exist
+                         : open_file(fileName, O_RDWR | O_CREAT | O_EXCL, 0666);
 
     if (fileDescriptor < 0) {
         state = RecordState::Corrupt;
@@ -480,7 +480,7 @@ bool Index::findFirstMatch(uint32_t root, index_result_t *result) {
 }
 
 void Index::openFile(const bool rw) {
-    fileDescriptor = open(fileName, rw ? O_RDWR : O_RDONLY);
+    fileDescriptor = open_file(fileName, rw ? O_RDWR : O_RDONLY);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0209", "Failed to open existing index file, errno %d", errno);

@@ -196,7 +196,7 @@ static file_check_t check_file(const char *label, const char *path, const uint8_
         return FILE_CHECK_BAD;
     }
 
-    const int fileDescriptor = open(path, O_RDONLY);
+    const int fileDescriptor = open_file(path, O_RDONLY);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0514", "%s: could not be opened", label);
@@ -310,8 +310,8 @@ static bool same_start(const char *pathA, const char *pathB, const size_t length
     uint8_t a[32];
     uint8_t b[32];
 
-    const int descriptorA = open(pathA, O_RDONLY);
-    const int descriptorB = open(pathB, O_RDONLY);
+    const int descriptorA = open_file(pathA, O_RDONLY);
+    const int descriptorB = open_file(pathB, O_RDONLY);
     const ssize_t readA = descriptorA >= 0 && length <= sizeof(a) ? read(descriptorA, a, length) : -1;
     const ssize_t readB = descriptorB >= 0 && length <= sizeof(b) ? read(descriptorB, b, length) : -1;
 
@@ -366,7 +366,7 @@ static void check_header_copies(file_check_counts_t &counts, const char *label, 
                                   data_copy_path(copy, file, copyPath, sizeof(copyPath));
             snprintf(name, sizeof(name), "%s header in %s", label, pathMade ? path : "?");
 
-            const int fileDescriptor = pathMade ? open(path, O_RDONLY) : -1;
+            const int fileDescriptor = pathMade ? open_file(path, O_RDONLY) : -1;
 
             copy_health_t &health = copy_health(fileType, copy);
 

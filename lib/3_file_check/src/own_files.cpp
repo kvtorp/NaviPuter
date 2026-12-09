@@ -147,7 +147,7 @@ static own_copy_t examine(const char *path, const own_file_info_t &info) {
     uint8_t *header = lineBuffer;
     own_copy_t copy = {};
 
-    const int fd = open(path, O_RDONLY);
+    const int fd = open_file(path, O_RDONLY);
 
     if (fd < 0) {
         return copy;
@@ -196,7 +196,7 @@ static bool wrap_copy_own(const int from, const int to, const own_file_info_t &i
 }
 
 static bool copy_own(const char *fromPath, const char *toPath, const own_file_info_t &info, const uint32_t lines) {
-    const int from = open(fromPath, O_RDONLY);
+    const int from = open_file(fromPath, O_RDONLY);
 
     if (from < 0) {
         LOG_ERROR("ER1302", "%s: %s could not be opened to copy from", info.label, fromPath);
@@ -207,7 +207,7 @@ static bool copy_own(const char *fromPath, const char *toPath, const own_file_in
         unlink(toPath);
     }
 
-    const int to = open(toPath, O_RDWR | O_CREAT | O_EXCL, 0666);
+    const int to = open_file(toPath, O_RDWR | O_CREAT | O_EXCL, 0666);
 
     if (to < 0) {
         close(from);
@@ -540,7 +540,7 @@ bool resolve_own_choice(const uint8_t n, const own_choice_t choice) {
 static bool copy_sound(const char *path, const own_file_info_t &info) {
     uint8_t *bytes = lineBuffer;
     const own_copy_t copy = examine(path, info);
-    const int fd = copy.headerSound ? open(path, O_RDONLY) : -1;
+    const int fd = copy.headerSound ? open_file(path, O_RDONLY) : -1;
 
     if (fd < 0) {
         return false;
@@ -773,8 +773,8 @@ static bool repair_own_copy(const char *damagedPath, const char *goodPath, const
         return copy_own(goodPath, damagedPath, info, good.lines);
     }
 
-    const int damaged = open(damagedPath, O_RDWR);
-    const int other = open(goodPath, O_RDONLY);
+    const int damaged = open_file(damagedPath, O_RDWR);
+    const int other = open_file(goodPath, O_RDONLY);
     const uint32_t lines = good.lines > damagedCopy.lines ? good.lines : damagedCopy.lines;
     const bool repaired = damaged >= 0 && other >= 0 && wrap_repair_own(damaged, other, info, lines);
 
