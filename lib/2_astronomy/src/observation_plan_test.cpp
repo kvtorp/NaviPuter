@@ -7,6 +7,8 @@
 #include <logging.h>
 #include <math.h>
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 /*
  * The observation plan in the self test's working files: made for a time and place, its bodies placed there and then
@@ -94,6 +96,19 @@ static void wrap_test_plan(self_test_t *test) {
     check_true(test, "observation plan: without them, a body added unplaced",
                observationPlan.add(canopus, 0, &added) && !added.placed && observationPlan.get(0, &read) &&
                read.body == canopus && !read.placed);
+    observationPlan.end();
+
+    // A header damaged for good: not sound read again either, the plan is deleted
+    const int damaged = open(working_path(OBSERVATION_PLAN), O_RDWR);
+    const uint8_t garbage[4] = { 0xA5, 0x5A, 0xA5, 0x5A };
+    const bool planted = damaged >= 0 && pwrite(damaged, garbage, sizeof(garbage), 4) == (ssize_t) sizeof(garbage);
+
+    if (damaged >= 0) {
+        close(damaged);
+    }
+
+    check_true(test, "observation plan: a damaged header, read again, the plan deleted",
+               planted && !observationPlan.begin() && !observationPlan.exists());
     observationPlan.end();
 
     check_true(test, "observation plan: cleared, none to open",

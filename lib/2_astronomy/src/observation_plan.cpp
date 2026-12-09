@@ -156,6 +156,32 @@ bool ObservationPlan::begin() {
         return false;
     }
 
+    if (openSound(path)) {
+        readSituation();
+        open = true;
+        return true;
+    }
+
+    // Most misreads are transient: the file opened again, and read from the medium
+    LOG_ERROR("ER1410", "Observation plan: %s has no sound header, reading it again", path);
+    end();
+
+    if (openSound(path)) {
+        LOG_STATUS("Observation plan: sound when read again");
+        readSituation();
+        open = true;
+        return true;
+    }
+
+    // Disposable, and of no use unread: deleted, so that a new plan can be made
+    LOG_ERROR("ER1418", "Observation plan: %s has no sound header, read again either: deleted", path);
+    end();
+    unlink_own_file(path);
+    return false;
+}
+
+// Opened, and its header read; whether that is sound and of a plan. Left open either way, for end()
+bool ObservationPlan::openSound(const char *path) {
     file = open_own_file(path, FILE_TYPE_OBSERVATION_PLAN, false);
 
     if (file.primary < 0) {
@@ -168,15 +194,7 @@ bool ObservationPlan::begin() {
     header.reset();
     header.read();
 
-    if (header.getState() != RecordState::Synced || header.getFileType() != FILE_TYPE_OBSERVATION_PLAN) {
-        LOG_ERROR("ER1410", "Observation plan: %s has no sound header; the file check and repair see to it", path);
-        end();
-        return false;
-    }
-
-    readSituation();
-    open = true;
-    return true;
+    return header.getState() == RecordState::Synced && header.getFileType() == FILE_TYPE_OBSERVATION_PLAN;
 }
 
 bool ObservationPlan::exists() const {

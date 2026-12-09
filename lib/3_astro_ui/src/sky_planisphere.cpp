@@ -184,14 +184,18 @@ void SkyPlanisphere::enter() {
     count = 0;
     marked = 0;
 
-    if (!observationPlan.exists() && !makePlan()) {
+    // Opening the plan deletes one that cannot be read: then there is none, and one is made
+    const bool readable = observationPlan.begin();
+    observationPlan.end();
+
+    if (!readable && !observationPlan.exists() && !makePlan()) {
         return;
     }
 
     readPlanned();
 
     if (!situation.known) {
-        screen.message.show(parent, "The plan has no time\nand place, or could\nnot be read");
+        screen.message.show(parent, "The plan has no\ntime and place");
         return;
     }
 

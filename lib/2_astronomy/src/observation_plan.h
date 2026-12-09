@@ -26,7 +26,10 @@ public:
     // A new plan, empty, for the situation, replacing the old one; left open
     bool create(const plan_situation_t &situation);
 
-    // Opens the plan; false if there is none, or its header is not sound
+    /*
+     * Opens the plan; false if there is none. A header not sound is read again, the file opened anew; not sound then
+     * either, the plan is deleted, as it is of no use unread and a new one can be made
+     */
     bool begin();
 
     // Whether there is a plan file, sound or not
@@ -66,6 +69,7 @@ private:
     bool open = false;
 
     bool saveHeader();
+    bool openSound(const char *path);
     void readSituation();
 };
 

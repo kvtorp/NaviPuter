@@ -297,7 +297,8 @@ private:
 
 /*
  * Ortho > Plan > Planisphere: the sky at the plan's time and place; without a plan, one is made for now at the
- * origin, as Plan > New does on Enter. A plan without a time and place cannot be drawn, and it is said so.
+ * origin, as Plan > New does on Enter, also for one that could not be read and was deleted. A plan without a time
+ * and place cannot be drawn, and it is said so.
  * The zenith at the centre and the horizon the outer circle, the full height of the display, north up and east to the
  * left as the sky is seen overhead. Altitude falls off evenly with the distance from the centre. A dark red ring for 0
  * to 5 degrees, grey circles at 0 and 45; stars white crosses, the Sun a filled circle, the Moon an empty one, the
