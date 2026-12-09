@@ -1,4 +1,5 @@
 #include "stars_ui.h"
+#include <angles.h>
 #include <device_clock.h>
 #include <logging.h>
 #include <observation_files.h>
@@ -80,9 +81,10 @@ void ExecutePlan::begin() {
     askBody();
 }
 
+// The step line: where the body is in the plan, and where it will be seen, 20 characters at most
 void ExecutePlan::askBody() {
-    uint8_t body = SOLAR_INVALID;
-    const bool readable = wrapNextBody(&body);
+    planned_body_t planned;
+    const bool readable = wrapNextBody(&planned);
     observationPlan.end();
 
     if (!readable) {
@@ -91,18 +93,24 @@ void ExecutePlan::askBody() {
         return;
     }
 
-    if (body == SOLAR_INVALID) {
+    if (planned.body == SOLAR_INVALID) {
         LOG_STATUS("Plan executed: calculating");
         calculate.open(parent);
         return;
     }
 
-    snprintf(stepText, sizeof(stepText), "Plan %lu/%lu, X skips\n", (unsigned long) next, (unsigned long) count);
-    bodyTaken(body);
+    if (planned.placed) {
+        snprintf(stepText, sizeof(stepText), "%lu/%lu Alt %.0f Az %.0f\n", (unsigned long) next, (unsigned long) count,
+                 rad2deg(planned.altitude), whole_azimuth(planned.azimuth));
+    } else {
+        snprintf(stepText, sizeof(stepText), "Plan %lu/%lu, X skips\n", (unsigned long) next, (unsigned long) count);
+    }
+
+    bodyTaken(planned.body);
 }
 
-bool ExecutePlan::wrapNextBody(uint8_t *body) {
-    *body = SOLAR_INVALID;
+bool ExecutePlan::wrapNextBody(planned_body_t *planned) {
+    *planned = planned_body_t();
 
     const bool opened = observationPlan.begin();
 
@@ -111,19 +119,19 @@ bool ExecutePlan::wrapNextBody(uint8_t *body) {
     }
 
     count = observationPlan.count();
-    planned_body_t planned;
 
     while (next < count) {
-        const bool read = observationPlan.get(next, &planned);
+        const bool read = observationPlan.get(next, planned);
         next++;
 
         if (read) {
-            *body = planned.body;
             return true;
         }
 
         LOG_ERROR("ER0547", "Planned body %lu could not be read: skipped", (unsigned long) next);
     }
 
+    // After the last: a body that could not be read may have left something behind
+    *planned = planned_body_t();
     return true;
 }

@@ -171,7 +171,7 @@ protected:
     AltitudeInput altitudeInput;
 
     // A line above the body on every input, such as the place in a plan; empty for none
-    char stepText[32] = {};
+    char stepText[40] = {};
 
     // The next body: asked for here, after each sight saved or skipped
     virtual void askBody();
@@ -251,6 +251,9 @@ private:
     void start();
     void addBody();
 };
+
+// An azimuth in radians, in whole degrees, 0 to 359: 359.5 is 0, not 360
+double whole_azimuth(double azimuth);
 
 // Ortho > Plan > Show: the plan, its time and place above, then each body with its altitude and azimuth in whole
 // degrees; ; and . turn the page
@@ -450,9 +453,10 @@ private:
 /*
  * Ortho > Plan > Execute: the sights of the plan, its bodies in their order. Observations in the list are offered
  * for deletion first, 1 yes, 0 no. The device time is set to the plan's, if it has one, for the first time asked.
- * Then for each body the limb for the Sun and the Moon, the time and the altitude, the body named on each; X skips
- * the body. Each sight is saved as it is taken, so Esc ends with the ones taken kept. After the last body,
- * Calculate runs
+ * Then for each body the limb for the Sun and the Moon, the time and the altitude, the body named on each, under its
+ * place in the plan and, if the plan has its situation, the altitude and azimuth planned, so that the origin need
+ * not be set; X skips the body. Each sight is saved as it is taken, so Esc ends with the ones taken kept. After the
+ * last body, Calculate runs
  */
 class ExecutePlan : public ObservationWizard {
 public:
@@ -478,8 +482,9 @@ private:
     // The plan's time set, and the first body
     void begin();
 
-    // Whether a body was found from next on; next then follows it. Bodies that cannot be read are stepped over
-    bool wrapNextBody(uint8_t *body);
+    // False if the plan could not be opened. The next body that can be read, from next on, and next then follows it;
+    // SOLAR_INVALID after the last. Bodies that cannot be read are stepped over
+    bool wrapNextBody(planned_body_t *planned);
 };
 
 

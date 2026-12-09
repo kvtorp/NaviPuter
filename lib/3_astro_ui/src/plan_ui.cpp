@@ -16,8 +16,7 @@ static FindWaypoint planWaypointFinder("Waypoint", FIND_CHOOSE);
 static const char *const SITUATION_CHOICES[] = { "Now, at the origin", "Another time, place", "Neither: bodies only" };
 static const char *const PLACE_CHOICES[] = { "Origin", "Destination", "Fix", "A waypoint" };
 
-// An azimuth in whole degrees, 0 to 359: 359.5 is 0, not 360
-static double whole_azimuth(const double azimuth) {
+double whole_azimuth(const double azimuth) {
     return fmod(round(rad2deg(azimuth)), 360.0);
 }
 
