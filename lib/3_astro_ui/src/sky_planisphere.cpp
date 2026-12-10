@@ -60,8 +60,9 @@ static sky_frame_t frame;
 /*
  * The zoom: a slice of the sky filling the display. Eight slices of 90 degrees of azimuth, from the zenith to the
  * horizon, centred on north, north-east, east and on around, each overlapping its neighbours by half; and a ninth,
- * the cap within the 45 degree circle. North stays up, as in the whole view. q shows the slice the marked body is
- * most central in, and follows the mark; q again, the whole sky
+ * the cap within the 45 degree circle. North stays up, as in the whole view: held against the night sky, a display
+ * that turned with the zoom or the mark would disorient the navigator. q shows the slice the marked body is most
+ * central in, and follows the mark; q again, the whole sky
  */
 static constexpr uint8_t SLICE_CAP = 8;
 static constexpr int32_t NAME_STRIP = 22;           // Pixels at the right kept for the marked body's name
