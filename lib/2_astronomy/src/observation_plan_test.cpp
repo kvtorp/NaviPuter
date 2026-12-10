@@ -101,7 +101,8 @@ static void wrap_test_plan(self_test_t *test) {
     // A header damaged for good: not sound read again either, the plan is deleted
     const int damaged = open(working_path(OBSERVATION_PLAN), O_RDWR);
     const uint8_t garbage[4] = { 0xA5, 0x5A, 0xA5, 0x5A };
-    const bool planted = damaged >= 0 && pwrite(damaged, garbage, sizeof(garbage), 4) == (ssize_t) sizeof(garbage);
+    const bool planted = damaged >= 0 && lseek(damaged, 4, SEEK_SET) == 4 &&
+                         write(damaged, garbage, sizeof(garbage)) == (ssize_t) sizeof(garbage);
 
     if (damaged >= 0) {
         close(damaged);
