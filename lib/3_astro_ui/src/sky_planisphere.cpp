@@ -57,6 +57,72 @@ typedef struct sky_frame_t {
 
 static sky_frame_t frame;
 
+/*
+ * The zoom: a slice of the sky filling the display. Eight slices of 90 degrees of azimuth, from the zenith to the
+ * horizon, centred on north, north-east, east and on around, each overlapping its neighbours by half; and a ninth,
+ * the cap within the 45 degree circle. North stays up, as in the whole view. q shows the slice the marked body is
+ * most central in, and follows the mark; q again, the whole sky
+ */
+static constexpr uint8_t SLICE_CAP = 8;
+static constexpr int32_t NAME_STRIP = 22;           // Pixels at the right kept for the marked body's name
+static constexpr double SLICE_MARGIN = 0.04;        // Of the slice's size, around it
+static const char *const SLICE_NAMES[] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW", "high" };
+static bool zoomed = false;
+
+// The slice of a body: the cap above 45 degrees, else the one whose centre is nearest its azimuth
+static uint8_t slice_of(const planned_body_t &body) {
+    if (rad2deg(body.altitude) >= 45) {
+        return SLICE_CAP;
+    }
+
+    return (uint8_t) ((uint32_t) lround(rad2deg(body.azimuth) / 45) % 8);
+}
+
+// The whole sky: the horizon the full height, centred
+static void frame_whole(const int32_t width, const int32_t height) {
+    frame.radiusDown = (height - 1) / 2.0;
+    frame.radiusAcross = frame.radiusDown * PIXEL_ASPECT;
+    frame.centreX = width / 2;
+    frame.centreY = (height - 1) / 2;
+}
+
+/*
+ * A slice scaled to fill the display left of the name, centred. Its extent in units of the horizon's radius, x to the
+ * right and y down as drawn: a slice the centre and its arc of the horizon, the cap a circle of half the radius
+ */
+static void frame_slice(const uint8_t slice, const int32_t width, const int32_t height) {
+    double left = 0;
+    double right = 0;
+    double top = 0;
+    double bottom = 0;
+
+    if (slice == SLICE_CAP) {
+        left = top = -0.5;
+        right = bottom = 0.5;
+    }
+
+    for (int step = -9; step <= 9 && slice != SLICE_CAP; step++) {
+        const double azimuth = deg2rad(slice * 45.0 + step * 5.0);
+        const double x = -sin(azimuth);
+        const double y = -cos(azimuth);
+        left = x < left ? x : left;
+        right = x > right ? x : right;
+        top = y < top ? y : top;
+        bottom = y > bottom ? y : bottom;
+    }
+
+    const double across = (right - left) * (1 + 2 * SLICE_MARGIN);
+    const double down = (bottom - top) * (1 + 2 * SLICE_MARGIN);
+    const double room = width - NAME_STRIP;
+    const double byHeight = (height - 1) / down;
+    const double byWidth = room / (across * PIXEL_ASPECT);
+
+    frame.radiusDown = byHeight < byWidth ? byHeight : byWidth;
+    frame.radiusAcross = frame.radiusDown * PIXEL_ASPECT;
+    frame.centreX = (int32_t) lround(room / 2 - (left + right) / 2 * frame.radiusAcross);
+    frame.centreY = (int32_t) lround((height - 1) / 2.0 - (top + bottom) / 2 * frame.radiusDown);
+}
+
 // The radius of an altitude, as a part of the horizon's: the zenith 0, the horizon 1
 static double radius_of(const double altitudeDegrees) {
     return (90 - altitudeDegrees) / 90;
@@ -199,7 +265,9 @@ static void draw_name(const char *name, const uint16_t colour) {
     nameSprite.setTextDatum(tooLong ? textdatum_t::middle_left : textdatum_t::middle_center);
     nameSprite.drawString(name, tooLong ? (NAME_WIDTH - room) / 2 : NAME_WIDTH / 2, NAME_HEIGHT / 2);
 
-    const int32_t left = frame.centreX + (int32_t) lround(frame.radiusAcross) + 1;
+    // Right of the circle; zoomed, in the strip kept at the right
+    const int32_t left = zoomed ? screen.canvas->width() - NAME_STRIP
+                                : frame.centreX + (int32_t) lround(frame.radiusAcross) + 1;
     nameSprite.pushRotateZoom(screen.canvas, (left + screen.canvas->width()) / 2.0f, (height - 1) / 2.0f, 90, 1.0f,
                               1.0f);
 }
@@ -383,12 +451,8 @@ void SkyPlanisphere::enter() {
     }
 
     screen.clearFullScreen();
-    const int32_t width = screen.canvas->width();
-    const int32_t height = screen.canvas->height();
-    frame.radiusDown = (height - 1) / 2.0;
-    frame.radiusAcross = frame.radiusDown * PIXEL_ASPECT;
-    frame.centreX = width / 2;
-    frame.centreY = (height - 1) / 2;
+    zoomed = false;
+    frame_whole(screen.canvas->width(), screen.canvas->height());
 
     draw_frame();
     draw_asterisms(situation);
@@ -407,17 +471,27 @@ void SkyPlanisphere::enter() {
 }
 
 void SkyPlanisphere::draw() {
+    // Executing, the marked entry's body; it is above the horizon, or it would not be marked
+    const uint32_t shown = executing ? sky_index_of(entryBody[markedEntry], count) : marked;
+    const bool sliced = zoomed && shown < count;
+    const uint8_t slice = sliced ? slice_of(skyBodies[shown]) : 0;
+
+    // Zoomed, the slice of the marked body, so that the mark is always in view
+    if (sliced) {
+        frame_slice(slice, screen.canvas->width(), screen.canvas->height());
+    } else {
+        frame_whole(screen.canvas->width(), screen.canvas->height());
+    }
+
     screen.clearFullScreen();
     draw_frame();
     draw_asterisms(situation);
-    screen.printf("%02lu:%02lu\n", (unsigned long) situation.time.hour, (unsigned long) situation.time.minute);
+    screen.printf("%02lu:%02lu%s%s\n", (unsigned long) situation.time.hour, (unsigned long) situation.time.minute,
+                  sliced ? " " : "", sliced ? SLICE_NAMES[slice] : "");
 
     for (uint32_t n = 0; n < count; n++) {
         draw_body(skyBodies[n]);
     }
-
-    // Executing, the marked entry's body; it is above the horizon, or it would not be marked
-    const uint32_t shown = executing ? sky_index_of(entryBody[markedEntry], count) : marked;
 
     if (shown < count) {
         const planned_body_t &body = skyBodies[shown];
@@ -440,6 +514,14 @@ void SkyPlanisphere::draw() {
 // The arrow keys, unshifted: ; up and , left back, . down and / right on, around at the ends
 bool SkyPlanisphere::notifyCharacter(const char c) {
     const int32_t step = c == ';' || c == ',' ? -1 : c == '.' || c == '/' ? 1 : 0;
+
+    // q zooms to the marked body's slice, and back to the whole sky
+    if (c == 'q' || c == 'Q') {
+        zoomed = !zoomed;
+        LOG_STATUS("Planisphere: %s", zoomed ? "a slice" : "the whole sky");
+        draw();
+        return false;
+    }
 
     // Executing, X skips the marked body
     if (executing && (c == 'x' || c == 'X')) {

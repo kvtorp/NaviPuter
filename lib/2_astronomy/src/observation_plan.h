@@ -113,8 +113,9 @@ bool make_sky_orientation(const plan_situation_t &situation, sky_orientation_t *
 void sky_direction(const sky_orientation_t &frame, float rightAscension, float declination, float *altitude, float *azimuth);
 
 /*
- * The asterisms (asterisms_data.h, from assets/asterisms.json) as seen from the situation: each line between its two
- * stars cut into pieces of at most ASTERISM_PIECE along the great circle, and every piece with both ends above the
+ * The asterisms (asterisms_data.h, from NaviFication/decisions/asterisms.toml) as seen from the situation: each line
+ * between its two stars cut into pieces of at most ASTERISM_PIECE along the great circle, and every piece with both
+ * ends above the
  * horizon given to piece, by the altitude and azimuth of its ends, radians. A line that crosses the horizon stops
  * short of it, by at most a piece. Nothing without the situation
  */
