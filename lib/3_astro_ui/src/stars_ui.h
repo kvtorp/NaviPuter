@@ -478,6 +478,9 @@ private:
  */
 void describe_fix(const fix_result_t &fix, char *text, size_t size);
 
+// The warning of a fix with the Moon off the stars (MOON_OFF)
+void describe_moon(const fix_result_t &fix, char *text, size_t size);
+
 // The text of the run: a running fix with its time, course, speed and run, or a stationary one. Shown by Plot after
 // the fix, so that a running fix is never silent
 void describe_run(const fix_result_t &fix, char *text, size_t size);
@@ -489,7 +492,8 @@ class CalculateIntercepts : public CalculationBase {
 public:
     CalculateIntercepts() : CalculationBase("Calculate") { }
 
-    // Only the result with a fix returns here: its run is shown next, as Plot shows it, and from that the menu
+    // Only the result with a fix returns here: the warning of the Moon off the stars, if it is, then the run, as Plot
+    // shows it, and from that the menu
     void resume() override;
 
 protected:
@@ -499,6 +503,7 @@ private:
     fix_result_t result;
     char resultMessage[128] = {};
     bool fixFound = false;    // The calculation gave a position, kept as FIX
+    bool moonToShow = false;  // The warning of the Moon is still to be shown
 
     // Runs the calculation; leaves the outcome in resultMessage and fixFound
     void wrapCalculate();

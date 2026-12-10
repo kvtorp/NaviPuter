@@ -447,6 +447,77 @@ static void test_entered_fixes(self_test_t *test) {
     }
 }
 
+/*
+ * Sights taken by a wrong watch or calendar: each altitude as read at the true time, entered with the watch's. The
+ * stars agree all the same, and the Moon alone gives it away (MOON_OFF). The full Moon in the east of evening twilight
+ */
+typedef struct watch_scenario_t {
+    const char *name;
+    uint8_t day;            // Of December 2026, as entered; the sights are taken on the 23rd
+    uint8_t hour;           // As entered; the sights are taken in the 18th
+    double moonError;       // Degrees, of the second of two Moon sights
+    bool off;               // The Moon expected found off
+} watch_scenario_t;
+
+static bool add_watch_sight(const char *name, const uint8_t minute, const watch_scenario_t &scenario,
+                            const double error) {
+    const uint8_t body = body_named(name);
+    const reference_time_t taken = { 2026, 12, 23, 18, minute, 0 };
+    const reference_time_t entered = { 2026, 12, scenario.day, scenario.hour, minute, 0 };
+    const position_coords observer = position_at_lat_lon(50, -20);
+    horizon_position_t position;
+
+    if (body == STAR_INVALID || !horizon_position(body, test_timepoint(taken), observer.location, &position)) {
+        LOG_ERROR("ER1026", "Self test: no sight of %s could be made", name);
+        return false;
+    }
+
+    testObservation = observation_t();
+    step0_set_measurements(&testObservation, body, test_timepoint(entered), position.sextantAltitude + error * DEG_TO_RAD,
+                           LIMB_CENTER, 0, HEIGHT_OF_EYE);
+
+    for (int i = 0; i < reduce_sight.length && testObservation.state != observation_t::ERROR; i++) {
+        reduce_sight.bullets[i](&testObservation);
+    }
+
+    return testObservation.state == observation_t::COMPLETE && observationList.addObservation(&testObservation);
+}
+
+static void test_watch(self_test_t *test) {
+    const watch_scenario_t SCENARIOS[] = {
+        { "Watch right", 23, 18, 0, false },
+        { "Watch right, one Moon sight of two bad", 23, 18, 1, false },
+        { "Watch an hour fast", 23, 19, 0, true },
+        { "Watch an hour slow", 23, 17, 0, true },
+        { "Calendar a day fast", 24, 18, 0, true },
+    };
+    const char *const STARS[] = { "Polaris", "Capella", "Hamal", "Diphda", "Altair", "Kochab" };
+
+    for (const watch_scenario_t &scenario : SCENARIOS) {
+        char name[128];
+        bool added = clear_working_files() && add_watch_sight("Moon", 10, scenario, 0);
+        uint8_t minute = 12;
+
+        for (const char *star : STARS) {
+            added = added && add_watch_sight(star, minute, scenario, 0);
+            minute += 2;
+        }
+
+        added = added && add_watch_sight("Moon", 30, scenario, scenario.moonError);
+        snprintf(name, sizeof(name), "%s: sights entered", scenario.name);
+
+        if (!check_true(test, name, added)) {
+            return;
+        }
+
+        fix_result_t result;
+        const bool calculated = calculate_fix(DEFAULT_SHAPE_RATIO_THRESHOLD, 0, 0, &result);
+        snprintf(name, sizeof(name), "%s: the Moon %s", scenario.name, scenario.off ? "found off" : "not found off");
+        check_true(test, name, calculated && result.outcome == fix_result_t::CONVERGED &&
+                               (result.shape == fix_result_t::MOON_OFF) == scenario.off);
+    }
+}
+
 void test_fixes(self_test_t *test) {
     const bool switched = use_self_test_files(true);
 
@@ -457,6 +528,7 @@ void test_fixes(self_test_t *test) {
     test_note(test, "working files in %s; the navigator's are not touched", SELF_TEST_FOLDER);
     wrap_test_fixes(test);
     test_entered_fixes(test);
+    test_watch(test);
 
     use_self_test_files(false);
 }

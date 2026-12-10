@@ -17,10 +17,18 @@ void CalculateIntercepts::enter() {
         return;
     }
 
+    moonToShow = result.shape == fix_result_t::MOON_OFF;
     screen.message.show(this, resultMessage, result.position);
 }
 
 void CalculateIntercepts::resume() {
+    if (moonToShow) {
+        moonToShow = false;
+        describe_moon(result, resultMessage, sizeof(resultMessage));
+        screen.message.show(this, resultMessage);
+        return;
+    }
+
     describe_run(result, resultMessage, sizeof(resultMessage));
     screen.message.show(parent, resultMessage);
 }

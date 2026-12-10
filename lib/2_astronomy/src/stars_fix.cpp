@@ -48,6 +48,18 @@ static constexpr uint32_t MIN_POINTS_FOR_SHAPE = 15;
 // A guess, to be revised once careful sights show what can be achieved
 static constexpr double LEGENDARY_RADIUS = 10.0; // nm
 static constexpr uint32_t LEGENDARY_MIN_SIGHTS = 6;
+
+/*
+ * The Moon against the stars. The watch fast or slow, the stars agree as well as ever, on a position wrong in
+ * longitude; only the Moon, moving among them by half a degree an hour, shows it. A bad Moon sight looks the same, so
+ * the navigator is asked, never corrected. Off: by more than the floor, and than so many times the scatter of the stars
+ */
+static constexpr uint32_t MOON_MIN_STARS = 4;
+static constexpr double MOON_OFF_FLOOR = 5.0; // nm. A watch some 10 to 15 minutes off, with the Moon well placed
+static constexpr double MOON_OFF_SCATTER = 3.0;
+// Of the stars' azimuths: the normal equations' determinant over the square of the count, 1/4 when spread all round
+static constexpr double MOON_MIN_SPREAD = 0.02;
+
 // A CEP50 below this is all intercepts in one point, only seen with synthetic sights
 static constexpr double ZERO_CEP = 1e-6; // nm
 
@@ -836,6 +848,114 @@ static void measure_spread(const Vector3D &position, fix_result_t *result) {
     result->shapeRatio = result->cep50 < ZERO_CEP ? 0 : result->cep75 / result->cep50;
 }
 
+// The residual of a sight reduced at the position, nm: positive if the position is too far from the body
+static double residual_at(const observation_t &observation, const Vector3D &position) {
+    // Against the circle of position at the time of the fix
+    const Vector3D &advanced = observation.step8.groundLocation;
+    const double computed_zenith_angle = atan2(norm(cross(position, advanced)), dot(position, advanced));
+
+    return (computed_zenith_angle - observation.step7.zenithAngle) / RADIANS_PER_NM;
+}
+
+// A sight against the fix: its residual, and the direction to its body, north and east
+typedef struct bearing_residual_t {
+    double residual;        // nm
+    double north;
+    double east;
+} bearing_residual_t;
+
+// Reduced in a copy: the sight keeps its state and reduction
+static bool reduce_copy(const sight_t &sight, const Vector3D &position, bearing_residual_t *line) {
+    countingObservation = sight.observation;
+    countingObservation.state = observation_t::COMPLETE;
+    const bool reduced = reduce_for_fix(&countingObservation, position);
+
+    if (!reduced) {
+        LOG_ERROR("ER0468", "Observation %lu could not be reduced to hold the Moon against the stars",
+                  (unsigned long) (sight.number + 1));
+        return false;
+    }
+
+    const double azimuth = countingObservation.step1.almanac.step0.trueAzimuth;
+    *line = { residual_at(countingObservation, position), cos(azimuth), sin(azimuth) };
+
+    return true;
+}
+
+/*
+ * Holds the Moon against the fix of the stars alone: the Moon may have been averaged into the estimate, so the least
+ * squares fix of the stars' lines is taken, close to it, and the Moon's residual from there. MOON_OFF if every Moon
+ * sight is off: of several with one off, that sight is bad, and the time is not
+ */
+static void judge_moon(const Vector3D &estimate, fix_result_t *result) {
+    if (result->outcome != fix_result_t::CONVERGED) {
+        return;
+    }
+
+    bearing_residual_t line;
+    uint32_t stars = 0;
+    uint32_t moons = 0;
+    double nn = 0, ne = 0, ee = 0, nr = 0, er = 0, rr = 0;
+
+    for (uint32_t s = 0; s < sightCount; s++) {
+        const observation_t &observation = sights[s].observation;
+        moons += observation.step0.body == SOLAR_MOON ? 1 : 0;
+
+        if (!IS_STAR(observation.step0.body) || observation.state != observation_t::COMPLETE) {
+            continue;
+        }
+
+        if (!reduce_copy(sights[s], estimate, &line)) {
+            return;
+        }
+
+        stars++;
+        nn += line.north * line.north;
+        ne += line.north * line.east;
+        ee += line.east * line.east;
+        nr += line.north * line.residual;
+        er += line.east * line.residual;
+        rr += line.residual * line.residual;
+    }
+
+    const double determinant = nn * ee - ne * ne;
+
+    if (moons == 0 || stars < MOON_MIN_STARS || determinant < MOON_MIN_SPREAD * stars * stars) {
+        return;
+    }
+
+    const double north = (ee * nr - ne * er) / determinant;
+    const double east = (nn * er - ne * nr) / determinant;
+    const double scatter = sqrt(std::max(0.0, rr - north * nr - east * er) / (stars - 2));
+    double nearest = INFINITY;
+
+    for (uint32_t s = 0; s < sightCount; s++) {
+        if (sights[s].observation.step0.body != SOLAR_MOON) {
+            continue;
+        }
+
+        if (!reduce_copy(sights[s], estimate, &line)) {
+            return;
+        }
+
+        const double off = line.residual - north * line.north - east * line.east;
+        nearest = fabs(off) < fabs(nearest) ? off : nearest;
+    }
+
+    const double limit = std::max(MOON_OFF_FLOOR, MOON_OFF_SCATTER * scatter);
+    LOG_STATUS("The Moon, nearest of %lu sights: %+.2f nm off the fix of %lu stars, scatter %.2f nm, limit %.2f nm",
+               (unsigned long) moons, nearest, (unsigned long) stars, scatter, limit);
+
+    if (fabs(nearest) <= limit) {
+        return;
+    }
+
+    LOG_STATUS("The stars agree and the Moon does not: the time or the date may be wrong, or the Moon sights");
+    result->shape = fix_result_t::MOON_OFF;
+    result->moonOff = nearest;
+    result->legendary = false;
+}
+
 // The shape verdict and legendary, of a converged fix only
 static void judge_fix(const double shapeRatioThreshold, fix_result_t *result) {
     if (result->outcome != fix_result_t::CONVERGED) {
@@ -852,7 +972,7 @@ static void judge_fix(const double shapeRatioThreshold, fix_result_t *result) {
 }
 
 static void log_quality(const double shapeRatioThreshold, const fix_result_t &result) {
-    static const char *const shapes[] = { "not judged", "too few to judge", "consistent", "heavy tail" };
+    static const char *const shapes[] = { "not judged", "too few to judge", "consistent", "heavy tail", "the Moon off" };
 
     LOG_STATUS("Fix quality: CEP50 %.3f nm, CEP75 %.3f nm over %lu pool intercepts, ratio %.3f against %.2f, %s%s; "
                "%lu of %lu sights used", result.cep50, result.cep75, (unsigned long) result.poolCount,
@@ -927,6 +1047,7 @@ static bool wrap_calculate_fix(const double shapeRatioThreshold, fix_result_t *r
 
     measure_spread(estimate, result);
     judge_fix(shapeRatioThreshold, result);
+    judge_moon(estimate, result);
     log_quality(shapeRatioThreshold, *result);
 
     const bool sightsSaved = save_sights();
@@ -995,17 +1116,13 @@ static result_observation_t describe_observation(const uint32_t number, observat
     const almanac_t &almanac = observation->step1.almanac;
     const Vector3D &ofDate = almanac.step10.directionOfDate;
     const Vector3D &ground = almanac.step11.groundLocation;
-    // Against the circle of position at the time of the fix
-    const Vector3D &advanced = observation->step8.groundLocation;
-    const double computed_zenith_angle =
-        atan2(norm(cross(result.position.location, advanced)), dot(result.position.location, advanced));
 
     entry.observedAltitude = observation->step6.geocentricAltitude;
     entry.azimuth = almanac.step0.trueAzimuth;
     entry.rightAscension = wrap_angle(atan2(ofDate.y, ofDate.x));
     entry.declination = atan2(ofDate.z, sqrt(ofDate.x * ofDate.x + ofDate.y * ofDate.y));
     entry.greenwichHourAngle = wrap_angle(-atan2(ground.y, ground.x));
-    entry.residual = (computed_zenith_angle - observation->step7.zenithAngle) / RADIANS_PER_NM;
+    entry.residual = residual_at(*observation, result.position.location);
 
     LOG_STATUS("Observation %lu, %s, %s: azimuth %.1f, sight %.4f, geocentric altitude %.4f, residual %+.2f nm",
                (unsigned long) (number + 1), name, verdict, rad2deg(entry.azimuth), rad2deg(entry.rawSight),

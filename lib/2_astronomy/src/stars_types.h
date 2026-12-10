@@ -264,8 +264,9 @@ typedef struct observation_magazine_t {
 typedef struct fix_result_t {
     // RUN_TOO_LONG: the run from the earliest sight to the latest is beyond FIX_MAX_RUN, no fix is calculated
     enum { NO_FIX, CONVERGED, DIVERGED, RUN_TOO_LONG } outcome = NO_FIX;
-    // Of a converged fix only. CONSISTENT and HEAVY_TAIL compare CEP75 / CEP50 with the shape ratio threshold
-    enum { NOT_JUDGED, TOO_FEW_TO_JUDGE, CONSISTENT, HEAVY_TAIL } shape = NOT_JUDGED;
+    // Of a converged fix only. CONSISTENT and HEAVY_TAIL compare CEP75 / CEP50 with the shape ratio threshold.
+    // MOON_OFF overrides them: the stars agree and the Moon alone does not, as with a wrong time or date
+    enum { NOT_JUDGED, TOO_FEW_TO_JUDGE, CONSISTENT, HEAVY_TAIL, MOON_OFF } shape = NOT_JUDGED;
     bool legendary = false;         // Consistent, tight, and from enough sights: a job done thoroughly and well
     uint32_t sightCount = 0;        // Complete observations taken into the calculation
     uint32_t inaccurateCount = 0;   // Of those, the ones in no pool intercept, now marked INACCURATE
@@ -283,6 +284,9 @@ typedef struct fix_result_t {
     double shapeRatioThreshold = 0; // The setting the shape was judged with
     position_coords position;       // Geodetic latitude and longitude, and the location; zero location without a fix
     bool logged = false;            // Written to the result log
+    // Of MOON_OFF: nm, how far the Moon is off the fix of the stars, positive toward it; of several Moon sights the
+    // nearest. Not in the result log
+    double moonOff = 0;
     // A running fix: the observer sailed a course at a speed while the sights were taken. Speed 0: a stationary fix.
     // The fix is for the time of the latest sight
     double runCourse = 0;           // Degrees, true
