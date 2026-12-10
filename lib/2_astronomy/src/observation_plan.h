@@ -95,6 +95,35 @@ typedef void (*sky_body_kept)(const planned_body_t &body, void *context);
 uint32_t list_bodies_above_horizon(const plan_situation_t &situation, double heightOfEye, planned_body_t *bodies,
                                    uint32_t capacity, sky_body_kept kept = nullptr, void *context = nullptr);
 
+/*
+ * A direction among the stars as seen from the situation's position at its time: right ascension and declination in
+ * degrees, J2000, to the geometric altitude and the azimuth in radians. For a background, such as the asterisms: in
+ * floats, without precession, refraction or dip, each well under a degree. The frame is made once for many directions
+ */
+typedef struct sky_orientation_t {
+    float sinLatitude;
+    float cosLatitude;
+    float sinSidereal;          // Of the local mean sidereal time, the meridian's right ascension
+    float cosSidereal;
+} sky_orientation_t;
+
+// False without the situation
+bool make_sky_orientation(const plan_situation_t &situation, sky_orientation_t *frame);
+
+void sky_direction(const sky_orientation_t &frame, float rightAscension, float declination, float *altitude, float *azimuth);
+
+/*
+ * The asterisms (asterisms_data.h, from assets/asterisms.json) as seen from the situation: each line between its two
+ * stars cut into pieces of at most ASTERISM_PIECE along the great circle, and every piece with both ends above the
+ * horizon given to piece, by the altitude and azimuth of its ends, radians. A line that crosses the horizon stops
+ * short of it, by at most a piece. Nothing without the situation
+ */
+constexpr float ASTERISM_PIECE = 3.0f;      // Degrees
+
+typedef void (*sky_piece_t)(float altitude1, float azimuth1, float altitude2, float azimuth2, void *context);
+
+void trace_asterisms(const plan_situation_t &situation, sky_piece_t piece, void *context);
+
 extern ObservationPlan observationPlan;
 
 #endif //NAVIPUTER_OBSERVATION_PLAN_H

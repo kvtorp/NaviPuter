@@ -18,6 +18,9 @@ uint32_t julian_day_number(uint32_t year, uint32_t month, uint32_t day);
 // The date at whose noon a Julian day number begins
 void calendar_date_of(uint32_t julianDayNumber, uint32_t *year, uint32_t *month, uint32_t *day);
 
+// The Julian day and its fraction of a time, set in it, as the almanac takes them
+void compute_julian_date(timepoint_t *timepoint);
+
 /*
  * The time of day given for a time after last: on last's date, or on the next date where it is more than twelve hours
  * before last's time of day, as when sights go on past midnight UTC. nextDay says which

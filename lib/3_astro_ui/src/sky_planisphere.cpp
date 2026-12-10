@@ -34,6 +34,7 @@ static constexpr uint16_t SKY_WAITING_COLOUR = 0x5D7F;  // Executing: planned, t
 static constexpr uint16_t SKY_TAKEN_COLOUR = TFT_GREEN;
 static constexpr uint16_t SKY_SKIPPED_COLOUR = TFT_RED;
 static constexpr uint16_t SKY_EXECUTING_MARK_COLOUR = TFT_WHITE;
+static constexpr uint16_t SKY_ASTERISM_COLOUR = 0x39E7;   // A dim grey, darker than the circles: a background
 static constexpr double SKY_LOW_ALTITUDE = 5;           // Degrees
 static constexpr double SKY_MIDDLE_ALTITUDE = 45;
 static constexpr int32_t SKY_MARK = 2;                  // Pixels from the centre of a mark to its edge
@@ -100,6 +101,30 @@ static void body_point(const planned_body_t &body, int32_t *x, int32_t *y) {
     const double r = radius_of(rad2deg(body.altitude));
     *x = frame.centreX - (int32_t) lround(r * frame.radiusAcross * sin(body.azimuth));
     *y = frame.centreY - (int32_t) lround(r * frame.radiusDown * cos(body.azimuth));
+}
+
+// The same in floats, for the background: radians in
+static void sky_point(const float altitude, const float azimuth, int32_t *x, int32_t *y) {
+    const float r = (float) M_PI_2 - altitude;
+    const float scale = r / (float) M_PI_2;
+    *x = frame.centreX - (int32_t) lroundf(scale * (float) frame.radiusAcross * sinf(azimuth));
+    *y = frame.centreY - (int32_t) lroundf(scale * (float) frame.radiusDown * cosf(azimuth));
+}
+
+static void draw_asterism_piece(const float altitude1, const float azimuth1, const float altitude2,
+                                const float azimuth2, void *context) {
+    int32_t x1 = 0;
+    int32_t y1 = 0;
+    int32_t x2 = 0;
+    int32_t y2 = 0;
+    sky_point(altitude1, azimuth1, &x1, &y1);
+    sky_point(altitude2, azimuth2, &x2, &y2);
+    screen.canvas->drawLine(x1, y1, x2, y2, SKY_ASTERISM_COLOUR);
+}
+
+// The asterisms, dim, under the bodies: what the eye finds in the sky, to find the bodies by
+static void draw_asterisms(const plan_situation_t &situation) {
+    trace_asterisms(situation, draw_asterism_piece, nullptr);
 }
 
 // Executing, by its entries: blue while one waits, green once taken, red if every one was skipped
@@ -366,6 +391,7 @@ void SkyPlanisphere::enter() {
     frame.centreY = (height - 1) / 2;
 
     draw_frame();
+    draw_asterisms(situation);
     screen.printf("%02lu:%02lu\n", (unsigned long) situation.time.hour, (unsigned long) situation.time.minute);
     screen.updateFullScreen();
 
@@ -383,6 +409,7 @@ void SkyPlanisphere::enter() {
 void SkyPlanisphere::draw() {
     screen.clearFullScreen();
     draw_frame();
+    draw_asterisms(situation);
     screen.printf("%02lu:%02lu\n", (unsigned long) situation.time.hour, (unsigned long) situation.time.minute);
 
     for (uint32_t n = 0; n < count; n++) {

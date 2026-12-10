@@ -148,8 +148,53 @@ static void test_sky(self_test_t *test) {
                list_bodies_above_horizon(off_mauritius(), 0, skyBodies, 3) == (count < 3 ? count : 3));
 }
 
+// Canopus, J2000 (Hipparcos), for the background's directions
+static constexpr float CANOPUS_RA_J2000 = 95.98796f;
+static constexpr float CANOPUS_DEC_J2000 = -52.69566f;
+
+// Within half a degree: thirty years of precession, a little refraction and the floats
+static constexpr double BACKGROUND_TOLERANCE = 0.6;
+
+static void count_piece(float altitude1, float azimuth1, float altitude2, float azimuth2, void *context) {
+    uint32_t *counts = (uint32_t *) context;
+    counts[0]++;
+    counts[1] += altitude1 >= 0 && altitude2 >= 0 && azimuth1 >= 0 && azimuth1 < 2 * M_PI ? 0 : 1;
+}
+
+/*
+ * The background: Canopus's catalogue direction off Mauritius where Skyfield sees it, within what the background
+ * leaves out; the asterisms traced in pieces, every one above the horizon; none without a time and place
+ */
+static void test_background(self_test_t *test) {
+    sky_orientation_t frame;
+    float altitude = 0;
+    float azimuth = 0;
+    const bool made = make_sky_orientation(off_mauritius(), &frame);
+
+    if (made) {
+        sky_direction(frame, CANOPUS_RA_J2000, CANOPUS_DEC_J2000, &altitude, &azimuth);
+    }
+
+    check_true(test, "background: a frame for a time and place", made);
+    check_near(test, "background: Canopus's altitude, geometric", rad2deg(altitude), CANOPUS_ALTITUDE,
+               BACKGROUND_TOLERANCE, " degrees");
+    check_near(test, "background: Canopus's azimuth", rad2deg(azimuth), CANOPUS_AZIMUTH, BACKGROUND_TOLERANCE,
+               " degrees");
+
+    uint32_t counts[2] = {};
+    trace_asterisms(off_mauritius(), count_piece, counts);
+    check_true(test, "background: the asterisms traced in pieces, all above the horizon", counts[0] > 0 &&
+               counts[1] == 0);
+
+    uint32_t none[2] = {};
+    trace_asterisms(plan_situation_t(), count_piece, none);
+    check_true(test, "background: none without a time and place", none[0] == 0 && !make_sky_orientation(plan_situation_t(),
+               &frame));
+}
+
 void test_observation_plan(self_test_t *test) {
     test_sky(test);
+    test_background(test);
 
     const bool switched = use_self_test_files(true);
 
