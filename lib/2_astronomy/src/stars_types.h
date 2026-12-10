@@ -284,8 +284,8 @@ typedef struct fix_result_t {
     double shapeRatioThreshold = 0; // The setting the shape was judged with
     position_coords position;       // Geodetic latitude and longitude, and the location; zero location without a fix
     bool logged = false;            // Written to the result log
-    // Of MOON_OFF: nm, how far the Moon is off the fix of the stars, positive toward it; of several Moon sights the
-    // nearest. Not in the result log
+    // Of MOON_OFF: nm, how far the Moon is off the fix of the stars, positive toward it; of several Moon sights that
+    // agree their mean, of others the nearest. Not in the result log
     double moonOff = 0;
     // A running fix: the observer sailed a course at a speed while the sights were taken. Speed 0: a stationary fix.
     // The fix is for the time of the latest sight

@@ -52,11 +52,17 @@ static constexpr uint32_t LEGENDARY_MIN_SIGHTS = 6;
 /*
  * The Moon against the stars. The watch fast or slow, the stars agree as well as ever, on a position wrong in
  * longitude; only the Moon, moving among them by half a degree an hour, shows it. A bad Moon sight looks the same, so
- * the navigator is asked, never corrected. Off: by more than the floor, and than so many times the scatter of the stars
+ * the navigator is asked, never corrected.
+ *
+ * Off: by more than the floor, and than so many times what the scatter of the stars makes the Moon uncertain by. Moon
+ * sights that agree with each other, as ones that start and end a round do, are taken together: the more there are,
+ * the less they need to be off
  */
 static constexpr uint32_t MOON_MIN_STARS = 4;
 static constexpr double MOON_OFF_FLOOR = 5.0; // nm. A watch some 10 to 15 minutes off, with the Moon well placed
+static constexpr double MOON_OFF_LEAST_FLOOR = 2.5; // nm, however many agree: an error they share, such as of the limb, stays
 static constexpr double MOON_OFF_SCATTER = 3.0;
+static constexpr double MOON_AGREE = 0.5; // The spread of Moon sights that agree, at most this share of their mean
 // Of the stars' azimuths: the normal equations' determinant over the square of the count, 1/4 when spread all round
 static constexpr double MOON_MIN_SPREAD = 0.02;
 
@@ -884,8 +890,9 @@ static bool reduce_copy(const sight_t &sight, const Vector3D &position, bearing_
 
 /*
  * Holds the Moon against the fix of the stars alone: the Moon may have been averaged into the estimate, so the least
- * squares fix of the stars' lines is taken, close to it, and the Moon's residual from there. MOON_OFF if every Moon
- * sight is off: of several with one off, that sight is bad, and the time is not
+ * squares fix of the stars' lines is taken, close to it, and the Moon's residual from there. Moon sights that agree
+ * are judged by their mean, against a limit the lower the more they are. Of others every one must be off, the nearest
+ * too: with one off and one not, that sight is bad, and the time is not
  */
 static void judge_moon(const Vector3D &estimate, fix_result_t *result) {
     if (result->outcome != fix_result_t::CONVERGED) {
@@ -928,6 +935,9 @@ static void judge_moon(const Vector3D &estimate, fix_result_t *result) {
     const double east = (nn * er - ne * nr) / determinant;
     const double scatter = sqrt(std::max(0.0, rr - north * nr - east * er) / (stars - 2));
     double nearest = INFINITY;
+    double sum = 0;
+    double squares = 0;
+    double variance = 0;    // Of the fix of the stars along the Moon's line, the most of any sight, in sight variances
 
     for (uint32_t s = 0; s < sightCount; s++) {
         if (sights[s].observation.step0.body != SOLAR_MOON) {
@@ -940,19 +950,30 @@ static void judge_moon(const Vector3D &estimate, fix_result_t *result) {
 
         const double off = line.residual - north * line.north - east * line.east;
         nearest = fabs(off) < fabs(nearest) ? off : nearest;
+        sum += off;
+        squares += off * off;
+        variance = std::max(variance, (ee * line.north * line.north - 2 * ne * line.north * line.east +
+                                       nn * line.east * line.east) / determinant);
     }
 
-    const double limit = std::max(MOON_OFF_FLOOR, MOON_OFF_SCATTER * scatter);
-    LOG_STATUS("The Moon, nearest of %lu sights: %+.2f nm off the fix of %lu stars, scatter %.2f nm, limit %.2f nm",
-               (unsigned long) moons, nearest, (unsigned long) stars, scatter, limit);
+    const double mean = sum / moons;
+    const double spread = moons > 1 ? sqrt(std::max(0.0, squares - sum * mean) / (moons - 1)) : 0;
+    const bool agree = spread <= MOON_AGREE * fabs(mean);
+    const double off = agree ? mean : nearest;
+    const double together = agree ? moons : 1;
+    const double floor = std::max(MOON_OFF_FLOOR / sqrt(together), MOON_OFF_LEAST_FLOOR);
+    const double limit = std::max(floor, MOON_OFF_SCATTER * scatter * sqrt(1 / together + variance));
 
-    if (fabs(nearest) <= limit) {
+    LOG_STATUS("The Moon, %lu sights, %s: %+.2f nm off the fix of %lu stars, scatter %.2f nm, limit %.2f nm",
+               (unsigned long) moons, agree ? "together" : "the nearest", off, (unsigned long) stars, scatter, limit);
+
+    if (fabs(off) <= limit) {
         return;
     }
 
     LOG_STATUS("The stars agree and the Moon does not: the time or the date may be wrong, or the Moon sights");
     result->shape = fix_result_t::MOON_OFF;
-    result->moonOff = nearest;
+    result->moonOff = off;
     result->legendary = false;
 }
 

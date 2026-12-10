@@ -455,7 +455,9 @@ typedef struct watch_scenario_t {
     const char *name;
     uint8_t day;            // Of December 2026, as entered; the sights are taken on the 23rd
     uint8_t hour;           // As entered; the sights are taken in the 18th
-    double moonError;       // Degrees, of the second of two Moon sights
+    uint8_t minutes;        // The watch fast by so many more
+    bool twoMoons;          // The Moon first and last, or first only
+    double moonError;       // Degrees, of the second Moon sight
     bool off;               // The Moon expected found off
 } watch_scenario_t;
 
@@ -463,7 +465,7 @@ static bool add_watch_sight(const char *name, const uint8_t minute, const watch_
                             const double error) {
     const uint8_t body = body_named(name);
     const reference_time_t taken = { 2026, 12, 23, 18, minute, 0 };
-    const reference_time_t entered = { 2026, 12, scenario.day, scenario.hour, minute, 0 };
+    const reference_time_t entered = { 2026, 12, scenario.day, scenario.hour, (uint8_t) (minute + scenario.minutes), 0 };
     const position_coords observer = position_at_lat_lon(50, -20);
     horizon_position_t position;
 
@@ -485,11 +487,14 @@ static bool add_watch_sight(const char *name, const uint8_t minute, const watch_
 
 static void test_watch(self_test_t *test) {
     const watch_scenario_t SCENARIOS[] = {
-        { "Watch right", 23, 18, 0, false },
-        { "Watch right, one Moon sight of two bad", 23, 18, 1, false },
-        { "Watch an hour fast", 23, 19, 0, true },
-        { "Watch an hour slow", 23, 17, 0, true },
-        { "Calendar a day fast", 24, 18, 0, true },
+        { "Watch right", 23, 18, 0, true, 0, false },
+        { "Watch right, one Moon sight of two bad", 23, 18, 0, true, 1, false },
+        { "Watch an hour fast", 23, 19, 0, true, 0, true },
+        { "Watch an hour slow", 23, 17, 0, true, 0, true },
+        { "Calendar a day fast", 24, 18, 0, true, 0, true },
+        // 4.4 nm off: too little for one Moon sight, enough for two that agree
+        { "Watch 10 minutes fast, one Moon sight", 23, 18, 10, false, 0, false },
+        { "Watch 10 minutes fast, two Moon sights", 23, 18, 10, true, 0, true },
     };
     const char *const STARS[] = { "Polaris", "Capella", "Hamal", "Diphda", "Altair", "Kochab" };
 
@@ -503,7 +508,7 @@ static void test_watch(self_test_t *test) {
             minute += 2;
         }
 
-        added = added && add_watch_sight("Moon", 30, scenario, scenario.moonError);
+        added = added && (!scenario.twoMoons || add_watch_sight("Moon", 30, scenario, scenario.moonError));
         snprintf(name, sizeof(name), "%s: sights entered", scenario.name);
 
         if (!check_true(test, name, added)) {

@@ -8,7 +8,7 @@
 
 // nm. The bold circle of the plot, and the smallest radius that sets its scale. Smaller than the legendary radius, so
 // that a tight fix is not cramped inside it
-static constexpr double PLOT_FLOOR_RADIUS = 1.0;
+static constexpr double PLOT_FLOOR_RADIUS = 5.0;
 
 // The colours are RGB565: a uint32_t colour would be taken as RGB888
 static constexpr uint16_t PLOT_INTERCEPT_COLOUR = TFT_WHITE;
@@ -204,7 +204,7 @@ const char *PlotResult::wrapPlot() {
 
     screen.clearFullScreen();
 
-    // The reference circle is a quarter of the height: CEP50, or the 1 nm circle if CEP50 is smaller. The scale is
+    // The reference circle is a quarter of the height: CEP50, or the 5 nm circle if CEP50 is smaller. The scale is
     // pixels per nm down the screen; across, it is PIXEL_ASPECT times that, so that circles are drawn round
     const int32_t width = screen.canvas->width();
     const int32_t height = screen.canvas->height();

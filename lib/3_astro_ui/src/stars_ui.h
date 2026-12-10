@@ -511,8 +511,8 @@ private:
 
 
 // Plots the last result of the result log: the final position in the centre, north up, the CEP50 and CEP75 circles
-// and a bold 1 nm circle, and every pool intercept in white. CEP50 sets the scale, or the 1 nm circle if CEP50 is
-// smaller. The 1 nm circle is golden for a legendary fix, grey otherwise; CEP50 green if the fix converged, red
+// and a bold 5 nm circle, and every pool intercept in white. CEP50 sets the scale, or the 5 nm circle if CEP50 is
+// smaller. The 5 nm circle is golden for a legendary fix, grey otherwise; CEP50 green if the fix converged, red
 // otherwise; CEP75 green unless the fix has a heavy tail.
 // The plot fills the whole display, with N at the top. The arrow keys step through the observations of the result:
 // the selected one's number shows in the lower left corner, and its intercepts in blue. Points off the screen are
