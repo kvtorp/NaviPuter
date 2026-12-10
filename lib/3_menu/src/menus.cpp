@@ -96,6 +96,7 @@ Page *getRootMenu() {
     MenuBase *settings = ortho->add(new MenuBase("Settings"));
     settings->add(new HeightOfEyeWizard());
     settings->add(new ShapeRatioWizard());
+    settings->add(new PlanViewChoice());
 
     // Maintenance is to have refreshing the copies as well
     MenuBase *device = mainMenu->add(new MenuBase("Device"));

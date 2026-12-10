@@ -4,10 +4,12 @@
 #include <logging.h>
 #include <observation_files.h>
 #include <observation_plan.h>
+#include <persistence.h>
 
 
 void ExecutePlan::enter() {
     deleteAsked = false;
+    skyOpen = false;
     next = 0;
     stepText[0] = '\0';
 
@@ -44,6 +46,19 @@ void ExecutePlan::enter() {
 }
 
 void ExecutePlan::resume() {
+    // Back from the planisphere: done, Calculate; left before, the menu
+    if (skyOpen) {
+        skyOpen = false;
+
+        if (sky.done()) {
+            calculate.open(parent);
+            return;
+        }
+
+        leave();
+        return;
+    }
+
     if (!deleteAsked) {
         ObservationWizard::resume();
         return;
@@ -76,6 +91,13 @@ void ExecutePlan::begin() {
                    (unsigned long) situation.time.year, (unsigned long) situation.time.month,
                    (unsigned long) situation.time.day, (unsigned long) situation.time.hour,
                    (unsigned long) situation.time.minute, (unsigned long) situation.time.second);
+    }
+
+    // The planisphere where the navigator chose it and the plan has its time and place; the list otherwise, silently
+    if (situation.known && Persistence.getPlanView() == PLAN_VIEW_PLANISPHERE) {
+        skyOpen = true;
+        sky.open(this);
+        return;
     }
 
     askBody();

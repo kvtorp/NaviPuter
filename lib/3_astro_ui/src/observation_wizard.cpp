@@ -61,7 +61,7 @@ void ObservationWizard::resume() {
 
         case LIMB_ASKED:
             if (limbInput.skipped) {
-                askBody();
+                bodySkipped();
                 return;
             }
 
@@ -75,7 +75,7 @@ void ObservationWizard::resume() {
 
         case TIME_ASKED:
             if (timeInput.skipped) {
-                askBody();
+                bodySkipped();
                 return;
             }
 
@@ -89,7 +89,7 @@ void ObservationWizard::resume() {
 
         case ALTITUDE_ASKED:
             if (altitudeInput.skipped) {
-                askBody();
+                bodySkipped();
                 return;
             }
 
@@ -134,7 +134,7 @@ void ObservationWizard::process() {
         return;
     }
 
-    askBody();
+    sightSaved();
 }
 
 bool ObservationWizard::wrapProcess() {

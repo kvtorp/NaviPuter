@@ -21,4 +21,12 @@ constexpr log_destination_t DEFAULT_LOG_DESTINATION = LOG_TO_NOWHERE;
 constexpr log_destination_t DEFAULT_LOG_DESTINATION = LOG_TO_SERIAL;
 #endif
 
+// How Plan > Execute shows the plan: a list of the bodies in their order, or the planisphere, where the plan has
+// its time and place
+typedef enum plan_view_t : uint8_t {
+    PLAN_VIEW_LIST = 0,
+    PLAN_VIEW_PLANISPHERE = 1,
+    PLAN_VIEWS = 2
+} plan_view_t;
+
 #endif //NAVIPUTER_PERSISTENCE_TYPES_H

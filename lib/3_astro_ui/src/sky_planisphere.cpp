@@ -11,11 +11,29 @@
 static planned_body_t skyBodies[SKY_MAX_BODIES];
 static bool planned[256] = {};
 
+// Executing: the plan's entries in its order, a body twice where it is planned twice, and what became of each
+typedef enum entry_state_t : uint8_t {
+    ENTRY_WAITING,
+    ENTRY_TAKEN,
+    ENTRY_SKIPPED
+} entry_state_t;
+
+static constexpr uint32_t MOST_ENTRIES = 64;
+static uint8_t entryBody[MOST_ENTRIES] = {};
+static entry_state_t entryState[MOST_ENTRIES] = {};
+static uint32_t entryCount = 0;
+static uint32_t markedEntry = 0;
+static bool skyExecuting = false;
+
 static constexpr uint16_t SKY_LOW_COLOUR = 0x7800;      // Dark red: 0 to 5 degrees, where the sights are poor
 static constexpr uint16_t SKY_CIRCLE_COLOUR = TFT_DARKGREY;
 static constexpr uint16_t SKY_BODY_COLOUR = TFT_WHITE;
 static constexpr uint16_t SKY_PLANNED_COLOUR = TFT_GREEN;
 static constexpr uint16_t SKY_MARK_COLOUR = 0x5D7F;     // A light blue, brighter than the plot's
+static constexpr uint16_t SKY_WAITING_COLOUR = 0x5D7F;  // Executing: planned, the same blue
+static constexpr uint16_t SKY_TAKEN_COLOUR = TFT_GREEN;
+static constexpr uint16_t SKY_SKIPPED_COLOUR = TFT_RED;
+static constexpr uint16_t SKY_EXECUTING_MARK_COLOUR = TFT_WHITE;
 static constexpr double SKY_LOW_ALTITUDE = 5;           // Degrees
 static constexpr double SKY_MIDDLE_ALTITUDE = 45;
 static constexpr int32_t SKY_MARK = 2;                  // Pixels from the centre of a mark to its edge
@@ -84,7 +102,26 @@ static void body_point(const planned_body_t &body, int32_t *x, int32_t *y) {
     *y = frame.centreY - (int32_t) lround(r * frame.radiusDown * cos(body.azimuth));
 }
 
+// Executing, by its entries: blue while one waits, green once taken, red if every one was skipped
+static uint16_t executing_colour(const uint8_t body) {
+    bool waiting = false;
+    bool taken = false;
+    bool skipped = false;
+
+    for (uint32_t n = 0; n < entryCount; n++) {
+        waiting = waiting || (entryBody[n] == body && entryState[n] == ENTRY_WAITING);
+        taken = taken || (entryBody[n] == body && entryState[n] == ENTRY_TAKEN);
+        skipped = skipped || (entryBody[n] == body && entryState[n] == ENTRY_SKIPPED);
+    }
+
+    return waiting ? SKY_WAITING_COLOUR : taken ? SKY_TAKEN_COLOUR : skipped ? SKY_SKIPPED_COLOUR : SKY_BODY_COLOUR;
+}
+
 static uint16_t body_colour(const uint8_t body) {
+    if (skyExecuting) {
+        return executing_colour(body);
+    }
+
     return planned[body] ? SKY_PLANNED_COLOUR : SKY_BODY_COLOUR;
 }
 
@@ -142,8 +179,20 @@ static void draw_name(const char *name, const uint16_t colour) {
                               1.0f);
 }
 
+// The place of a body in the list above the horizon; count if it is not there
+static uint32_t sky_index_of(const uint8_t body, const uint32_t count) {
+    uint32_t n = 0;
+
+    while (n < count && skyBodies[n].body != body) {
+        n++;
+    }
+
+    return n;
+}
+
 void SkyPlanisphere::readPlanned() {
     memset(planned, 0, sizeof(planned));
+    entryCount = 0;
 
     const bool opened = observationPlan.begin();
     situation = opened ? observationPlan.situation() : plan_situation_t();
@@ -153,9 +202,106 @@ void SkyPlanisphere::readPlanned() {
     for (uint32_t n = 0; n < bodies; n++) {
         const bool read = observationPlan.get(n, &body);
         planned[body.body] = planned[body.body] || read;
+
+        if (read && entryCount < MOST_ENTRIES) {
+            entryBody[entryCount] = body.body;
+            entryState[entryCount] = ENTRY_WAITING;
+            entryCount++;
+        }
     }
 
     observationPlan.end();
+
+    if (bodies > MOST_ENTRIES) {
+        LOG_ERROR("ER0551", "Planisphere: the plan has %lu bodies, the first %lu executed", (unsigned long) bodies,
+                  (unsigned long) MOST_ENTRIES);
+    }
+}
+
+// The planned bodies below the horizon skipped; the mark on the first waiting, or done
+void SkyPlanisphere::startExecuting() {
+    for (uint32_t n = 0; n < entryCount; n++) {
+        if (sky_index_of(entryBody[n], count) == count) {
+            entryState[n] = ENTRY_SKIPPED;
+            LOG_STATUS("Planisphere: %s below the horizon, skipped", starNames.getName(entryBody[n]).buffer);
+        }
+    }
+
+    markedEntry = entryCount > 0 ? entryCount - 1 : 0;
+
+    if (entryCount == 0 || !markNextPlanned(1, true)) {
+        finished = true;
+        LOG_STATUS("Planisphere: no planned body to observe");
+        notifyAnyKey();
+        return;
+    }
+
+    draw();
+}
+
+// From the marked entry on, step by step around: the first above the horizon, and waiting if asked
+bool SkyPlanisphere::markNextPlanned(const int32_t step, const bool waiting) {
+    for (uint32_t i = 1; i <= entryCount; i++) {
+        const uint32_t e = (uint32_t) (((int32_t) markedEntry + step * (int32_t) i) % (int32_t) entryCount +
+                                       (int32_t) entryCount) % entryCount;
+        const bool inSky = sky_index_of(entryBody[e], count) < count;
+
+        if (inSky && (!waiting || entryState[e] == ENTRY_WAITING)) {
+            markedEntry = e;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void SkyPlanisphere::handled(const bool taken) {
+    entryState[markedEntry] = taken ? ENTRY_TAKEN : ENTRY_SKIPPED;
+    LOG_STATUS("Planisphere: %s %s", starNames.getName(entryBody[markedEntry]).buffer, taken ? "observed" : "skipped");
+
+    if (!markNextPlanned(1, true)) {
+        finished = true;
+        LOG_STATUS("Planisphere: every planned body observed or skipped");
+        notifyAnyKey();
+        return;
+    }
+
+    draw();
+}
+
+void SkyPlanisphere::resume() {
+    if (sight.outcome == Sight::TAKEN) {
+        handled(true);
+        return;
+    }
+
+    if (sight.outcome == Sight::SKIPPED) {
+        handled(false);
+        return;
+    }
+
+    draw();
+}
+
+// ************** A sight of one planned body
+
+void SkyPlanisphere::Sight::enter() {
+    outcome = NOTHING;
+    strncpy(stepText, step, sizeof(stepText) - 1);
+    limbInput.skippable = true;
+    timeInput.skippable = true;
+    altitudeInput.skippable = true;
+    bodyTaken(body.body);
+}
+
+void SkyPlanisphere::Sight::sightSaved() {
+    outcome = TAKEN;
+    leave();
+}
+
+void SkyPlanisphere::Sight::bodySkipped() {
+    outcome = SKIPPED;
+    leave();
 }
 
 // A plan for now, at the origin; false, said on a message, if there is no origin or the plan could not be made
@@ -183,12 +329,15 @@ bool SkyPlanisphere::makePlan() {
 void SkyPlanisphere::enter() {
     count = 0;
     marked = 0;
+    finished = false;
+    skyExecuting = executing;
 
-    // Opening the plan deletes one that cannot be read: then there is none, and one is made
+    // Opening the plan deletes one that cannot be read: then there is none, and one is made; never when executing,
+    // which is given a plan
     const bool readable = observationPlan.begin();
     observationPlan.end();
 
-    if (!readable && !observationPlan.exists() && !makePlan()) {
+    if (!executing && !readable && !observationPlan.exists() && !makePlan()) {
         return;
     }
 
@@ -222,6 +371,12 @@ void SkyPlanisphere::enter() {
 
     count = list_bodies_above_horizon(situation, Persistence.getHeightOfEye(), skyBodies, SKY_MAX_BODIES, draw_placed,
                                       nullptr);
+
+    if (executing) {
+        startExecuting();
+        return;
+    }
+
     draw();
 }
 
@@ -234,12 +389,15 @@ void SkyPlanisphere::draw() {
         draw_body(skyBodies[n]);
     }
 
-    if (count > 0) {
-        const planned_body_t &body = skyBodies[marked];
+    // Executing, the marked entry's body; it is above the horizon, or it would not be marked
+    const uint32_t shown = executing ? sky_index_of(entryBody[markedEntry], count) : marked;
+
+    if (shown < count) {
+        const planned_body_t &body = skyBodies[shown];
         int32_t x = 0;
         int32_t y = 0;
         body_point(body, &x, &y);
-        screen.canvas->drawCircle(x, y, SKY_OUTLINE, SKY_MARK_COLOUR);
+        screen.canvas->drawCircle(x, y, SKY_OUTLINE, executing ? SKY_EXECUTING_MARK_COLOUR : SKY_MARK_COLOUR);
 
         const char *name = starNames.getName(body.body).buffer;
         draw_name(name, body_colour(body.body));
@@ -256,8 +414,20 @@ void SkyPlanisphere::draw() {
 bool SkyPlanisphere::notifyCharacter(const char c) {
     const int32_t step = c == ';' || c == ',' ? -1 : c == '.' || c == '/' ? 1 : 0;
 
+    // Executing, X skips the marked body
+    if (executing && (c == 'x' || c == 'X')) {
+        handled(false);
+        return false;
+    }
+
     if (step == 0) {
         notifyAnyKey();
+        return false;
+    }
+
+    if (executing) {
+        markNextPlanned(step, false);
+        draw();
         return false;
     }
 
@@ -270,8 +440,19 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
     return false;
 }
 
-// The marked body into the plan, or out of it; what the plan then holds is read back and shown
+// Executing, a sight of the marked body; else the marked body into the plan, or out of it, and what the plan then
+// holds is read back and shown
 void SkyPlanisphere::notifyEnter() {
+    if (executing) {
+        const planned_body_t &body = skyBodies[sky_index_of(entryBody[markedEntry], count)];
+        sight.body = body;
+        snprintf(sight.step, sizeof(sight.step), "%lu/%lu Alt %.0f Az %.0f\n", (unsigned long) markedEntry + 1,
+                 (unsigned long) entryCount, rad2deg(body.altitude), whole_azimuth(body.azimuth));
+        screen.restoreLayout();
+        sight.open(this);
+        return;
+    }
+
     if (count == 0) {
         return;
     }

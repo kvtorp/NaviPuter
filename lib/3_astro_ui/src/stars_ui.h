@@ -176,6 +176,10 @@ protected:
     // The next body: asked for here, after each sight saved or skipped
     virtual void askBody();
 
+    // A sight saved, and a body skipped with X: unless overridden, the next body
+    virtual void sightSaved() { askBody(); }
+    virtual void bodySkipped() { askBody(); }
+
     // The body is known: the limb for the Sun and the Moon, then the time
     void bodyTaken(uint8_t taken);
 
@@ -305,15 +309,28 @@ private:
  * planets filled squares; those in the plan green. N, E, S and W inside the rings. Each body is drawn as it is
  * placed. Then one body is marked, outlined in blue, its name written upright at the right, a long one running off
  * the bottom: the arrow keys move the mark through the bodies by azimuth, ; and , back and . and / on, around at the
- * ends. Enter puts the marked body in the plan, or takes it out. Any other key goes back to the menu
+ * ends. Enter puts the marked body in the plan, or takes it out. Any other key goes back to the menu.
+ *
+ * Executing (Plan > Execute, as the navigator chose in Settings): the bodies of the plan blue, observed green,
+ * skipped red; the mark white, and stepping through the planned bodies alone, in the plan's order. Enter takes a
+ * sight of the marked body: the limb for the Sun and the Moon, the time and the altitude, its place in the plan and
+ * its planned altitude and azimuth above; X there, or here, skips it. Back here the mark moves on to the next body
+ * neither observed nor skipped. A planned body below the horizon is skipped. When every one is observed or skipped,
+ * the planisphere leaves done(), for Calculate; any other key leaves without
  */
 class SkyPlanisphere : public View {
 public:
-    SkyPlanisphere() : View("Planisphere") { }
+    explicit SkyPlanisphere(const bool executing = false) : View("Planisphere"), executing(executing) { }
 
     bool notifyCharacter(char c) override;
 
     void notifyEnter() override;
+
+    // Back from a sight
+    void resume() override;
+
+    // Executing: every planned body observed or skipped
+    bool done() const { return finished; }
 
 protected:
     void enter() override;
@@ -322,15 +339,47 @@ protected:
     void notifyAnyKey() override;
 
 private:
+    const bool executing;
     plan_situation_t situation;
     uint32_t count = 0;         // The bodies above the horizon
     uint32_t marked = 0;        // Their index in the list, by azimuth
+    bool finished = false;
 
-    // Which bodies are in the plan, read from it
+    // A sight of one body of the plan, back here when it is saved, skipped, or Esc is pressed
+    class Sight : public ObservationWizard {
+    public:
+        Sight() : ObservationWizard("Sight") { }
+
+        enum { NOTHING, TAKEN, SKIPPED } outcome = NOTHING;
+
+        // Set before opening: the body, as placed, and the line above it
+        planned_body_t body;
+        char step[40] = {};
+
+    protected:
+        void enter() override;
+        void askBody() override { leave(); }
+        void sightSaved() override;
+        void bodySkipped() override;
+    };
+
+    Sight sight;
+
+    // Which bodies are in the plan, read from it; executing, also their order
     void readPlanned();
 
     // A plan for now, at the origin; false, said on a message, if it could not be made
     bool makePlan();
+
+    // Executing: the planned bodies below the horizon skipped, and the first left marked; done if none is left
+    void startExecuting();
+
+    // Executing: the mark on the next planned body above the horizon, step 1 on or -1 back in the plan's order, around;
+    // only one wanting a sight if waiting. False if there is none
+    bool markNextPlanned(int32_t step, bool waiting);
+
+    // Executing: the marked body skipped, or taken, and the mark on to the next waiting; when none is left, done
+    void handled(bool taken);
 
     // The sky from the list, the mark and its name
     void draw();
@@ -514,7 +563,8 @@ private:
 
 
 /*
- * Ortho > Plan > Execute: the sights of the plan, its bodies in their order. Observations in the list are offered
+ * Ortho > Plan > Execute: the sights of the plan, its bodies in their order; on the planisphere instead, where the
+ * navigator chose it in Settings and the plan has its time and place (SkyPlanisphere, executing). Observations in the list are offered
  * for deletion first, 1 yes, 0 no. The device time is set to the plan's, if it has one, for the first time asked.
  * Then for each body the limb for the Sun and the Moon, the time and the altitude, the body named on each, under its
  * place in the plan and, if the plan has its situation, the altitude and azimuth planned, so that the origin need
@@ -536,6 +586,10 @@ protected:
 private:
     YesNoInput deleteInput;
     bool deleteAsked = false;   // The deletion question is open, the sights not begun
+
+    // The planisphere, executing, where the navigator chose it and the plan has its time and place
+    SkyPlanisphere sky{true};
+    bool skyOpen = false;
 
     CalculateIntercepts calculate;
     uint32_t next = 0;          // The index in the plan of the next body
@@ -593,6 +647,21 @@ protected:
     void printQuestion() override;
 
     void done() override;
+};
+
+
+// How Plan > Execute shows the plan: 1 the list, 2 the planisphere; kept at once. Any other key leaves
+class PlanViewChoice : public View {
+public:
+    PlanViewChoice() : View("Execute as") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    void draw();
 };
 
 

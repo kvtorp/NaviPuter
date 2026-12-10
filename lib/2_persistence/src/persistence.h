@@ -72,6 +72,7 @@ public:
  * Height of eye 8 bytes, meters
  * Shape ratio threshold 8 bytes, CEP75 / CEP50 above which a fix has a heavy tail
  * Logging destination 1 byte, log_destination_t
+ * Plan view 1 byte, plan_view_t
  *
  * Checksum 2 bytes
  *
@@ -81,7 +82,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<70, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<71, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -209,6 +210,15 @@ public:
     }
     void setLogDestination(const log_destination_t destination) {
         updateByte(67, destination);
+    }
+
+    // How Plan > Execute shows the plan; a value out of range is the list
+    plan_view_t getPlanView() const {
+        const uint8_t view = getByte(68);
+        return view < PLAN_VIEWS ? (plan_view_t) view : PLAN_VIEW_LIST;
+    }
+    void setPlanView(const plan_view_t view) {
+        updateByte(68, view);
     }
 
 
