@@ -1,15 +1,18 @@
 """
-Converts the splash image, assets/splash.png, into lib/3_menu/src/splash.h: the pixels as RGB565, compiled into
-flash, so that the welcome page needs neither the SD card nor any memory to decode it. Run by PlatformIO before every
-build (extra_scripts in platformio.ini); the header is written only when the image or this script is newer. Can also
-be run on its own: python tools/convert_splash.py
+Converts the images of the firmware into headers: the pixels as RGB565, compiled into flash, so that showing one needs
+neither the SD card nor any memory to decode it. Run by PlatformIO before every build (extra_scripts in
+platformio.ini); a header is written only when its image or this script is newer. Can also be run on its own:
+python tools/convert_images.py
 
-The header is generated, and not kept in git: edit the image, never the header.
+- assets/splash.png, the welcome page, the whole display lying down, into lib/3_menu/src/splash.h
+- assets/jupiter.png, the planet on the eclipse page, into lib/3_astro_ui/src/jupiter_image.h
 
-The image must be 240 x 135, the whole display lying down. Only the Python standard library is used: the PNG must be
-8 bits per channel, not interlaced, greyscale, RGB or palette, with or without alpha; that is what image editors
-write by default. Alpha is laid over black, the background of the display. The colours are dithered from 24 to 16
-bits (Floyd-Steinberg), so that gradients such as a sky do not show bands.
+The headers are generated, and not kept in git: edit the images, never the headers.
+
+Only the Python standard library is used: a PNG must be 8 bits per channel, not interlaced, greyscale, RGB or palette,
+with or without alpha; that is what image editors write by default. Alpha is laid over black, the background of the
+display. The colours are dithered from 24 to 16 bits (Floyd-Steinberg), so that gradients such as a sky do not show
+bands.
 
 M5GFX takes uint16_t pixel data with the bytes swapped, unless told otherwise (setSwapBytes, off by default): the
 values are written swapped, so that pushImage shows them as they are.
@@ -20,11 +23,12 @@ import struct
 import sys
 import zlib
 
-IMAGE = os.path.join("assets", "splash.png")
-HEADER = os.path.join("lib", "3_menu", "src", "splash.h")
-
-WIDTH = 240
-HEIGHT = 135
+# The image, its header, the name its constants start with, and the size it must have
+IMAGES = (
+    (os.path.join("assets", "splash.png"), os.path.join("lib", "3_menu", "src", "splash.h"), "SPLASH", 240, 135),
+    (os.path.join("assets", "jupiter.png"), os.path.join("lib", "3_astro_ui", "src", "jupiter_image.h"), "JUPITER",
+     50, 44),
+)
 
 DITHER = True
 
@@ -103,7 +107,7 @@ def unfilter(raw, width, height, channels):
     return rows
 
 
-def read_png(path):
+def read_png(path, expected_width, expected_height):
     """The pixels as rows of (red, green, blue) in 0..255, alpha laid over black"""
     with open(path, "rb") as f:
         data = f.read()
@@ -128,8 +132,8 @@ def read_png(path):
 
     width, height, depth, colour_type, _, _, interlace = header
 
-    if (width, height) != (WIDTH, HEIGHT):
-        raise ImageError("%d x %d, must be %d x %d" % (width, height, WIDTH, HEIGHT))
+    if (width, height) != (expected_width, expected_height):
+        raise ImageError("%d x %d, must be %d x %d" % (width, height, expected_width, expected_height))
     if depth != 8:
         raise ImageError("%d bits per channel, must be 8" % depth)
     if colour_type not in CHANNELS:
@@ -174,11 +178,12 @@ def to_rgb565(pixels):
     """The pixels as RGB565 values, row by row, dithered if DITHER"""
     # Working copy in floats, for the error spread to the neighbours
     work = [[list(pixel) for pixel in row] for row in pixels]
+    height, width = len(work), len(work[0])
     levels = (31, 63, 31)
     values = []
 
-    for y in range(HEIGHT):
-        for x in range(WIDTH):
+    for y in range(height):
+        for x in range(width):
             pixel = work[y][x]
             quantised = []
 
@@ -192,13 +197,13 @@ def to_rgb565(pixels):
 
                 error = value - level * 255 / levels[channel]
 
-                if x + 1 < WIDTH:
+                if x + 1 < width:
                     work[y][x + 1][channel] += error * 7 / 16
-                if y + 1 < HEIGHT and x > 0:
+                if y + 1 < height and x > 0:
                     work[y + 1][x - 1][channel] += error * 3 / 16
-                if y + 1 < HEIGHT:
+                if y + 1 < height:
                     work[y + 1][x][channel] += error * 5 / 16
-                if y + 1 < HEIGHT and x + 1 < WIDTH:
+                if y + 1 < height and x + 1 < width:
                     work[y + 1][x + 1][channel] += error * 1 / 16
 
             red, green, blue = quantised
@@ -211,20 +216,20 @@ def swap_bytes(value):
     return ((value & 0xFF) << 8) | (value >> 8)
 
 
-def write_header(path, values):
+def write_header(path, image, name, width, height, values):
     lines = [
-        "// Generated by tools/convert_splash.py from %s: do not edit, edit the image" % IMAGE.replace(os.sep, "/"),
+        "// Generated by tools/convert_images.py from %s: do not edit, edit the image" % image.replace(os.sep, "/"),
         "",
-        "#ifndef NAVIPUTER_SPLASH_H",
-        "#define NAVIPUTER_SPLASH_H",
+        "#ifndef NAVIPUTER_%s_IMAGE_H" % name,
+        "#define NAVIPUTER_%s_IMAGE_H" % name,
         "",
         "#include <Arduino.h>",
         "",
-        "constexpr int32_t SPLASH_WIDTH = %d;" % WIDTH,
-        "constexpr int32_t SPLASH_HEIGHT = %d;" % HEIGHT,
+        "constexpr int32_t %s_WIDTH = %d;" % (name, width),
+        "constexpr int32_t %s_HEIGHT = %d;" % (name, height),
         "",
         "// RGB565, row by row, each value with its bytes swapped: the way pushImage takes uint16_t data",
-        "static const uint16_t SPLASH_PIXELS[SPLASH_WIDTH * SPLASH_HEIGHT] PROGMEM = {",
+        "static const uint16_t %s_PIXELS[%s_WIDTH * %s_HEIGHT] PROGMEM = {" % (name, name, name),
     ]
 
     per_line = 12
@@ -236,7 +241,7 @@ def write_header(path, values):
     lines += [
         "};",
         "",
-        "#endif //NAVIPUTER_SPLASH_H",
+        "#endif //NAVIPUTER_%s_IMAGE_H" % name,
         "",
     ]
 
@@ -252,27 +257,31 @@ def is_current(image, header, script):
     return os.path.getmtime(header) >= newest_source
 
 
-def main(project_dir, script):
-    image = os.path.join(project_dir, IMAGE)
-    header = os.path.join(project_dir, HEADER)
+def convert(project_dir, script, image_path, header_path, name, width, height):
+    image = os.path.join(project_dir, image_path)
+    header = os.path.join(project_dir, header_path)
 
     if not os.path.exists(image):
-        print("Splash: %s not found" % IMAGE)
+        print("Images: %s not found" % image_path)
         return False
 
     if is_current(image, header, script):
-        print("Splash: %s is up to date" % HEADER)
+        print("Images: %s is up to date" % header_path)
         return True
 
     try:
-        pixels = read_png(image)
+        pixels = read_png(image, width, height)
     except (ImageError, zlib.error, struct.error, ValueError) as error:
-        print("Splash: %s: %s" % (IMAGE, error))
+        print("Images: %s: %s" % (image_path, error))
         return False
 
-    write_header(header, to_rgb565(pixels))
-    print("Splash: %s written from %s" % (HEADER, IMAGE))
+    write_header(header, image_path, name, width, height, to_rgb565(pixels))
+    print("Images: %s written from %s" % (header_path, image_path))
     return True
+
+
+def main(project_dir, script):
+    return all([convert(project_dir, script, *image) for image in IMAGES])
 
 
 try:
@@ -282,7 +291,7 @@ except NameError:
 
 if env is not None:
     project = env.subst("$PROJECT_DIR")
-    if not main(project, os.path.join(project, "tools", "convert_splash.py")):
+    if not main(project, os.path.join(project, "tools", "convert_images.py")):
         env.Exit(1)
 elif __name__ == "__main__":
     here = os.path.abspath(__file__)

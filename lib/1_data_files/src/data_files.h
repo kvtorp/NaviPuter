@@ -26,11 +26,11 @@ public:
     typedef uint32_t (*record_count_t)(const H &header);
 
     /*
-     * For repair: the index in a source copy of the record at index in the target copy, each by its header, or
-     * NOT_IN_COPY when the source does not hold it. The same record is the same body and day, or star and year,
-     * wherever the copy's span begins.
+     * For repair, translate: the index in a source copy of the record at index in the target copy, each by its header,
+     * or NOT_IN_COPY when the source does not hold it. The same record is the same body and day, or star and year,
+     * wherever the copy's span begins. Called as uint32_t translate(const H &target, uint32_t index, const H &source),
+     * with the source the copy open, so that it may look in it (readOpenCopy).
      */
-    typedef uint32_t (*translate_t)(const H &target, uint32_t index, const H &source);
 
     // name: the file's name in every copy. recordCount: how many records a header says its file holds
     DataFile(const char *name, const uint8_t fileType, const size_t recordSize, const record_count_t recordCount)
@@ -173,6 +173,21 @@ public:
         return openCopy >= 0;
     }
 
+    // The copy open, -1 for none
+    int copyOpen() const {
+        return openCopy;
+    }
+
+    // Reads a record of the copy open, for finding a place in it: true if sound. Read once, from no other copy
+    template<typename R>
+    bool readOpenCopy(R &record, const uint32_t index) {
+        record.setFileDescriptor(fileDescriptor);
+        record.reset();
+        record.readAt(index);
+
+        return record.getState() == RecordState::Synced;
+    }
+
     /*
      * Repairs a copy from the others: its header from its own, another copy of its set, or a header copy, whichever
      * is first sound; then every record not sound in it, read from another copy where it is sound, given its place in
@@ -184,8 +199,8 @@ public:
      * the copy is opened afresh and every record read: true, and the marks cleared, if all are sound. The joins are
      * not checked here: the file check does that, and marks the copy again if they still break.
      */
-    template<typename R>
-    bool repair(const uint8_t copy, R &record, const translate_t translate) {
+    template<typename R, typename T>
+    bool repair(const uint8_t copy, R &record, const T translate) {
         char path[DATA_PATH_LENGTH];
 
         forgetIfCopiesChanged();
@@ -286,8 +301,8 @@ public:
      * counts of the copies' health are left as they were: a span rebuilt is not damage repaired. True if every copy of
      * the set was rebuilt, every record of it sound
      */
-    template<typename R>
-    bool respan(const uint8_t copy, const H &span, R &record, const translate_t translate) {
+    template<typename R, typename T>
+    bool respan(const uint8_t copy, const H &span, R &record, const T translate) {
         forgetIfCopiesChanged();
         close();
 
@@ -553,9 +568,9 @@ private:
         return length == (off_t) (H::bufferLength + (size_t) recordCount(target) * recordSize);
     }
 
-    template<typename R>
+    template<typename R, typename T>
     void wrapRepair(const uint8_t copy, const int targetDescriptor, const bool rebuild, R &record,
-                    const translate_t translate, copy_health_t &health) {
+                    const T translate, copy_health_t &health) {
         // The header, where the copy's is not the one it must have; a copy rebuilt is empty
         const bool headerRight = !rebuild && headerSound(targetDescriptor) && header.sameContent(target);
 
@@ -646,8 +661,8 @@ private:
 
     // The record at index of copy, read into record from the first other copy holding it sound; header is then the
     // source's
-    template<typename R>
-    bool fetch(const uint8_t copy, const uint32_t index, R &record, const translate_t translate) {
+    template<typename R, typename T>
+    bool fetch(const uint8_t copy, const uint32_t index, R &record, const T translate) {
         for (uint8_t source = 0; source < DATA_COPIES; source++) {
             const bool opened = source != copy && !copy_health(fileType, source).outOfOrder && open(source);
             if (!opened) {

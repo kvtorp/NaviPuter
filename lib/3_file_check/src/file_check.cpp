@@ -3,6 +3,7 @@
 #include <data_files.h>
 #include <persistence.h>
 #include <ephemeris_files.h>
+#include <eclipse_calendar.h>
 #include <observation_files.h>
 #include <index.h>
 #include <body_index.h>
@@ -130,6 +131,28 @@ private:
     double directions[5][3] = {};
 };
 
+// Each eclipse after the one before, of a moon of Jupiter's, its maps differing in that moon
+class EclipseOrder {
+public:
+    uint32_t broken = 0;
+
+    void check(const char *label, const EclipseRecord &record) {
+        const double date = record.getJulianDate();
+        const bool follows = date > previousDate && eclipse_record_possible(record);
+
+        if (!follows) {
+            LOG_ERROR("ER0553", "%s: eclipse %u, event %u at %.5f, after one at %.5f: out of order, or not possible",
+                      label, (unsigned) record.getOrder(), (unsigned) record.getEvent(), date, previousDate);
+            broken++;
+        }
+
+        previousDate = date;
+    }
+
+private:
+    double previousDate = 0;
+};
+
 // Header, file type and every line of an open file, its length when recordSize is given, and the joins of the lines;
 // the file must be closed by the caller
 template<typename H, typename R, typename C, typename J>
@@ -252,6 +275,8 @@ static PlanetsHeader planetsHeader;
 static PlanetsRecord planetsRecord(planetsHeader);
 static SolarCatalogHeader solarCatalogHeader;
 static SolarCatalogBody solarCatalogBody;
+static EclipsesHeader eclipsesHeader;
+static EclipseRecord eclipseRecord;
 static IndexHeader indexHeader;
 static IndexVertex indexVertex;
 static PersistenceHeader persistenceHeader;
@@ -411,6 +436,8 @@ file_check_counts_t check_data_files() {
         planetsHeader, planetsRecord, planets_records);
     check_data_file<NoJoins>(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
         solarCatalogHeader, solarCatalogBody, solar_catalogue_records);
+    check_data_file<EclipseOrder>(counts, "Eclipses", FILE_NAME_JUPITER_ECLIPSES, FILE_TYPE_JUPITER_ECLIPSES,
+        eclipsesHeader, eclipseRecord, eclipses_records);
 
     check_header_copies(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
         starCatalogueHeader);
@@ -420,6 +447,7 @@ file_check_counts_t check_data_files() {
         planetsHeader);
     check_header_copies(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
         solarCatalogHeader);
+    check_header_copies(counts, "Eclipses", FILE_NAME_JUPITER_ECLIPSES, FILE_TYPE_JUPITER_ECLIPSES, eclipsesHeader);
 
     return counts;
 }
@@ -541,6 +569,10 @@ file_repair_counts_t repair_files() {
     repair_data_file(counts, FILE_TYPE_SOLAR_CATALOGUE,
                      [](const uint8_t copy) -> bool { return starNames.repairSolar(copy); },
                      [](const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
+
+    repair_data_file(counts, FILE_TYPE_JUPITER_ECLIPSES,
+                     [](const uint8_t copy) -> bool { return eclipseCalendar.repair(copy); },
+                     [](const uint8_t copy) -> bool { return eclipseCalendar.repairHeaderCopies(copy); });
 
     // The body index is derived: rebuilt from the catalogues
     if (bodyIndexDamaged) {

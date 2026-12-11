@@ -1,7 +1,7 @@
 """
 pio run -t flashdata: puts the flash data set made by NaviMeris into the flash of the device.
 
-The four card files of NaviMeris's flash set (output/flash/1 in the NaviMeris project, its first copy) are copied into
+The five card files of NaviMeris's flash set (output/flash/1 in the NaviMeris project, its first copy) are copied into
 data/navi/1/, and their headers alone (output/flash/headers/1, its first header copy) into data/navi/headers/1/, then
 uploaded as the flash data partition: on the device they are the flash copy, /flash/navi/1/<file>, numbered as the
 copies on the card are, and its header copy, /flash/navi/headers/1/<file> (data_copy_path and data_header_copy_path in
@@ -22,7 +22,7 @@ Import("env")  # noqa: F821, given by PlatformIO
 DEFAULT_NAVIMERIS = "../../PycharmProjects/NaviMeris"
 FLASH_SET = os.path.join("output", "flash", "1")
 FLASH_HEADERS = os.path.join("output", "flash", "headers", "1")
-CARD_FILES = ("solar-catalog.bin", "solar.bin", "stars-catalog.bin", "stars.bin")
+CARD_FILES = ("solar-catalog.bin", "solar.bin", "stars-catalog.bin", "stars.bin", "eclipses.bin")
 
 
 def copy_flash_set(target, source, env):

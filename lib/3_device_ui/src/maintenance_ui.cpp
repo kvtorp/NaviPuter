@@ -4,6 +4,7 @@
 #include <LittleFS.h>
 #include <sys/stat.h>
 #include <ephemeris_files.h>
+#include <eclipse_calendar.h>
 #include <stars_calc.h>
 #include <log_destination.h>
 #include <persistence.h>
@@ -41,18 +42,29 @@ static uint32_t flash_file_blocks(const char *path) {
     return found == 0 ? in_blocks((uint32_t) status.st_size) : 0;
 }
 
-// The room for the flash copy of the planets: what is free, what it takes now, less the reserve
-static uint32_t planets_room() {
+// The files of the flash set given a span, and what each takes now
+static const char *const SPANNED_FILES[] = { FILE_NAME_SOLAR_EPHEMERIS, FILE_NAME_JUPITER_ECLIPSES };
+
+// The room for the flash copies of the planets and the eclipses: what is free, what they take now, less the reserve
+static uint32_t span_room() {
     char path[DATA_PATH_LENGTH];
-    const bool pathMade = data_copy_path(FLASH_COPY, FILE_NAME_SOLAR_EPHEMERIS, path, sizeof(path));
-    const uint32_t room = flash_free() + (pathMade ? flash_file_blocks(path) : 0);
+    uint32_t room = flash_free();
+
+    for (const char *file : SPANNED_FILES) {
+        const bool pathMade = data_copy_path(FLASH_COPY, file, path, sizeof(path));
+        room += pathMade ? flash_file_blocks(path) : 0;
+    }
 
     return room > FLASH_RESERVE ? room - FLASH_RESERVE : 0;
 }
 
-// What the planets of a span take, in whole blocks
-static uint32_t planets_bytes(const uint32_t days) {
-    return in_blocks(PlanetsHeader::bufferLength + EPHEMERIS_BODIES * days * PlanetsRecord::bufferLength);
+// What the planets and the eclipses of a span take, in whole blocks
+static uint32_t span_bytes(const uint32_t start, const uint32_t days) {
+    uint32_t eclipses = 0;
+    eclipseCalendar.countElsewhere(FLASH_COPY, start, days, &eclipses);
+
+    return in_blocks(PlanetsHeader::bufferLength + EPHEMERIS_BODIES * days * PlanetsRecord::bufferLength) +
+           in_blocks(EclipsesHeader::bufferLength + eclipses * EclipseRecord::bufferLength);
 }
 
 // Years from first to last, "2026" or "2026-2035"
@@ -313,8 +325,8 @@ void FlashSpanWizard::checkSpan() {
 
     const bool withinCard = ordered && spanStart >= cardStart && spanStart + spanDays <= cardStart + cardDays &&
                             spanDays <= UINT16_MAX;
-    const uint32_t needed = planets_bytes(spanDays);
-    const uint32_t room = planets_room();
+    const uint32_t needed = withinCard ? span_bytes(spanStart, spanDays) : 0;
+    const uint32_t room = span_room();
 
     state = DONE;
     screen.clearScreen();
@@ -354,16 +366,19 @@ void FlashSpanWizard::build() {
     screen.print("Details in the log");
     screen.update();
 
-    LOG_STATUS("Flash span: the planets of %lu to %lu, %lu days, rebuilding the flash copy from the card's",
+    LOG_STATUS("Flash span: the planets and eclipses of %lu to %lu, %lu days, rebuilding the flash copy from the card's",
                (unsigned long) firstYear, (unsigned long) lastYear, (unsigned long) spanDays);
     const unsigned long started = millis();
-    const bool built = solarSystemEphemeris.respan(FLASH_COPY, spanStart, (uint16_t) spanDays);
+    const bool planetsBuilt = solarSystemEphemeris.respan(FLASH_COPY, spanStart, (uint16_t) spanDays);
+    const bool eclipsesBuilt = eclipseCalendar.respan(FLASH_COPY, spanStart, (uint16_t) spanDays);
+    const bool built = planetsBuilt && eclipsesBuilt;
     const unsigned long seconds = (millis() - started) / 1000;
     save_system_store();
 
     if (!built) {
-        LOG_ERROR("ER0901", "Flash span %lu to %lu: not every record rebuilt sound; the file check finds what is left",
-                  (unsigned long) firstYear, (unsigned long) lastYear);
+        LOG_ERROR("ER0901", "Flash span %lu to %lu: planets %s, eclipses %s; the file check finds what is left",
+                  (unsigned long) firstYear, (unsigned long) lastYear, planetsBuilt ? "built" : "not all sound",
+                  eclipsesBuilt ? "built" : "not all sound");
     }
 
     LOG_STATUS("Flash span: %s, %lu s", built ? "built" : "not all built", seconds);

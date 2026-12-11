@@ -166,7 +166,8 @@ private:
 };
 
 /*
- * The years of the planets kept in the flash, the copy that survives losing the card: shows the flash's span and the
+ * The years of the planets, and of the eclipses of Jupiter's moons, kept in the flash, the copy that survives losing the
+ * card: shows the flash's span and the
  * card's, asks for the first year and the last, within the card's, checks that the flash has room for them, and after
  * Enter rebuilds the flash copy from the card's copies. Esc leaves at any point before the rebuild
  */

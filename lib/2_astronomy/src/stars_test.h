@@ -48,6 +48,13 @@ void test_fixes(self_test_t *test);
 // read back; made without them, its bodies unplaced; cleared
 void test_observation_plan(self_test_t *test);
 
+// The eclipses of Jupiter's moons against the IMCCE's, found by date, in order
+void test_eclipses(self_test_t *test);
+
+// Their copies: the flash set's given a span of its own, and repaired from the card's. For test_file_repair, with the
+// self test's data copies in use
+void test_eclipse_copies(self_test_t *test);
+
 
 /*
  * The references, in stars_references_test.cpp, made by tools/make_test_references.py with Skyfield from JPL DE440

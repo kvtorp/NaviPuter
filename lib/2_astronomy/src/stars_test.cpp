@@ -6,6 +6,7 @@
 #include <body_index.h>
 #include <stars_calc.h>
 #include "stars_test.h"
+#include "eclipse_calendar.h"
 #include <file_check.h>
 #include <self_test.h>
 #include <vector.h>
@@ -980,12 +981,14 @@ static bool make_repair_copies() {
     char planets[DATA_PATH_LENGTH];
     char positions[DATA_PATH_LENGTH];
     char solar[DATA_PATH_LENGTH];
+    char eclipses[DATA_PATH_LENGTH];
 
     // The navigator's files, found before switching to the test's copies
     const bool found = navigator_data_file(FILE_NAME_STAR_CATALOGUE, source, sizeof(source)) &&
                        navigator_data_file(FILE_NAME_SOLAR_EPHEMERIS, planets, sizeof(planets)) &&
                        navigator_data_file(FILE_NAME_STAR_POSITIONS, positions, sizeof(positions)) &&
-                       navigator_data_file(FILE_NAME_SOLAR_CATALOGUE, solar, sizeof(solar));
+                       navigator_data_file(FILE_NAME_SOLAR_CATALOGUE, solar, sizeof(solar)) &&
+                       navigator_data_file(FILE_NAME_JUPITER_ECLIPSES, eclipses, sizeof(eclipses));
 
     if (!found) {
         LOG_ERROR("ER1022", "Self test: the navigator's data files to make the repair test's copies from");
@@ -998,6 +1001,7 @@ static bool make_repair_copies() {
            make_test_copies(FILE_NAME_STAR_CATALOGUE, source, StarCatalogueHeader::bufferLength) &&
            make_test_copies(FILE_NAME_STAR_POSITIONS, positions, StarPositionsHeader::bufferLength) &&
            make_test_copies(FILE_NAME_SOLAR_CATALOGUE, solar, SolarCatalogHeader::bufferLength) &&
+           make_test_copies(FILE_NAME_JUPITER_ECLIPSES, eclipses, EclipsesHeader::bufferLength) &&
            make_test_planet_copies(planets);
 }
 
@@ -1181,6 +1185,7 @@ void test_file_repair(self_test_t *test) {
     if (check_true(test, "the repair test's copies made from the navigator's data files", made)) {
         wrap_test_file_repair(test);
         test_respan(test);
+        test_eclipse_copies(test);
     }
 
     use_test_data_copies(false);

@@ -10,6 +10,7 @@
 #include <index.h>
 #include <stars_types.h>
 #include <result_log.h>
+#include <eclipse_calendar.h>
 
 // The almanac of one body, until a key is pressed
 class AlmanacView : public View {
@@ -296,6 +297,57 @@ private:
     uint32_t count = 0;
     plan_situation_t situation;
 
+    void draw();
+};
+
+/*
+ * One eclipse of a moon of Jupiter's, on the whole display: the moon and what it does, the date and time, and the
+ * planet with its moons beside it, as the map of the calendar has them, east to the left as the sky is seen with
+ * north up. The moon eclipsed is green: full, over an arrow down, when it goes out; a ring, over an arrow up, where it
+ * will come back. Any key goes back
+ */
+class EclipseView : public View {
+public:
+    EclipseView() : View("Eclipse") { }
+
+    eclipse_t eclipse;      // Set before opening
+
+protected:
+    void enter() override;
+
+    void notifyAnyKey() override;
+};
+
+
+// Under the heading
+constexpr uint8_t ECLIPSE_LINES = MENU_MAX_ENTRIES - 1;
+
+/*
+ * Ortho > Time > Jupiter's moons: the eclipses from the device's time on, the one to come marked. The arrow keys move
+ * the mark, on to later ones and back to earlier; Enter shows the one marked; any other key leaves
+ */
+class EclipseList : public View {
+public:
+    EclipseList() : View("Jupiter's moons") { }
+
+    void resume() override;
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+protected:
+    void enter() override;
+
+private:
+    eclipse_t shown[ECLIPSE_LINES];
+    uint8_t count = 0;
+    uint8_t marked = 0;
+    char text[64] = {};
+    EclipseView view;
+
+    void stepOn();
+    void stepBack();
     void draw();
 };
 

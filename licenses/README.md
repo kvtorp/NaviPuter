@@ -72,6 +72,11 @@ Data, made into the files on the SD card:
 - **The IAU SOFA library**, the origin of ERFA: Standards of Fundamental Astronomy, International Astronomical Union,
   http://www.iausofa.org.
 
+In the firmware, with nothing to ship either:
+
+- **High Resolution Globe of Jupiter**, PIA02873, Cassini, 7 December 2000: NASA/JPL/University of Arizona, whose
+  images are free to use with that credit. Cropped and scaled, the planet on the eclipse page (`assets/jupiter.png`).
+
 Papers whose methods or values the code and the data use:
 
 - Kervella, P., Mignard, F., Mérand, A., Thévenin, F. (2016), "Close stellar conjunctions of α Centauri A and B until

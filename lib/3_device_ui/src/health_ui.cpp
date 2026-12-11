@@ -25,6 +25,8 @@ static const char *data_file_label(const uint8_t fileType) {
             return "Stars";
         case FILE_TYPE_SOLAR_CATALOGUE:
             return "Solar cat";
+        case FILE_TYPE_JUPITER_ECLIPSES:
+            return "Eclipses";
         default:
             return "?";
     }

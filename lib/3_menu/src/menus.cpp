@@ -93,6 +93,9 @@ Page *getRootMenu() {
     observations->add(new ClearObservations());
     observations->add(new ResetObservations());
     observations->add(new PlotResult());
+    // Ways to find the time from the sky
+    MenuBase *timeMenu = ortho->add(new MenuBase("Time"));
+    timeMenu->add(new EclipseList());
     MenuBase *settings = ortho->add(new MenuBase("Settings"));
     settings->add(new HeightOfEyeWizard());
     settings->add(new ShapeRatioWizard());
