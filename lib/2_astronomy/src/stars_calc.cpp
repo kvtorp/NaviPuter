@@ -47,6 +47,29 @@ uint32_t julian_day_number(const uint32_t year, const uint32_t month, const uint
     return timepoint.julianDay;
 }
 
+static constexpr double SECONDS_IN_DAY = 86400;
+
+timepoint_t time_at(const double julianDate) {
+    timepoint_t time;
+    // A Julian day begins at noon; a date, half a day before
+    const double sinceMidnight = julianDate + 0.5;
+    uint32_t day = (uint32_t) floor(sinceMidnight);
+    uint32_t seconds = (uint32_t) lround((sinceMidnight - day) * SECONDS_IN_DAY);
+
+    if (seconds >= (uint32_t) SECONDS_IN_DAY) {
+        seconds -= (uint32_t) SECONDS_IN_DAY;
+        day++;
+    }
+
+    calendar_date_of(day, &time.year, &time.month, &time.day);
+    time.hour = seconds / 3600;
+    time.minute = seconds / 60 % 60;
+    time.second = seconds % 60;
+    compute_julian_date(&time);
+
+    return time;
+}
+
 // Fliegel and Van Flandern (1968)
 timepoint_t time_of_day_after(const timepoint_t &last, const uint32_t hour, const uint32_t minute,
                               const uint32_t second, bool *nextDay) {
@@ -541,14 +564,47 @@ static struct {
     double julianDateFraction = 0;
     double precessionNutation[3][3] = {};
     double angleGAST = 0;
+    // Held (hold_earth_orientation): the precession-nutation kept for every instant, and the equation of the origins
+    // with it, GAST = ERA - EO; only the Earth Rotation Angle is computed for each instant
+    bool held = false;
+    double equationOfOrigins = 0;
 } earthOrientation;
+
+void hold_earth_orientation(const timepoint_t timepoint) {
+    timepoint_t time = timepoint;
+    compute_julian_date(&time);
+
+    eraPnm06a(time.julianDay, time.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD, earthOrientation.precessionNutation);
+    earthOrientation.angleGAST = eraGst06(time.julianDay, time.julianDateFraction + TIME_UT1_UTC_DIFFERENCE,
+                                          time.julianDay, time.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD,
+                                          earthOrientation.precessionNutation);
+    earthOrientation.equationOfOrigins =
+        eraEra00(time.julianDay, time.julianDateFraction + TIME_UT1_UTC_DIFFERENCE) - earthOrientation.angleGAST;
+    earthOrientation.julianDay = time.julianDay;
+    earthOrientation.julianDateFraction = time.julianDateFraction;
+    earthOrientation.kept = true;
+    earthOrientation.held = true;
+}
+
+void release_earth_orientation() {
+    earthOrientation.held = false;
+    earthOrientation.kept = false;
+}
 
 static void set_earth_orientation(almanac_t *almanac) {
     const timepoint_t &time = almanac->step0.timepoint;
     const bool same = earthOrientation.kept && earthOrientation.julianDay == time.julianDay &&
                       earthOrientation.julianDateFraction == time.julianDateFraction;
 
-    if (!same) {
+    if (earthOrientation.held && !same) {
+        earthOrientation.angleGAST =
+            eraAnp(eraEra00(time.julianDay, time.julianDateFraction + TIME_UT1_UTC_DIFFERENCE) -
+                   earthOrientation.equationOfOrigins);
+        earthOrientation.julianDay = time.julianDay;
+        earthOrientation.julianDateFraction = time.julianDateFraction;
+    }
+
+    if (!earthOrientation.held && !same) {
         eraPnm06a(time.julianDay, time.julianDateFraction + TIME_TT_UTC_DIFFERENCE_JD,
                   earthOrientation.precessionNutation);
         earthOrientation.angleGAST = eraGst06(time.julianDay, time.julianDateFraction + TIME_UT1_UTC_DIFFERENCE,
@@ -610,6 +666,7 @@ void step1_compute_earth(almanac_t *almanac) {
         &almanac->step1.beam);
 
     if (!beam_coefficients_loaded) {
+        solarSystemEphemeris.end();
         almanac->reason = almanac_t::FILE_ERROR;
         LOG_ERROR("ER0404", "No coefficients for BEAM");
         return;
@@ -621,6 +678,7 @@ void step1_compute_earth(almanac_t *almanac) {
         &almanac->step1.earth);
 
     if (!earth_coefficients_loaded) {
+        solarSystemEphemeris.end();
         almanac->reason = almanac_t::FILE_ERROR;
         LOG_ERROR("ER0405", "No coefficients for earth");
         return;

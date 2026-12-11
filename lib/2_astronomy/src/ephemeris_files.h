@@ -47,7 +47,8 @@ constexpr uint32_t EPHEMERIS_BODIES = 8;
 
 /*
  * begin() and end() make a session of many reads, in which the copy read from stays open. Without one, each read
- * opens a copy and closes it again.
+ * opens a copy and closes it again. Sessions nest: the copy closes when the outermost ends, so a computation of many
+ * almanacs, each a session of its own, keeps it open throughout.
  */
 class SolarSystemEphemeris {
 public:
@@ -76,7 +77,7 @@ public:
 private:
     DataFile<PlanetsHeader> file;
     PlanetsRecord record;
-    bool session = false;
+    uint8_t sessions = 0;
 };
 
 class StarPositions {

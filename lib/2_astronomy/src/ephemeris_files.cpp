@@ -57,12 +57,16 @@ SolarSystemEphemeris::SolarSystemEphemeris()
 
 
 void SolarSystemEphemeris::begin() {
-    session = true;
+    sessions++;
 }
 
+// One that was not begun closes the copy all the same
 void SolarSystemEphemeris::end() {
-    file.close();
-    session = false;
+    sessions = sessions > 0 ? sessions - 1 : 0;
+
+    if (sessions == 0) {
+        file.close();
+    }
 }
 
 void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t timepoint, coefficient_result *result) {
@@ -82,7 +86,7 @@ void SolarSystemEphemeris::getCoefficients(const uint8_t body, const timepoint_t
         return spanned ? (uint32_t) SOLAR_INDEX(body) * header.getNumDays() + (day - start) : NOT_IN_COPY;
     });
 
-    if (!session) {
+    if (sessions == 0) {
         file.close();
     }
 
@@ -142,7 +146,7 @@ bool SolarSystemEphemeris::span(const uint8_t copy, uint32_t *julianStart, uint3
     *julianStart = found ? file.header.getJulianStart() : 0;
     *days = found ? file.header.getNumDays() : 0;
 
-    if (!session) {
+    if (sessions == 0) {
         file.close();
     }
 

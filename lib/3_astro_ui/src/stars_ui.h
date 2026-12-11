@@ -11,6 +11,7 @@
 #include <stars_types.h>
 #include <result_log.h>
 #include <eclipse_calendar.h>
+#include <day_almanac.h>
 
 // The almanac of one body, until a key is pressed
 class AlmanacView : public View {
@@ -26,6 +27,36 @@ private:
     uint8_t body = 0;
 
     void computeBody();
+};
+
+
+/*
+ * Ortho > Almanac > Day: the day of the device's date at the origin, on three pages: the Sun's rising, meridian
+ * passage and setting; the twilights; the Moon's, with its phase drawn, north up and east to the left. Times UTC, to
+ * the minute, +1 or -1 after one on the day before or after in UTC. ; and . turn the page, , and / go a day back and
+ * on; any other key leaves
+ */
+class DayAlmanacView : public View {
+public:
+    DayAlmanacView() : View("Day") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    enum : uint8_t { SUN_PAGE, TWILIGHT_PAGE, MOON_PAGE, PAGES } page = SUN_PAGE;
+    uint32_t julianDay = 0;     // The date's Julian day number
+    position_coords place;
+    day_almanac_t day;
+    bool computed = false;
+
+    void compute();
+    void draw();
+    void drawSun(const char *date);
+    void drawTwilight(const char *date);
+    void drawMoon(const char *date);
 };
 
 

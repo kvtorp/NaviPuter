@@ -2,7 +2,6 @@
 #include "stars_calc.h"
 #include <logging.h>
 
-static constexpr double SECONDS_PER_DAY = 86400;
 
 uint32_t eclipses_records(const EclipsesHeader &header) {
     return header.getNumEvents();
@@ -31,28 +30,6 @@ bool eclipse_record_possible(const EclipseRecord &record) {
     const bool onePlace = changed != 0 && (changed & (changed - 1)) == 0;
 
     return known && onePlace && (lit & changed) != 0;
-}
-
-// The time of a Julian date, to the nearest second
-static timepoint_t time_at(const double julianDate) {
-    timepoint_t time;
-    // A Julian day begins at noon; a date, half a day before
-    const double sinceMidnight = julianDate + 0.5;
-    uint32_t day = (uint32_t) floor(sinceMidnight);
-    uint32_t seconds = (uint32_t) lround((sinceMidnight - day) * SECONDS_PER_DAY);
-
-    if (seconds >= (uint32_t) SECONDS_PER_DAY) {
-        seconds -= (uint32_t) SECONDS_PER_DAY;
-        day++;
-    }
-
-    calendar_date_of(day, &time.year, &time.month, &time.day);
-    time.hour = seconds / 3600;
-    time.minute = seconds / 60 % 60;
-    time.second = seconds % 60;
-    compute_julian_date(&time);
-
-    return time;
 }
 
 static bool in_span(const EclipsesHeader &header, const double julianDate) {

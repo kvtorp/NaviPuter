@@ -78,6 +78,7 @@ Page *getRootMenu() {
     almanacMenu->add(new DisplayDate());
     almanacMenu->add(new DisplayTime());
     almanacMenu->add(new AlmanacChooser());
+    almanacMenu->add(new DayAlmanacView());
     // Before the observations, as the work goes: plan, then shoot
     MenuBase *plan = ortho->add(new MenuBase("Plan"));
     plan->add(new PlanWizard());

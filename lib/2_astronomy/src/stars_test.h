@@ -48,6 +48,10 @@ void test_fixes(self_test_t *test);
 // read back; made without them, its bodies unplaced; cleared
 void test_observation_plan(self_test_t *test);
 
+// The day's almanac, rising, setting, meridian passage, twilights and phase, against Skyfield: a day at Sitges, polar
+// night and midnight sun at Tromso, and Auckland, whose day spans two dates in UTC
+void test_day_almanac(self_test_t *test);
+
 // The eclipses of Jupiter's moons against the IMCCE's, found by date, in order
 void test_eclipses(self_test_t *test);
 

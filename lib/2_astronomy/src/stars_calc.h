@@ -21,12 +21,23 @@ void calendar_date_of(uint32_t julianDayNumber, uint32_t *year, uint32_t *month,
 // The Julian day and its fraction of a time, set in it, as the almanac takes them
 void compute_julian_date(timepoint_t *timepoint);
 
+// The UTC time of a Julian date, to the nearest second, its Julian date set as compute_julian_date sets it
+timepoint_t time_at(double julianDate);
+
 /*
  * The time of day given for a time after last: on last's date, or on the next date where it is more than twelve hours
  * before last's time of day, as when sights go on past midnight UTC. nextDay says which
  */
 timepoint_t time_of_day_after(const timepoint_t &last, uint32_t hour, uint32_t minute, uint32_t second, bool *nextDay);
 
+
+/*
+ * Holds the Earth's precession and nutation of an instant for every almanac until released; only the Earth's rotation
+ * is computed for each. For many almanacs within a day, where they move by less than 0.2": precession some 0.14" a
+ * day, and nutation's fastest terms about 0.1". The day's almanac holds them; a sight reduction never does
+ */
+void hold_earth_orientation(timepoint_t timepoint);
+void release_earth_orientation();
 
 void step0_set_time_body(almanac_t *almanac, timepoint_t timepoint, uint8_t body, Vector3D observerPosition);
 void step0_iterate_position(almanac_t *observation, Vector3D observerPosition);
