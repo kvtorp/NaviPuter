@@ -209,6 +209,16 @@ void DayAlmanacView::drawTwilight(const char *date) {
     screen.print("      Begins Ends");
 
     for (uint8_t i = 0; i < TWILIGHTS; i++) {
+        // The Sun never as deep as the twilight's depth: it lasts all night, as the light nights of the north in
+        // summer; never as high: dark all day, in the polar night
+        const bool allNight = day.dawn[i].state == day_event_t::ABOVE && day.dusk[i].state == day_event_t::ABOVE;
+        const bool allDark = day.dawn[i].state == day_event_t::BELOW && day.dusk[i].state == day_event_t::BELOW;
+
+        if (allNight || allDark) {
+            screen.printf("\n%-5s %s", NAMES[i], allNight ? "lasts all night" : "dark all day");
+            continue;
+        }
+
         char begins[16];
         char ends[16];
         format_twilight(begins, sizeof(begins), day.dawn[i], julianDay);

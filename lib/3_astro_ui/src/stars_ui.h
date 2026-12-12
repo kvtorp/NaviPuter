@@ -32,9 +32,9 @@ private:
 
 /*
  * Ortho > Almanac > Day: the day of the device's date at the origin, on three pages: the Sun's rising, meridian
- * passage and setting; the twilights; the Moon's, with its phase drawn, north up and east to the left. Times UTC, to
- * the minute, +1 or -1 after one on the day before or after in UTC. ; and . turn the page, , and / go a day back and
- * on; any other key leaves
+ * passage and setting; the twilights, or that one lasts all night or never comes; the Moon's, with its phase drawn,
+ * north up and east to the left. Times UTC, to the minute, +1 or -1 after one on the day before or after in UTC. ; and
+ * . turn the page, , and / go a day back and on; any other key leaves
  */
 class DayAlmanacView : public View {
 public:

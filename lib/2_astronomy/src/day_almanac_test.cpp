@@ -60,6 +60,11 @@ static const reference_day_t DAYS[] = {
       { ABOVE, 0 }, { 43307.9, 43.803 }, { ABOVE, 0 },
       { ABOVE, ABOVE, ABOVE }, { ABOVE, ABOVE, ABOVE },
       { 41630.8, 88.984 }, { 64099.9, 18.403 }, { 84556.0, 262.352 }, 0.4528 },
+    // Light nights, "lyse naetter": the Sun no deeper than 10.5 degrees, so civil twilight ends, nautical never begins
+    { "Tisvildeleje", 56.06, 12.08, 2026, 6, 21, 2461212.466447,
+      { 11575.2, 42.823 }, { 43308.4, 57.387 }, { 75041.2, 317.176 },
+      { 7780.5, ABOVE, ABOVE }, { 78835.7, ABOVE, ABOVE },
+      { 41836.1, 89.575 }, { 64149.2, 31.947 }, { 85338.8, 264.969 }, 0.4548 },
     // Far east: the day begins at 11:01 UTC the day before
     { "Auckland", -36.85, 174.76, 2026, 12, 17, 2461391.014560,
       { 16531.9, 120.379 }, { 42950.9, 76.498 }, { 69375.1, 239.590 },
@@ -153,7 +158,7 @@ void test_day_almanac(self_test_t *test) {
         snprintf(name, sizeof(name), "%s: the Moon's part lit at mean noon", reference.name);
         check_near(test, name, day.moonLit, reference.lit, LIT_TOLERANCE, "");
 
-        // All four days fall between a new moon and the full one after it
+        // All the days fall between a new moon and the full one after it
         snprintf(name, sizeof(name), "%s: the Moon waxes", reference.name);
         check_true(test, name, day.moonWaxing);
     }
