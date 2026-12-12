@@ -72,6 +72,61 @@ static const reference_day_t DAYS[] = {
       { 42224.3, 90.763 }, { 64543.8, 51.751 }, { 86309.8, 273.003 }, 0.4786 },
 };
 
+/*
+ * The calendar of each day, in the order of DAYS: its entries, and the states at the mean midnight and after the last
+ * event. Counted from the events above: two states at the start, then each event found
+ */
+typedef struct reference_calendar_t {
+    uint8_t entries;
+    sun_light_t lightAtStart;
+    bool moonUpAtStart;
+    sun_light_t lightAtEnd;
+    bool moonUpAtEnd;
+} reference_calendar_t;
+
+static const reference_calendar_t CALENDARS[] = {
+    { 13, SUN_NIGHT, false, SUN_NIGHT, true },          // Sitges: the Moon rises at noon, sets after midnight
+    { 11, SUN_NIGHT, false, SUN_NIGHT, true },          // Tromso, polar night: the twilights, the Sun's noon below
+    { 6, SUN_DAY, false, SUN_DAY, false },              // Tromso, midnight sun
+    { 10, SUN_NAUTICAL, false, SUN_NAUTICAL, false },   // Tisvildeleje: never darker than nautical twilight
+    { 14, SUN_NIGHT, false, SUN_NIGHT, false },         // Auckland
+};
+
+static_assert(sizeof(CALENDARS) / sizeof(CALENDARS[0]) == sizeof(DAYS) / sizeof(DAYS[0]), "A calendar for each day");
+
+static void check_calendar(self_test_t *test, const char *place, const day_almanac_t &day,
+                           const reference_calendar_t &reference) {
+    char name[96];
+    day_entry_t entries[DAY_ENTRIES];
+    const uint8_t count = day_calendar(day, entries);
+
+    snprintf(name, sizeof(name), "%s: calendar, %u entries", place, reference.entries);
+    if (!check_true(test, name, count == reference.entries)) {
+        return;
+    }
+
+    bool ordered = entries[0].what == day_entry_t::SUN_AT_START && entries[1].what == day_entry_t::MOON_AT_START;
+
+    for (uint8_t i = 1; i < count; i++) {
+        ordered = ordered && entries[i].julianDate >= entries[i - 1].julianDate && entries[i].julianDate >= day.start
+                  && entries[i].julianDate < day.start + 1;
+    }
+
+    snprintf(name, sizeof(name), "%s: calendar, the states at the start first, then in the order of time", place);
+    check_true(test, name, ordered);
+
+    snprintf(name, sizeof(name), "%s: calendar, the Sun's light and the Moon at the mean midnight", place);
+    check_true(test, name, entries[0].light == reference.lightAtStart && entries[1].moonUp == reference.moonUpAtStart);
+
+    snprintf(name, sizeof(name), "%s: calendar, the Sun's light and the Moon after the last event", place);
+    check_true(test, name, entries[count - 1].light == reference.lightAtEnd
+                           && entries[count - 1].moonUp == reference.moonUpAtEnd);
+
+    // A day of the Sun ends where the next begins, near enough: what the light is at the end, it is at the start
+    snprintf(name, sizeof(name), "%s: calendar, the Sun's light the same at both ends of the day", place);
+    check_true(test, name, entries[count - 1].light == entries[0].light);
+}
+
 static decltype(day_event_t::state) expected_state(const double second) {
     return second == ABOVE ? day_event_t::ABOVE : second == BELOW ? day_event_t::BELOW
            : second == NO_EVENT ? day_event_t::NONE : day_event_t::FOUND;
@@ -126,7 +181,8 @@ static void check_twilight(self_test_t *test, const char *place, const char *wha
 }
 
 void test_day_almanac(self_test_t *test) {
-    for (const reference_day_t &reference : DAYS) {
+    for (size_t d = 0; d < sizeof(DAYS) / sizeof(DAYS[0]); d++) {
+        const reference_day_t &reference = DAYS[d];
         char name[96];
         const position_coords place = position_at_lat_lon(reference.latitude, reference.longitude);
 
@@ -161,5 +217,7 @@ void test_day_almanac(self_test_t *test) {
         // All the days fall between a new moon and the full one after it
         snprintf(name, sizeof(name), "%s: the Moon waxes", reference.name);
         check_true(test, name, day.moonWaxing);
+
+        check_calendar(test, reference.name, day, CALENDARS[d]);
     }
 }

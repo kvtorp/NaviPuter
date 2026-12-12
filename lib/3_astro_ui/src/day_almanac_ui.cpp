@@ -12,6 +12,8 @@ static constexpr int32_t MOON_Y = 50;
 static constexpr int32_t MOON_RADIUS_DOWN = 22;
 static constexpr uint16_t MOON_LIT = TFT_WHITE;
 static constexpr uint16_t MOON_DARK = TFT_DARKGREY;
+// Of the calendar: entries on a screen, under the date
+static constexpr uint8_t CALENDAR_LINES = 5;
 
 
 void DayAlmanacView::enter() {
@@ -22,30 +24,42 @@ void DayAlmanacView::enter() {
         return;
     }
 
-    const timepoint_t now = get_now();
-    julianDay = julian_day_number(now.year, now.month, now.day);
+    // The place's mean day that holds the time set: its date, where the local mean time is the UTC moved by the
+    // longitude's hours
+    timepoint_t now = get_now();
+    compute_julian_date(&now);
     place = origin.position;
-    page = SUN_PAGE;
+    julianDay = (uint32_t) floor(now.julianDate + 0.5 + place.longitude / 360);
+    page = 0;
     compute();
     draw();
 }
 
-// ; and . turn the page; , and / go a day back and on
+uint8_t DayAlmanacView::calendarScreens() const {
+    return computed ? (uint8_t) ((entryCount + CALENDAR_LINES - 1) / CALENDAR_LINES) : 0;
+}
+
+// ; and . turn the page, round; , and / go a day back and on, to the same page of the Sun or the Moon
 bool DayAlmanacView::notifyCharacter(const char c) {
+    const uint8_t pages = calendarScreens() + PAGES;
+    const uint8_t screens = calendarScreens();
+
     switch (c) {
         case ';':
-            page = page == SUN_PAGE ? MOON_PAGE : (decltype(page)) (page - 1);
+            page = (uint8_t) (page == 0 ? pages - 1 : page - 1);
             break;
         case '.':
-            page = page == MOON_PAGE ? SUN_PAGE : (decltype(page)) (page + 1);
+            page = (uint8_t) (page + 1 >= pages ? 0 : page + 1);
             break;
         case ',':
             julianDay--;
             compute();
+            page = (uint8_t) (page >= screens ? calendarScreens() + page - screens : 0);
             break;
         case '/':
             julianDay++;
             compute();
+            page = (uint8_t) (page >= screens ? calendarScreens() + page - screens : 0);
             break;
         default:
             leave();
@@ -66,6 +80,7 @@ void DayAlmanacView::compute() {
     uint32_t date = 0;
     calendar_date_of(julianDay, &year, &month, &date);
     computed = compute_day_almanac(year, month, date, place, Persistence.getHeightOfEye(), &day);
+    entryCount = computed ? day_calendar(day, entries) : 0;
 
     if (!computed) {
         LOG_ERROR("ER0554", "The day's almanac could not be computed");
@@ -90,7 +105,15 @@ void DayAlmanacView::draw() {
         return;
     }
 
-    switch (page) {
+    const uint8_t screens = calendarScreens();
+
+    if (page < screens) {
+        drawCalendar(text, page);
+        screen.update();
+        return;
+    }
+
+    switch (page - screens) {
         case SUN_PAGE:
             drawSun(text);
             break;
@@ -178,6 +201,66 @@ static void format_altitude(char *text, const size_t size, const day_event_t &ev
 
     const long minutes = lround(rad2deg(event.altitude) * 60);
     snprintf(text, size, "%s%ld°%02ld'", minutes < 0 ? "-" : "", labs(minutes) / 60, labs(minutes) % 60);
+}
+
+// The name of a state of the Sun's light, as the calendar shows it
+static const char *light_name(const sun_light_t light) {
+    static const char *const NAMES[] = { "Night", "Astr. twilight", "Naut. twilight", "Civil twilight", "Day" };
+    return light <= SUN_DAY ? NAMES[light] : "?";
+}
+
+// What an entry of the calendar says, after its time
+static void format_entry(char *text, const size_t size, const day_entry_t &entry) {
+    char angle[16] = {};
+
+    switch (entry.what) {
+        case day_entry_t::SUN_AT_START:
+        case day_entry_t::TWILIGHT:
+            snprintf(text, size, "%s", light_name(entry.light));
+            return;
+        case day_entry_t::MOON_AT_START:
+            snprintf(text, size, "Moon %s", entry.moonUp ? "up" : "down");
+            return;
+        case day_entry_t::SUNRISE:
+            format_azimuth(angle, sizeof(angle), *entry.event);
+            snprintf(text, size, "Sunrise%s", angle);
+            return;
+        case day_entry_t::SUNSET:
+            format_azimuth(angle, sizeof(angle), *entry.event);
+            snprintf(text, size, "Sunset%s", angle);
+            return;
+        case day_entry_t::SUN_NOON:
+            format_altitude(angle, sizeof(angle), *entry.event);
+            snprintf(text, size, "Noon Hs %s", angle);
+            return;
+        case day_entry_t::MOONRISE:
+            format_azimuth(angle, sizeof(angle), *entry.event);
+            snprintf(text, size, "Moonrise%s", angle);
+            return;
+        case day_entry_t::MOONSET:
+            format_azimuth(angle, sizeof(angle), *entry.event);
+            snprintf(text, size, "Moonset%s", angle);
+            return;
+        default:
+            snprintf(text, size, "Moon noon");
+            return;
+    }
+}
+
+/*
+ * The day in the order of its events, in the place's local mean time: from 00:00 at the mean midnight to 24:00 at the
+ * next, the UTC moved by the longitude's hours, as the header says. Each line is the state that begins, or the event
+ */
+void DayAlmanacView::drawCalendar(const char *date, const uint8_t screenIndex) {
+    const long offset = lround(place.longitude * 4);
+    screen.printf("%s LMT%c%ld:%02ld", date, offset < 0 ? '-' : '+', labs(offset) / 60, labs(offset) % 60);
+
+    for (uint8_t i = screenIndex * CALENDAR_LINES; i < entryCount && i < (screenIndex + 1) * CALENDAR_LINES; i++) {
+        char text[24];
+        format_entry(text, sizeof(text), entries[i]);
+        const long minutes = lround((entries[i].julianDate - day.start) * 1440);
+        screen.printf("\n%02ld:%02ld %s", minutes / 60, minutes % 60, text);
+    }
 }
 
 void DayAlmanacView::drawSun(const char *date) {

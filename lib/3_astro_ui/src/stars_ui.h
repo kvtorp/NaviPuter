@@ -46,14 +46,20 @@ protected:
     void enter() override;
 
 private:
-    enum : uint8_t { SUN_PAGE, TWILIGHT_PAGE, MOON_PAGE, PAGES } page = SUN_PAGE;
-    uint32_t julianDay = 0;     // The date's Julian day number
+    // The calendar's screens first, as many as it takes, then these
+    enum : uint8_t { SUN_PAGE, TWILIGHT_PAGE, MOON_PAGE, PAGES };
+    uint8_t page = 0;
+    uint32_t julianDay = 0;     // The date's Julian day number, of the place's mean day
     position_coords place;
     day_almanac_t day;
     bool computed = false;
+    day_entry_t entries[DAY_ENTRIES];
+    uint8_t entryCount = 0;
 
+    uint8_t calendarScreens() const;
     void compute();
     void draw();
+    void drawCalendar(const char *date, uint8_t screenIndex);
     void drawSun(const char *date);
     void drawTwilight(const char *date);
     void drawMoon(const char *date);

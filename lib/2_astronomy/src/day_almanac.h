@@ -11,6 +11,9 @@
 // Civil, nautical and astronomical: the Sun's centre 6, 12 and 18 degrees below the horizon
 constexpr uint8_t TWILIGHTS = 3;
 
+// The light of the Sun, darkest first: below the astronomical twilight, in one of the twilights, or above the horizon
+typedef enum : uint8_t { SUN_NIGHT, SUN_ASTRONOMICAL, SUN_NAUTICAL, SUN_CIVIL, SUN_DAY } sun_light_t;
+
 /*
  * One event of the day. FOUND: at julianDate, UTC, to the second. Without one: ABOVE or BELOW, the body (or the level)
  * stays on that side all day; NONE, it crosses, but the other way only, as the Moon that sets and rises again the next
@@ -46,6 +49,8 @@ typedef struct day_almanac_t {
     day_event_t moonSet;
     double moonLit = 0;             // Of the disc, 0 to 1
     bool moonWaxing = false;        // East of the Sun: the dark limb leads
+    sun_light_t lightAtStart = SUN_NIGHT;   // At the mean midnight
+    bool moonUpAtStart = false;             // Its upper limb above the horizon, at the mean midnight
 } day_almanac_t;
 
 /*
@@ -54,5 +59,28 @@ typedef struct day_almanac_t {
  */
 bool compute_day_almanac(uint32_t year, uint32_t month, uint32_t day, const position_coords &place, double heightOfEye,
                          day_almanac_t *almanac);
+
+/*
+ * The day as a calendar: the states at the mean midnight, then every event found, in the order of their times. Each
+ * entry carries the states from its time on, the Sun's light and whether the Moon is up, so that the day reads as a
+ * sequence of states as well as of events. Sunrise begins the day, sunset the civil twilight; a twilight begins in the
+ * morning as the Sun comes up through its depth, and the next darker one begins in the evening as the Sun goes down
+ * through it
+ */
+typedef struct day_entry_t {
+    enum : uint8_t {
+        SUN_AT_START, MOON_AT_START, TWILIGHT, SUNRISE, SUN_NOON, SUNSET, MOONRISE, MOON_NOON, MOONSET
+    } what = SUN_AT_START;
+    double julianDate = 0;
+    const day_event_t *event = nullptr;     // In the almanac; none for the states at the start
+    sun_light_t light = SUN_NIGHT;          // From this time on
+    bool moonUp = false;
+} day_entry_t;
+
+// Two states at the start, the Sun's nine events and the Moon's three
+constexpr uint8_t DAY_ENTRIES = 14;
+
+// The calendar of the almanac's day, into entries; the count. The entries point into the almanac
+uint8_t day_calendar(const day_almanac_t &almanac, day_entry_t entries[DAY_ENTRIES]);
 
 #endif //NAVIPUTER_DAY_ALMANAC_H
