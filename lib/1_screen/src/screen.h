@@ -45,6 +45,10 @@ public:
 
     virtual void notifyEnter();
 
+    // Takes typing, shown in the prompt under the canvas. A page that does not has no prompt: the canvas reaches down
+    // over its room
+    virtual bool takesTyping() const { return false; }
+
 protected:
     Page *parent = nullptr;
 
@@ -84,8 +88,12 @@ public:
 };
 
 
-// The lines of the canvas, and so the most entries a menu can show
-constexpr uint8_t MENU_MAX_ENTRIES = 6;
+// The lines of the canvas: with the prompt under it, and without, as on a page that takes no typing
+constexpr uint8_t PROMPTED_LINES = 6;
+constexpr uint8_t SCREEN_LINES = 7;
+
+// A menu takes no typing, a number opens an entry: its lines, the most entries it can show
+constexpr uint8_t MENU_MAX_ENTRIES = SCREEN_LINES;
 
 // The entries, numbered from 1; a number opens that entry
 class MenuBase : public Page {
@@ -165,8 +173,15 @@ public:
     // name; the log has them as one line
     void printBottomCorners(const char *left, const char *right);
 
-    // The usual layout: the canvas above the prompt, cleared, and shown by update()
+    /*
+     * The usual layout, cleared, and shown by update(): the canvas inside a margin, above the prompt for a page that
+     * takes typing, down to the bottom for one that does not. The page that has the keys decides, as it clears: a
+     * page passed through on the way to another, as a wizard on the way to its next input, changes nothing
+     */
     void clearScreen();
+
+    // Of the canvas in the usual layout, as the last clearScreen laid it out: pixels
+    int32_t canvasHeight() const;
 
     void update();
 
@@ -183,6 +198,10 @@ public:
 
 private:
     void drawFrame();
+
+    // The layout the display shows: with the prompt or without; none after the whole display was used, or at the start
+    bool prompted = true;
+    bool laidOut = false;
 
     // The text written since the screen was last shown, for the log
     char shown[MESSAGE_LENGTH * 2] = {};
@@ -223,6 +242,9 @@ public:
     void lockCaps();
 
     void unlockCaps();
+
+    // The page that has the keys takes typing: the layout has the prompt
+    bool prompting() const;
 
 private:
     // One press of the keys: the special keys, and the characters typed
@@ -318,6 +340,8 @@ protected:
 // are taken in either case, and entered in upper case
 class CoordinateInput : public InputBase {
 public:
+    bool takesTyping() const override { return true; }
+
     // positive and negative: the hemisphere letters, N and S or E and W
     CoordinateInput(const char *question, char positive, char negative)
         : question(question), positive(positive), negative(negative) { }
@@ -341,6 +365,8 @@ private:
 // A name, as the files keep it: up to FILE_STRING_LENGTH characters, as typed. Nothing typed leaves without
 class NameInput : public InputBase {
 public:
+    bool takesTyping() const override { return true; }
+
     explicit NameInput(const char *question) : question(question) { }
 
     bool notifyCharacter(char c) override;
@@ -360,6 +386,8 @@ private:
 // Three whole numbers, as parse_triple reads them, such as a date or a time; not three numbers leaves without
 class TripleInput : public InputBase {
 public:
+    bool takesTyping() const override { return true; }
+
     // format: a second line telling how to write it
     TripleInput(const char *question, const char *format) : question(question), format(format) { }
 
@@ -390,6 +418,8 @@ private:
  */
 class FieldsInput : public InputBase {
 public:
+    bool takesTyping() const override { return true; }
+
     // pattern: d for a digit, any other character a separator, such as "dd:dd:dd"; three fields at most
     FieldsInput(const char *question, const char *pattern) : question(question), pattern(pattern) { }
 
@@ -544,6 +574,8 @@ private:
 // A number, typed on the wizard's own page; done() stores it, and shows the outcome or leaves
 class ScalarWizard : public WizardBase {
 public:
+    bool takesTyping() const override { return true; }
+
     explicit ScalarWizard(const char *n) : WizardBase(n) { }
 
     bool notifyCharacter(char c) override;

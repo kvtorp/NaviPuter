@@ -32,7 +32,7 @@ static const suite_t SUITES[] = {
 static constexpr size_t SUITE_COUNT = sizeof(SUITES) / sizeof(SUITES[0]);
 
 // The summary and the suites fill the six lines of the canvas
-static_assert(SUITE_COUNT + 1 <= MENU_MAX_ENTRIES, "One line per suite, and a heading");
+static_assert(SUITE_COUNT + 1 <= SCREEN_LINES, "One line per suite, and a heading");
 
 static void show_progress(const size_t suite) {
     screen.clearScreen();

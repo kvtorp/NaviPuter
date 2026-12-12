@@ -7,8 +7,8 @@
 // Kept off the stack; made on entering, turned through after
 static planned_body_t skyBodies[SKY_MAX_BODIES];
 
-// Under the time and the heading, four bodies a page
-static constexpr uint32_t SKY_WINDOW = 4;
+// Under the time and the heading, a body a line
+static constexpr uint32_t SKY_WINDOW = SCREEN_LINES - 2;
 
 void SkyList::enter() {
     first = 0;

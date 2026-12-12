@@ -27,6 +27,8 @@ enum find_use_t {
 
 class FindWaypoint : public Page {
 public:
+    bool takesTyping() const override { return true; }
+
     explicit FindWaypoint(const char *n = "Find", const find_use_t use = FIND_ANY) : Page(n), use(use) { }
 
     bool notifyCharacter(char c) override;

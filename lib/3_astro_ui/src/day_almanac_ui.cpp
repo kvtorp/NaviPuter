@@ -11,17 +11,17 @@
 static PlanWizard dayPlanWizard;
 
 // Pixels on the canvas, top down: the header, the Moon's row of signs, the Sun's, the line, the mark, its name
-static constexpr int32_t MOON_ROW = 25;
-static constexpr int32_t SUN_ROW = 37;
-static constexpr int32_t LINE_TOP = 46;
-static constexpr int32_t LINE_HEIGHT = 12;
+static constexpr int32_t MOON_ROW = 29;
+static constexpr int32_t SUN_ROW = 43;
+static constexpr int32_t LINE_TOP = 54;
+static constexpr int32_t LINE_HEIGHT = 14;
 static constexpr int32_t LINE_LEFT = 4;
 static constexpr int32_t LINE_WIDTH = 226;
 static constexpr int32_t TICK_OVER = 3;             // Midnight and noon: their ticks reach above and below the line
 static constexpr int32_t MARK_TOP = LINE_TOP + LINE_HEIGHT + 3;
 static constexpr int32_t MARK_HEIGHT = 6;
 static constexpr int32_t MARK_HALF_WIDTH = 4;
-static constexpr int32_t LABEL_TOP = MARK_TOP + MARK_HEIGHT + 1;
+static constexpr int32_t LABEL_TOP = MARK_TOP + MARK_HEIGHT + 3;
 static constexpr int32_t SIGN_RADIUS = 4;
 static constexpr int32_t ARROW_LENGTH = 7;
 static constexpr size_t LINE_CHARACTERS = 23;

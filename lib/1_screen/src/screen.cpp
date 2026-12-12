@@ -5,8 +5,9 @@
 
 
 /*
- * The layout of the display, 240 by 135 pixels lying down: the canvas at the top, inside a margin, and the prompt at
- * the bottom, under a green line
+ * The layout of the display, 240 by 135 pixels lying down: the canvas at the top, inside a margin, and for a page that
+ * takes typing the prompt at the bottom, under a green line. Without it, the canvas reaches down to the margin at the
+ * bottom
  */
 static constexpr int32_t DISPLAY_WIDTH = 240;
 static constexpr int32_t DISPLAY_HEIGHT = 135;
@@ -22,8 +23,9 @@ static constexpr int32_t FRAME_TOP = PROMPT_TOP - 3;
 static constexpr int32_t CANVAS_LEFT = 2;
 static constexpr int32_t CANVAS_TOP = 2;
 static constexpr int32_t CANVAS_WIDTH = DISPLAY_WIDTH - 2 * CANVAS_LEFT;
-// Ends 4 pixels above the line
-static constexpr int32_t CANVAS_HEIGHT = FRAME_TOP - 4 - CANVAS_TOP;
+// Ends 4 pixels above the line; without the prompt, at the margin
+static constexpr int32_t PROMPTED_CANVAS_HEIGHT = FRAME_TOP - 4 - CANVAS_TOP;
+static constexpr int32_t FULL_CANVAS_HEIGHT = DISPLAY_HEIGHT - 2 * CANVAS_TOP;
 
 
 Screen screen;
@@ -173,7 +175,6 @@ void Message::enter() {
 void Screen::init(M5Canvas *c) {
     M5Cardputer.Display.setRotation(1);
     M5Cardputer.Display.setTextSize(1);
-    drawFrame();
 
     /*
      * The font is antialiased: each pixel of a glyph is blended with the background. The background is given, black,
@@ -217,9 +218,9 @@ void Screen::printTime(const int hours, const int minutes) {
 // Drawn, not printed, so that the cursor and the text before stay as they are
 void Screen::printBottomCorners(const char *left, const char *right) {
     canvas->setTextDatum(textdatum_t::bottom_left);
-    canvas->drawString(left, 0, CANVAS_HEIGHT - 1);
+    canvas->drawString(left, 0, canvasHeight() - 1);
     canvas->setTextDatum(textdatum_t::bottom_right);
-    canvas->drawString(right, CANVAS_WIDTH - 1, CANVAS_HEIGHT - 1);
+    canvas->drawString(right, CANVAS_WIDTH - 1, canvasHeight() - 1);
     canvas->setTextDatum(textdatum_t::top_left);
 
     keep(left);
@@ -290,24 +291,46 @@ void Screen::logShown() {
     shown[0] = 0;
 }
 
-// Text wraps and scrolls inside the scroll rectangle: the part of the canvas that update() shows
+/*
+ * Laid out again when the page that has the keys wants the other layout, or after the whole display was used: the
+ * display cleared, and the frame and the prompt drawn if it takes typing. Text wraps and scrolls inside the scroll
+ * rectangle: the part of the canvas that update() shows
+ */
 void Screen::clearScreen() {
+    const bool wanted = keys.prompting();
+
+    if (!laidOut || wanted != prompted) {
+        prompted = wanted;
+        laidOut = true;
+        M5Cardputer.Display.fillScreen(TFT_BLACK);
+
+        if (prompted) {
+            drawFrame();
+            keys.prompt();
+        }
+    }
+
     shownLength = 0;
     shown[0] = 0;
     canvas->fillSprite(TFT_BLACK);
-    canvas->setScrollRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    canvas->setScrollRect(0, 0, CANVAS_WIDTH, canvasHeight());
     canvas->setCursor(0, 0);
 }
 
-// Only the part above the prompt: the rest of the canvas is not used in this layout
+int32_t Screen::canvasHeight() const {
+    return prompted ? PROMPTED_CANVAS_HEIGHT : FULL_CANVAS_HEIGHT;
+}
+
+// Only the canvas of the layout: the rest of the canvas is not used in it
 void Screen::update() {
     logShown();
-    M5Cardputer.Display.setClipRect(CANVAS_LEFT, CANVAS_TOP, CANVAS_WIDTH, CANVAS_HEIGHT);
+    M5Cardputer.Display.setClipRect(CANVAS_LEFT, CANVAS_TOP, CANVAS_WIDTH, canvasHeight());
     canvas->pushSprite(CANVAS_LEFT, CANVAS_TOP);
     M5Cardputer.Display.clearClipRect();
 }
 
 void Screen::clearFullScreen() {
+    laidOut = false;
     shownLength = 0;
     shown[0] = 0;
     canvas->fillSprite(TFT_BLACK);
@@ -321,12 +344,16 @@ void Screen::updateFullScreen() {
 }
 
 void Screen::restoreLayout() {
-    M5Cardputer.Display.fillScreen(TFT_BLACK);
-    drawFrame();
+    laidOut = false;
     clearScreen();
 }
 
+// Only in the layout with the prompt; the next clearScreen draws it if the page takes typing
 void Screen::drawPrompt(const char *typed) {
+    if (!laidOut || !prompted) {
+        return;
+    }
+
     M5Cardputer.Display.fillRect(0, PROMPT_TOP, DISPLAY_WIDTH, PROMPT_HEIGHT, TFT_BLACK);
     M5Cardputer.Display.drawString(">", 0, PROMPT_TOP);
     M5Cardputer.Display.drawString(typed, PROMPT_TEXT_LEFT, PROMPT_TOP);
@@ -479,6 +506,10 @@ void KeyboardInput::clearPrompt() {
 
 void KeyboardInput::prompt() {
     screen.drawPrompt(buffer);
+}
+
+bool KeyboardInput::prompting() const {
+    return listener != nullptr && listener->takesTyping();
 }
 
 void KeyboardInput::lockCaps() {

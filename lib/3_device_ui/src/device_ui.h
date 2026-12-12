@@ -173,6 +173,8 @@ private:
  */
 class FlashSpanWizard : public WizardBase {
 public:
+    bool takesTyping() const override { return true; }
+
     FlashSpanWizard() : WizardBase("Flash span") { }
 
     bool notifyCharacter(char c) override;

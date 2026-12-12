@@ -9,7 +9,7 @@
  */
 
 static constexpr uint8_t COPY_PAGES_FIRST = 4;
-static constexpr uint8_t COPY_LINES = MENU_MAX_ENTRIES - 1;
+static constexpr uint8_t COPY_LINES = SCREEN_LINES - 1;
 static constexpr uint8_t COPY_COUNT = DATA_FILE_COUNT * DATA_COPIES;
 static constexpr uint8_t COPY_PAGES = (COPY_COUNT + COPY_LINES - 1) / COPY_LINES;
 static constexpr uint8_t HEALTH_PAGES = COPY_PAGES_FIRST + COPY_PAGES;

@@ -83,6 +83,8 @@ private:
 // Finds a body by name as it is typed; Tab completes as far as the names agree. Enter takes the first match
 class BodyChooser : public Page {
 public:
+    bool takesTyping() const override { return true; }
+
     explicit BodyChooser(const char *n) : Page(n) { }
 
     bool notifyCharacter(char c) override;
@@ -170,6 +172,8 @@ protected:
 // Sextant altitude, as parse_altitude reads it. Not an altitude asks again
 class AltitudeInput : public InputBase {
 public:
+    bool takesTyping() const override { return true; }
+
     bool notifyCharacter(char c) override;
 
     void notifyEnter() override;
@@ -375,7 +379,7 @@ protected:
 
 
 // Under the heading
-constexpr uint8_t ECLIPSE_LINES = MENU_MAX_ENTRIES - 1;
+constexpr uint8_t ECLIPSE_LINES = SCREEN_LINES - 1;
 
 /*
  * Ortho > Time > Jupiter's moons: the eclipses from the device's time on, the one to come marked. The arrow keys move
@@ -559,7 +563,7 @@ public:
 
     bool notifyCharacter(char c) override;
 
-    static constexpr uint32_t LIST_WINDOW = 6;
+    static constexpr uint32_t LIST_WINDOW = SCREEN_LINES;
 
 protected:
     void enter() override;
