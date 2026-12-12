@@ -24,43 +24,58 @@ void DayAlmanacView::enter() {
         return;
     }
 
-    // The place's mean day that holds the time set: its date, where the local mean time is the UTC moved by the
-    // longitude's hours
+    // The day that holds the time set: the date's mean day first, then the one before or after if the time falls
+    // between the mean and the apparent midnight
     timepoint_t now = get_now();
     compute_julian_date(&now);
     place = origin.position;
     julianDay = (uint32_t) floor(now.julianDate + 0.5 + place.longitude / 360);
-    page = 0;
+    selected = 0;
     compute();
+
+    const int8_t step = computed && now.julianDate < day.start ? -1 : computed && now.julianDate >= day.end ? 1 : 0;
+
+    if (step != 0) {
+        julianDay += step;
+        compute();
+    }
+
+    // On the calendar, at the last entry the time set has passed
+    for (uint8_t i = 1; i < entryCount && entries[i].julianDate <= now.julianDate; i++) {
+        selected = i;
+    }
+
     draw();
 }
 
-uint8_t DayAlmanacView::calendarScreens() const {
-    return computed ? (uint8_t) ((entryCount + CALENDAR_LINES - 1) / CALENDAR_LINES) : 0;
+// Back from the message that the time is set: the same entry
+void DayAlmanacView::resume() {
+    draw();
 }
 
-// ; and . turn the page, round; , and / go a day back and on, to the same page of the Sun or the Moon
+/*
+ * ; and . move along the calendar's entries, one by one, and on through the pages of the Sun, the twilights and the
+ * Moon, round; , and / go a day back and on, to the same place. Any other key leaves
+ */
 bool DayAlmanacView::notifyCharacter(const char c) {
-    const uint8_t pages = calendarScreens() + PAGES;
-    const uint8_t screens = calendarScreens();
+    const uint8_t places = (uint8_t) (entryCount + PAGES);
 
     switch (c) {
         case ';':
-            page = (uint8_t) (page == 0 ? pages - 1 : page - 1);
+            selected = (uint8_t) (selected == 0 ? places - 1 : selected - 1);
             break;
         case '.':
-            page = (uint8_t) (page + 1 >= pages ? 0 : page + 1);
+            selected = (uint8_t) (selected + 1 >= places ? 0 : selected + 1);
             break;
         case ',':
-            julianDay--;
+        case '/': {
+            const bool onPage = selected >= entryCount;
+            const uint8_t pageIndex = (uint8_t) (selected - entryCount);
+            julianDay += c == '/' ? 1 : -1;
             compute();
-            page = (uint8_t) (page >= screens ? calendarScreens() + page - screens : 0);
+            selected = onPage ? (uint8_t) (entryCount + pageIndex) : selected < entryCount ? selected : 0;
             break;
-        case '/':
-            julianDay++;
-            compute();
-            page = (uint8_t) (page >= screens ? calendarScreens() + page - screens : 0);
-            break;
+        }
         default:
             leave();
             return false;
@@ -68,6 +83,25 @@ bool DayAlmanacView::notifyCharacter(const char c) {
 
     draw();
     return false;
+}
+
+// On the calendar: the device's time set to the entry's, to the minute shown, for planning the sights then
+void DayAlmanacView::notifyEnter() {
+    if (selected >= entryCount) {
+        return;
+    }
+
+    const timepoint_t time = time_at(round(entries[selected].julianDate * 1440) / 1440);
+    set_now(time);
+    LOG_STATUS("Device time set from the day's calendar: %04lu-%02lu-%02lu %02lu:%02lu", (unsigned long) time.year,
+               (unsigned long) time.month, (unsigned long) time.day, (unsigned long) time.hour,
+               (unsigned long) time.minute);
+
+    char text[96];
+    snprintf(text, sizeof(text), "Time set to\n%04lu-%02lu-%02lu %02lu:%02lu UTC\nPlan the sights in\nOrtho > Plan > New",
+             (unsigned long) time.year, (unsigned long) time.month, (unsigned long) time.day,
+             (unsigned long) time.hour, (unsigned long) time.minute);
+    screen.message.show(this, text);
 }
 
 void DayAlmanacView::compute() {
@@ -105,15 +139,13 @@ void DayAlmanacView::draw() {
         return;
     }
 
-    const uint8_t screens = calendarScreens();
-
-    if (page < screens) {
-        drawCalendar(text, page);
+    if (selected < entryCount) {
+        drawCalendar(text);
         screen.update();
         return;
     }
 
-    switch (page - screens) {
+    switch (selected - entryCount) {
         case SUN_PAGE:
             drawSun(text);
             break;
@@ -248,18 +280,28 @@ static void format_entry(char *text, const size_t size, const day_entry_t &entry
 }
 
 /*
- * The day in the order of its events, in the place's local mean time: from 00:00 at the mean midnight to 24:00 at the
- * next, the UTC moved by the longitude's hours, as the header says. Each line is the state that begins, or the event
+ * The day in the order of its events, UTC, a screen of them at a time: the one with the marked entry. Each line is the
+ * state that begins, or the event. +1 or -1 after a time on another date than the day's, and room for it on every line
+ * if the day has one
  */
-void DayAlmanacView::drawCalendar(const char *date, const uint8_t screenIndex) {
-    const long offset = lround(place.longitude * 4);
-    screen.printf("%s LMT%c%ld:%02ld", date, offset < 0 ? '-' : '+', labs(offset) / 60, labs(offset) % 60);
+void DayAlmanacView::drawCalendar(const char *date) {
+    bool otherDates = false;
 
-    for (uint8_t i = screenIndex * CALENDAR_LINES; i < entryCount && i < (screenIndex + 1) * CALENDAR_LINES; i++) {
+    for (uint8_t i = 0; i < entryCount; i++) {
+        char time[16];
+        format_time(time, sizeof(time), entries[i].julianDate, julianDay);
+        otherDates = otherDates || strlen(time) > 5;
+    }
+
+    screen.printf("%s UTC", date);
+    const uint8_t first = (uint8_t) (selected / CALENDAR_LINES * CALENDAR_LINES);
+
+    for (uint8_t i = first; i < entryCount && i < first + CALENDAR_LINES; i++) {
+        char time[16];
         char text[24];
+        format_time(time, sizeof(time), entries[i].julianDate, julianDay);
         format_entry(text, sizeof(text), entries[i]);
-        const long minutes = lround((entries[i].julianDate - day.start) * 1440);
-        screen.printf("\n%02ld:%02ld %s", minutes / 60, minutes % 60, text);
+        screen.printf("\n%s%-*s %s", i == selected ? "▶" : " ", otherDates ? 7 : 5, time, text);
     }
 }
 

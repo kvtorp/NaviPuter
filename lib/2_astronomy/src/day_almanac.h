@@ -27,18 +27,20 @@ typedef struct day_event_t {
 } day_event_t;
 
 /*
- * The day is the place's mean solar day: from its mean midnight, the date's 0h UTC less the longitude's hours, for a
- * day. So the times of a rising and a setting are those of one day as they are lived there, also far east or west.
- * Times are UTC.
+ * The day is the place's apparent solar day: from the Sun's passage of the meridian below the pole, midnight, through
+ * its passage above, noon, to the next midnight. The date's: the one whose midnights are nearest its mean midnights,
+ * its 0h UTC less the longitude's hours. So the times of a rising and a setting are those of one day as they are lived
+ * there, also far east or west. Times are UTC. At a pole, without the Sun's azimuth, the mean day.
  *
  * Rising and setting: the upper limb on the astronomical horizon, as the almanacs define them; the device's refraction
  * at the horizon, at sea level. The Moon's from where the observer stands, its parallax and semi-diameter of the
  * moment. A twilight begins and ends with the Sun's centre the twilight's depth below the horizon, geometrically.
  * Meridian passage: the body on the meridian, to the south or north, at its highest; its sextant altitude there, for the
- * height of eye. The Moon's phase: the part of its disc lit, and whether it waxes, at the place's mean noon
+ * height of eye. The Moon's phase: the part of its disc lit, and whether it waxes, halfway through the day
  */
 typedef struct day_almanac_t {
-    double start = 0;               // The Julian date of the mean midnight, UTC
+    double start = 0;               // The Julian date of the midnight that begins the day, UTC
+    double end = 0;                 // and of the one that ends it
     day_event_t sunRise;
     day_event_t sunNoon;
     day_event_t sunSet;
@@ -49,8 +51,8 @@ typedef struct day_almanac_t {
     day_event_t moonSet;
     double moonLit = 0;             // Of the disc, 0 to 1
     bool moonWaxing = false;        // East of the Sun: the dark limb leads
-    sun_light_t lightAtStart = SUN_NIGHT;   // At the mean midnight
-    bool moonUpAtStart = false;             // Its upper limb above the horizon, at the mean midnight
+    sun_light_t lightAtStart = SUN_NIGHT;   // At the midnight that begins the day
+    bool moonUpAtStart = false;             // Its upper limb above the horizon, then
 } day_almanac_t;
 
 /*
@@ -61,7 +63,7 @@ bool compute_day_almanac(uint32_t year, uint32_t month, uint32_t day, const posi
                          day_almanac_t *almanac);
 
 /*
- * The day as a calendar: the states at the mean midnight, then every event found, in the order of their times. Each
+ * The day as a calendar: the states at the midnight that begins it, then every event found, in the order of their times. Each
  * entry carries the states from its time on, the Sun's light and whether the Moon is up, so that the day reads as a
  * sequence of states as well as of events. Sunrise begins the day, sunset the civil twilight; a twilight begins in the
  * morning as the Sun comes up through its depth, and the next darker one begins in the evening as the Sun goes down

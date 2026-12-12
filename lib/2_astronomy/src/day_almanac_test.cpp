@@ -9,8 +9,8 @@
  * The day's almanac against Skyfield 1.53 from JPL DE440, under the device's own definitions: UT1 = UTC, TT 69.184 s
  * after, the upper limb on the horizon with Bennett's refraction for 24 C and 1013.25 hPa, the Moon's semi-diameter of
  * the moment, the twilights by the geometric altitude of the Sun's centre, meridian passage where the azimuth passes
- * south or north. Seconds from the day's mean midnight. Made with skyfield's find_discrete, sampling every 20 minutes
- * as the device does
+ * south or north. The day from the Sun's passage of the meridian below the pole to the next. Seconds from the day's
+ * mean midnight. Made with skyfield's find_discrete, sampling every 20 minutes as the device does
  */
 
 // Seconds: the device gives the first whole second after the event
@@ -38,6 +38,8 @@ typedef struct reference_day_t {
     uint32_t month;
     uint32_t day;
     double start;                       // The Julian date of the mean midnight
+    double midnight;                    // The Sun's passage below the pole that begins the day, and the next
+    double nextMidnight;
     reference_event_t sunRise, sunNoon, sunSet;
     double dawn[TWILIGHTS];
     double dusk[TWILIGHTS];
@@ -46,30 +48,31 @@ typedef struct reference_day_t {
 } reference_day_t;
 
 static const reference_day_t DAYS[] = {
-    { "Sitges", 41 + 14.8 / 60, 1 + 47.5 / 60, 2026, 12, 17, 2461391.495023,
+    { "Sitges", 41 + 14.8 / 60, 1 + 47.5 / 60, 2026, 12, 17, 2461391.495023, -249.3, 86180.1,
       { 26394.0, 120.985 }, { 42965.3, 25.422 }, { 59533.1, 238.997 },
       { 24511.8, 22424.9, 20408.1 }, { 61415.3, 63502.2, 65518.9 },
       { 43097.7, 87.178 }, { 65777.2, 51.953 }, { NO_EVENT, 0 }, 0.5275 },
     // Polar night: the Sun stays down, its passage below the horizon; civil twilight at noon
-    { "Tromso", 69.65, 18.96, 2026, 12, 17, 2461391.447338,
+    { "Tromso", 69.65, 18.96, 2026, 12, 17, 2461391.447338, -251.0, 86178.3,
       { BELOW, 0 }, { 42963.5, NOT_SEEN }, { BELOW, 0 },
       { 35000.5, 28767.8, 24074.4 }, { 50918.0, 57150.0, 61842.4 },
       { 42257.6, 84.978 }, { 65653.2, 22.996 }, { NO_EVENT, 0 }, 0.5226 },
     // Midnight sun: up all day, and never as deep as civil twilight
-    { "Tromso", 69.65, 18.96, 2026, 6, 21, 2461212.447338,
+    { "Tromso", 69.65, 18.96, 2026, 6, 21, 2461212.447338, 101.4, 86514.5,
       { ABOVE, 0 }, { 43307.9, 43.803 }, { ABOVE, 0 },
       { ABOVE, ABOVE, ABOVE }, { ABOVE, ABOVE, ABOVE },
       { 41630.8, 88.984 }, { 64099.9, 18.403 }, { 84556.0, 262.352 }, 0.4528 },
     // Light nights, "lyse naetter": the Sun no deeper than 10.5 degrees, so civil twilight ends, nautical never begins
-    { "Tisvildeleje", 56.06, 12.08, 2026, 6, 21, 2461212.466447,
+    { "Tisvildeleje", 56.06, 12.08, 2026, 6, 21, 2461212.466447, 101.8, 86514.9,
       { 11575.2, 42.823 }, { 43308.4, 57.387 }, { 75041.2, 317.176 },
       { 7780.5, ABOVE, ABOVE }, { 78835.7, ABOVE, ABOVE },
       { 41836.1, 89.575 }, { 64149.2, 31.947 }, { 85338.8, 264.969 }, 0.4548 },
-    // Far east: the day begins at 11:01 UTC the day before
-    { "Auckland", -36.85, 174.76, 2026, 12, 17, 2461391.014560,
+    // Far east: the day begins at 10:57 UTC the day before. The Moon sets at 86309.8, after the apparent midnight
+    // that ends the day
+    { "Auckland", -36.85, 174.76, 2026, 12, 17, 2461391.014560, -263.7, 86165.6,
       { 16531.9, 120.379 }, { 42950.9, 76.498 }, { 69375.1, 239.590 },
       { 14683.5, 12385.6, 9807.5 }, { 71224.6, 73524.3, 76105.4 },
-      { 42224.3, 90.763 }, { 64543.8, 51.751 }, { 86309.8, 273.003 }, 0.4786 },
+      { 42224.3, 90.763 }, { 64543.8, 51.751 }, { NO_EVENT, 0 }, 0.4786 },
 };
 
 /*
@@ -89,7 +92,7 @@ static const reference_calendar_t CALENDARS[] = {
     { 11, SUN_NIGHT, false, SUN_NIGHT, true },          // Tromso, polar night: the twilights, the Sun's noon below
     { 6, SUN_DAY, false, SUN_DAY, false },              // Tromso, midnight sun
     { 10, SUN_NAUTICAL, false, SUN_NAUTICAL, false },   // Tisvildeleje: never darker than nautical twilight
-    { 14, SUN_NIGHT, false, SUN_NIGHT, false },         // Auckland
+    { 13, SUN_NIGHT, false, SUN_NIGHT, true },          // Auckland: the Moon sets the next day
 };
 
 static_assert(sizeof(CALENDARS) / sizeof(CALENDARS[0]) == sizeof(DAYS) / sizeof(DAYS[0]), "A calendar for each day");
@@ -109,7 +112,7 @@ static void check_calendar(self_test_t *test, const char *place, const day_alman
 
     for (uint8_t i = 1; i < count; i++) {
         ordered = ordered && entries[i].julianDate >= entries[i - 1].julianDate && entries[i].julianDate >= day.start
-                  && entries[i].julianDate < day.start + 1;
+                  && entries[i].julianDate < day.end;
     }
 
     snprintf(name, sizeof(name), "%s: calendar, the states at the start first, then in the order of time", place);
@@ -195,21 +198,25 @@ void test_day_almanac(self_test_t *test) {
             continue;
         }
 
-        snprintf(name, sizeof(name), "%s: the day begins at the mean midnight, Julian date", reference.name);
-        check_near(test, name, day.start, reference.start, 0.5 / 86400, "");
+        snprintf(name, sizeof(name), "%s: the day begins at the Sun's passage below the pole, seconds", reference.name);
+        check_near(test, name, (day.start - reference.start) * 86400, reference.midnight, SECONDS_TOLERANCE, "s");
+        snprintf(name, sizeof(name), "%s: the day ends at the next, seconds", reference.name);
+        check_near(test, name, (day.end - reference.start) * 86400, reference.nextMidnight, SECONDS_TOLERANCE, "s");
 
-        check_event(test, reference.name, "sunrise", day.sunRise, day.start, reference.sunRise, false);
-        check_event(test, reference.name, "Sun's meridian passage", day.sunNoon, day.start, reference.sunNoon, true);
-        check_event(test, reference.name, "sunset", day.sunSet, day.start, reference.sunSet, false);
+        check_event(test, reference.name, "sunrise", day.sunRise, reference.start, reference.sunRise, false);
+        check_event(test, reference.name, "Sun's meridian passage", day.sunNoon, reference.start, reference.sunNoon,
+                    true);
+        check_event(test, reference.name, "sunset", day.sunSet, reference.start, reference.sunSet, false);
 
         for (uint8_t i = 0; i < TWILIGHTS; i++) {
-            check_twilight(test, reference.name, "twilight begins", i, day.dawn[i], day.start, reference.dawn[i]);
-            check_twilight(test, reference.name, "twilight ends", i, day.dusk[i], day.start, reference.dusk[i]);
+            check_twilight(test, reference.name, "twilight begins", i, day.dawn[i], reference.start, reference.dawn[i]);
+            check_twilight(test, reference.name, "twilight ends", i, day.dusk[i], reference.start, reference.dusk[i]);
         }
 
-        check_event(test, reference.name, "moonrise", day.moonRise, day.start, reference.moonRise, false);
-        check_event(test, reference.name, "Moon's meridian passage", day.moonNoon, day.start, reference.moonNoon, true);
-        check_event(test, reference.name, "moonset", day.moonSet, day.start, reference.moonSet, false);
+        check_event(test, reference.name, "moonrise", day.moonRise, reference.start, reference.moonRise, false);
+        check_event(test, reference.name, "Moon's meridian passage", day.moonNoon, reference.start,
+                    reference.moonNoon, true);
+        check_event(test, reference.name, "moonset", day.moonSet, reference.start, reference.moonSet, false);
 
         snprintf(name, sizeof(name), "%s: the Moon's part lit at mean noon", reference.name);
         check_near(test, name, day.moonLit, reference.lit, LIT_TOLERANCE, "");

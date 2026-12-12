@@ -10,10 +10,14 @@ static constexpr int32_t DAY_SECONDS = 86400;
 /*
  * The altitude is sampled every 20 minutes through the day, and each crossing found between two samples is narrowed
  * down to the second. Two crossings of one level closer together than that are missed: a body that grazes the horizon,
- * which happens near the poles only
+ * which happens near the poles only.
+ *
+ * The day is the apparent solar day, from the Sun's passage below the pole to the next: within the equation of time,
+ * at most 16.5 minutes, of the mean midnights. The samples reach a step beyond these on both sides
  */
 static constexpr int32_t SAMPLE_STEP = 1200;
-static constexpr int32_t SAMPLES = DAY_SECONDS / SAMPLE_STEP + 1;
+static constexpr int32_t MARGIN = SAMPLE_STEP;
+static constexpr int32_t SAMPLES = (DAY_SECONDS + 2 * MARGIN) / SAMPLE_STEP + 1;
 
 static constexpr double DEGREE = M_PI / 180;
 static constexpr double TWILIGHT_DEPTH[TWILIGHTS] = { 6 * DEGREE, 12 * DEGREE, 18 * DEGREE };
@@ -36,12 +40,14 @@ typedef struct day_sample_t {
     horizon_position_t horizon;
 } day_sample_t;
 
-// One body through the day at one place
+// One body through the day at one place: seconds from start, the first sample; its events looked for from to to
 typedef struct day_body_t {
     uint8_t body;
     double start;
     Vector3D location;
     double heightOfEye;
+    int32_t from;
+    int32_t to;
 } day_body_t;
 
 // What the events measure: zero at the event
@@ -160,7 +166,8 @@ static bool narrow(const day_body_t &body, const day_measure_t what, const doubl
     return sample_at(body, after, at);
 }
 
-// The first crossing of the day of the measure, upwards or downwards; without one, which side it keeps to
+// The first crossing of the measure, upwards or downwards, from the body's from to its to; without one, which side it
+// keeps to
 static bool find_event(const day_body_t &body, const day_measure_t what, const double depth, const bool upwards,
                        day_event_t *event) {
     *event = day_event_t();
@@ -168,9 +175,10 @@ static bool find_event(const day_body_t &body, const day_measure_t what, const d
     bool below = true;
 
     for (int32_t i = 0; i < SAMPLES; i++) {
+        const bool inside = i * SAMPLE_STEP >= body.from && i * SAMPLE_STEP <= body.to;
         const double value = measure(sampled[i], what, depth);
-        above = above && value >= 0;
-        below = below && value < 0;
+        above = above && (!inside || value >= 0);
+        below = below && (!inside || value < 0);
     }
 
     event->state = above ? day_event_t::ABOVE : below ? day_event_t::BELOW : day_event_t::NONE;
@@ -180,8 +188,9 @@ static bool find_event(const day_body_t &body, const day_measure_t what, const d
         const double next = measure(sampled[i + 1], what, depth);
         const bool crossesUp = value < 0 && next >= 0;
         const bool crossesDown = value >= 0 && next < 0;
+        const bool overlaps = (i + 1) * SAMPLE_STEP > body.from && i * SAMPLE_STEP < body.to;
 
-        if (upwards ? !crossesUp : !crossesDown) {
+        if (!overlaps || (upwards ? !crossesUp : !crossesDown)) {
             continue;
         }
 
@@ -191,6 +200,11 @@ static bool find_event(const day_body_t &body, const day_measure_t what, const d
 
         if (!narrowed) {
             return false;
+        }
+
+        // In the bracket, but before the day begins or after it ends: the other day's
+        if (second < body.from || second >= body.to) {
+            continue;
         }
 
         event->state = day_event_t::FOUND;
@@ -257,24 +271,59 @@ static bool moon_phase(const double julianDate, double *lit, bool *waxing) {
 
 
 // The events of the Sun, the twilights, and the events of the Moon
-static bool wrapComputeDay(const day_body_t &sun, const day_body_t &moon, day_almanac_t *almanac) {
+static bool wrapComputeDay(day_body_t sun, day_body_t moon, day_almanac_t *almanac) {
     const bool sunSampled = sample_day(sun);
-    const bool sunDone = sunSampled && body_events(sun, &almanac->sunRise, &almanac->sunNoon, &almanac->sunSet);
+
+    if (!sunSampled) {
+        LOG_ERROR("ER0476", "Day almanac: the Sun could not be sampled");
+        return false;
+    }
+
+    // The day: from the Sun's passage below the pole near the first mean midnight, to the next. Without the Sun's
+    // azimuth, at a pole, the mean day
+    day_event_t begins;
+    day_event_t ends;
+    const bool begun = find_event(sun, ON_MERIDIAN, 0, true, &begins);
+    sun.from = begins.state == day_event_t::FOUND ? (int32_t) lround((begins.julianDate - sun.start) * DAY_SECONDS) + 1
+               : MARGIN;
+    const bool ended = begun && find_event(sun, ON_MERIDIAN, 0, true, &ends);
+
+    if (!ended) {
+        LOG_ERROR("ER0477", "Day almanac: the Sun's passage below the pole could not be found");
+        return false;
+    }
+
+    sun.from = begins.state == day_event_t::FOUND ? sun.from - 1 : MARGIN;
+    sun.to = ends.state == day_event_t::FOUND ? (int32_t) lround((ends.julianDate - sun.start) * DAY_SECONDS)
+             : MARGIN + DAY_SECONDS;
+    moon.from = sun.from;
+    moon.to = sun.to;
+    almanac->start = sun.start + (double) sun.from / DAY_SECONDS;
+    almanac->end = sun.start + (double) sun.to / DAY_SECONDS;
+
+    const bool sunDone = body_events(sun, &almanac->sunRise, &almanac->sunNoon, &almanac->sunSet);
 
     if (!sunDone) {
         LOG_ERROR("ER0472", "Day almanac: the Sun's day could not be computed");
         return false;
     }
 
-    // At the mean midnight: up, or as many twilights deep as the Sun's centre is not below
+    // At the start: up, or as many twilights deep as the Sun's centre is not below
+    day_sample_t sunAtStart;
+    const bool sunPlaced = sample_at(sun, sun.from, &sunAtStart);
+
+    if (!sunPlaced) {
+        return false;
+    }
+
     almanac->lightAtStart = SUN_NIGHT;
 
     for (uint8_t i = TWILIGHTS; i > 0; i--) {
-        const bool above = measure(sampled[0], CENTRE_BELOW, TWILIGHT_DEPTH[i - 1]) >= 0;
+        const bool above = measure(sunAtStart.point, CENTRE_BELOW, TWILIGHT_DEPTH[i - 1]) >= 0;
         almanac->lightAtStart = above ? (sun_light_t) (SUN_NIGHT + TWILIGHTS + 1 - i) : almanac->lightAtStart;
     }
 
-    almanac->lightAtStart = measure(sampled[0], LIMB_ON_HORIZON, 0) >= 0 ? SUN_DAY : almanac->lightAtStart;
+    almanac->lightAtStart = measure(sunAtStart.point, LIMB_ON_HORIZON, 0) >= 0 ? SUN_DAY : almanac->lightAtStart;
 
     for (uint8_t i = 0; i < TWILIGHTS; i++) {
         const bool dawned = find_event(sun, CENTRE_BELOW, TWILIGHT_DEPTH[i], true, &almanac->dawn[i]);
@@ -294,9 +343,11 @@ static bool wrapComputeDay(const day_body_t &sun, const day_body_t &moon, day_al
         return false;
     }
 
-    almanac->moonUpAtStart = measure(sampled[0], LIMB_ON_HORIZON, 0) >= 0;
+    day_sample_t moonAtStart;
+    const bool moonPlaced = sample_at(moon, moon.from, &moonAtStart);
+    almanac->moonUpAtStart = moonPlaced && measure(moonAtStart.point, LIMB_ON_HORIZON, 0) >= 0;
 
-    return true;
+    return moonPlaced;
 }
 
 
@@ -305,21 +356,22 @@ bool compute_day_almanac(const uint32_t year, const uint32_t month, const uint32
     *almanac = day_almanac_t();
 
     // The date's Julian day number begins at its noon; its midnight is half a day before. Moved by the longitude, to
-    // the whole second, so that the times of the day are whole seconds
+    // the whole second, so that the times of the day are whole seconds: the mean midnight. The samples begin a margin
+    // before it
     const double midnight = julian_day_number(year, month, day) - 0.5;
     const double shift = round(-place.longitude / 360 * DAY_SECONDS) / DAY_SECONDS;
-    almanac->start = midnight + shift;
+    const double first = midnight + shift - (double) MARGIN / DAY_SECONDS;
 
-    const day_body_t sun = { .body = SOLAR_SUN, .start = almanac->start, .location = place.location,
-                             .heightOfEye = heightOfEye };
-    const day_body_t moon = { .body = SOLAR_MOON, .start = almanac->start, .location = place.location,
-                              .heightOfEye = heightOfEye };
+    const day_body_t sun = { .body = SOLAR_SUN, .start = first, .location = place.location,
+                             .heightOfEye = heightOfEye, .from = 0, .to = (SAMPLES - 1) * SAMPLE_STEP };
+    day_body_t moon = sun;
+    moon.body = SOLAR_MOON;
 
     almanacsComputed = 0;
     // For the day: the planet file stays open through every almanac, and the Earth's precession and nutation are
     // those of the mean noon, less than 0.1" from those of any instant of the day: a hundredth of a second of time
     solarSystemEphemeris.begin();
-    hold_earth_orientation(time_at(almanac->start + 0.5));
+    hold_earth_orientation(time_at(midnight + shift + 0.5));
     const bool done = wrapComputeDay(sun, moon, almanac);
     release_earth_orientation();
     solarSystemEphemeris.end();
@@ -328,7 +380,7 @@ bool compute_day_almanac(const uint32_t year, const uint32_t month, const uint32
         return false;
     }
 
-    const bool phased = moon_phase(almanac->start + 0.5, &almanac->moonLit, &almanac->moonWaxing);
+    const bool phased = moon_phase((almanac->start + almanac->end) / 2, &almanac->moonLit, &almanac->moonWaxing);
 
     if (!phased) {
         LOG_ERROR("ER0475", "Day almanac: the Moon's phase could not be computed");
