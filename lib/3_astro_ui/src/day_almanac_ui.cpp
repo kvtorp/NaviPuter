@@ -235,23 +235,35 @@ static void format_altitude(char *text, const size_t size, const day_event_t &ev
     snprintf(text, size, "%s%ld°%02ld'", minutes < 0 ? "-" : "", labs(minutes) / 60, labs(minutes) % 60);
 }
 
-// The name of a state of the Sun's light, as the calendar shows it
-static const char *light_name(const sun_light_t light) {
-    static const char *const NAMES[] = { "Night", "Astr. twilight", "Naut. twilight", "Civil twilight", "Day" };
-    return light <= SUN_DAY ? NAMES[light] : "?";
+// The states of the Sun's light: their names, and their colours, the sky's, from night to day
+static const char *const LIGHT_NAMES[] = { "Night", "Astronomical", "Nautical", "Civil", "Day" };
+
+static constexpr uint16_t rgb565(const uint8_t red, const uint8_t green, const uint8_t blue) {
+    return (uint16_t) (((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3));
 }
 
-// What an entry of the calendar says, after its time
-static void format_entry(char *text, const size_t size, const day_entry_t &entry) {
+static constexpr uint16_t LIGHT_COLOURS[] = {
+    rgb565(16, 16, 72), rgb565(24, 40, 140), rgb565(48, 96, 200), rgb565(130, 180, 240), rgb565(250, 220, 80)
+};
+
+// The swatch of a state, in a character's room before its name: pixels
+static constexpr int32_t SWATCH_WIDTH = 10;
+static constexpr int32_t SWATCH_TOP = 3;
+static constexpr int32_t SWATCH_HEIGHT = 12;
+
+// What an event of the calendar says, after its time
+static void format_event(char *text, const size_t size, const day_entry_t &entry) {
     char angle[16] = {};
 
     switch (entry.what) {
-        case day_entry_t::SUN_AT_START:
-        case day_entry_t::TWILIGHT:
-            snprintf(text, size, "%s", light_name(entry.light));
+        case day_entry_t::MIDNIGHT:
+            snprintf(text, size, "Midnight");
             return;
-        case day_entry_t::MOON_AT_START:
-            snprintf(text, size, "Moon %s", entry.moonUp ? "up" : "down");
+        case day_entry_t::DAWN:
+            snprintf(text, size, "Dawn");
+            return;
+        case day_entry_t::DUSK:
+            snprintf(text, size, "Dusk");
             return;
         case day_entry_t::SUNRISE:
             format_azimuth(angle, sizeof(angle), *entry.event);
@@ -280,8 +292,9 @@ static void format_entry(char *text, const size_t size, const day_entry_t &entry
 }
 
 /*
- * The day in the order of its events, UTC, a screen of them at a time: the one with the marked entry. Each line is the
- * state that begins, or the event. +1 or -1 after a time on another date than the day's, and room for it on every line
+ * The day as a timeline, written down: events and states in the order of their times, UTC, a screen of them at a time,
+ * the one with the marked entry. A state has its colour before its name, as the stretch it begins would have in a
+ * diagram; an event is a divider. +1 or -1 after a time on another date than the day's, and room for it on every line
  * if the day has one
  */
 void DayAlmanacView::drawCalendar(const char *date) {
@@ -297,11 +310,25 @@ void DayAlmanacView::drawCalendar(const char *date) {
     const uint8_t first = (uint8_t) (selected / CALENDAR_LINES * CALENDAR_LINES);
 
     for (uint8_t i = first; i < entryCount && i < first + CALENDAR_LINES; i++) {
+        const day_entry_t &entry = entries[i];
         char time[16];
-        char text[24];
-        format_time(time, sizeof(time), entries[i].julianDate, julianDay);
-        format_entry(text, sizeof(text), entries[i]);
-        screen.printf("\n%s%-*s %s", i == selected ? "▶" : " ", otherDates ? 7 : 5, time, text);
+        format_time(time, sizeof(time), entry.julianDate, julianDay);
+        screen.printf("\n%s%-*s ", i == selected ? "▶" : " ", otherDates ? 7 : 5, time);
+
+        if (entry.what != day_entry_t::LIGHT) {
+            char text[24];
+            format_event(text, sizeof(text), entry);
+            screen.print(text);
+            continue;
+        }
+
+        // The swatch over the room the spaces made, as printing would clear it
+        const int32_t x = screen.canvas->getCursorX();
+        const int32_t y = screen.canvas->getCursorY();
+        screen.print("  ");
+        screen.canvas->fillRect(x, y + SWATCH_TOP, SWATCH_WIDTH, SWATCH_HEIGHT, LIGHT_COLOURS[entry.light]);
+        screen.canvas->drawRect(x, y + SWATCH_TOP, SWATCH_WIDTH, SWATCH_HEIGHT, TFT_DARKGREY);
+        screen.print(entry.light <= SUN_DAY ? LIGHT_NAMES[entry.light] : "?");
     }
 }
 

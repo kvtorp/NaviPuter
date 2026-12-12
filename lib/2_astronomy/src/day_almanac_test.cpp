@@ -76,8 +76,9 @@ static const reference_day_t DAYS[] = {
 };
 
 /*
- * The calendar of each day, in the order of DAYS: its entries, and the states at the mean midnight and after the last
- * event. Counted from the events above: two states at the start, then each event found
+ * The calendar of each day, in the order of DAYS: its entries, and the states at the midnight that begins it and the
+ * one that ends it. Counted from the events above: the midnights and the light at the start, a state for each crossing
+ * of the Sun's, an event besides for dawn, sunrise, sunset and dusk, and each passage and event of the Moon's
  */
 typedef struct reference_calendar_t {
     uint8_t entries;
@@ -88,11 +89,11 @@ typedef struct reference_calendar_t {
 } reference_calendar_t;
 
 static const reference_calendar_t CALENDARS[] = {
-    { 13, SUN_NIGHT, false, SUN_NIGHT, true },          // Sitges: the Moon rises at noon, sets after midnight
-    { 11, SUN_NIGHT, false, SUN_NIGHT, true },          // Tromso, polar night: the twilights, the Sun's noon below
-    { 6, SUN_DAY, false, SUN_DAY, false },              // Tromso, midnight sun
-    { 10, SUN_NAUTICAL, false, SUN_NAUTICAL, false },   // Tisvildeleje: never darker than nautical twilight
-    { 13, SUN_NIGHT, false, SUN_NIGHT, true },          // Auckland: the Moon sets the next day
+    { 18, SUN_NIGHT, false, SUN_NIGHT, true },          // Sitges: the Moon rises at noon, sets after midnight
+    { 14, SUN_NIGHT, false, SUN_NIGHT, true },          // Tromso, polar night: the twilights, the Sun's noon below
+    { 7, SUN_DAY, false, SUN_DAY, false },              // Tromso, midnight sun
+    { 13, SUN_NAUTICAL, false, SUN_NAUTICAL, false },   // Tisvildeleje: never darker than nautical twilight
+    { 18, SUN_NIGHT, false, SUN_NIGHT, true },          // Auckland: the Moon sets the next day
 };
 
 static_assert(sizeof(CALENDARS) / sizeof(CALENDARS[0]) == sizeof(DAYS) / sizeof(DAYS[0]), "A calendar for each day");
@@ -108,26 +109,37 @@ static void check_calendar(self_test_t *test, const char *place, const day_alman
         return;
     }
 
-    bool ordered = entries[0].what == day_entry_t::SUN_AT_START && entries[1].what == day_entry_t::MOON_AT_START;
+    snprintf(name, sizeof(name), "%s: calendar, midnight and its light first, the next midnight last", place);
+    check_true(test, name, entries[0].what == day_entry_t::MIDNIGHT && entries[0].julianDate == day.start
+                           && entries[1].what == day_entry_t::LIGHT && entries[count - 1].what == day_entry_t::MIDNIGHT
+                           && entries[count - 1].julianDate == day.end);
 
-    for (uint8_t i = 1; i < count; i++) {
-        ordered = ordered && entries[i].julianDate >= entries[i - 1].julianDate && entries[i].julianDate >= day.start
-                  && entries[i].julianDate < day.end;
+    // In the order of time, and each state another than the one before: a stretch of the timeline begins with it
+    bool ordered = true;
+    bool changes = true;
+    sun_light_t light = entries[1].light;
+
+    for (uint8_t i = 2; i < count; i++) {
+        ordered = ordered && entries[i].julianDate >= entries[i - 1].julianDate;
+        changes = changes && (entries[i].what != day_entry_t::LIGHT || entries[i].light != light);
+        light = entries[i].light;
     }
 
-    snprintf(name, sizeof(name), "%s: calendar, the states at the start first, then in the order of time", place);
+    snprintf(name, sizeof(name), "%s: calendar, in the order of time", place);
     check_true(test, name, ordered);
+    snprintf(name, sizeof(name), "%s: calendar, each state another light than the one before", place);
+    check_true(test, name, changes);
 
-    snprintf(name, sizeof(name), "%s: calendar, the Sun's light and the Moon at the mean midnight", place);
-    check_true(test, name, entries[0].light == reference.lightAtStart && entries[1].moonUp == reference.moonUpAtStart);
+    snprintf(name, sizeof(name), "%s: calendar, the Sun's light and the Moon at the first midnight", place);
+    check_true(test, name, entries[1].light == reference.lightAtStart && entries[1].moonUp == reference.moonUpAtStart);
 
-    snprintf(name, sizeof(name), "%s: calendar, the Sun's light and the Moon after the last event", place);
+    snprintf(name, sizeof(name), "%s: calendar, the Sun's light and the Moon at the next midnight", place);
     check_true(test, name, entries[count - 1].light == reference.lightAtEnd
                            && entries[count - 1].moonUp == reference.moonUpAtEnd);
 
-    // A day of the Sun ends where the next begins, near enough: what the light is at the end, it is at the start
-    snprintf(name, sizeof(name), "%s: calendar, the Sun's light the same at both ends of the day", place);
-    check_true(test, name, entries[count - 1].light == entries[0].light);
+    // A day of the Sun ends where the next begins: what the light is at the end, it is at the start
+    snprintf(name, sizeof(name), "%s: calendar, the Sun's light the same at both midnights", place);
+    check_true(test, name, entries[count - 1].light == entries[1].light);
 }
 
 static decltype(day_event_t::state) expected_state(const double second) {

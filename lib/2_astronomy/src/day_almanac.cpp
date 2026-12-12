@@ -393,78 +393,93 @@ bool compute_day_almanac(const uint32_t year, const uint32_t month, const uint32
 }
 
 
-// An event found, as an entry: the Sun's light it brings, or the Moon up or down; NONE for no change
-static void add_entry(const day_event_t &event, const decltype(day_entry_t::what) what, const int8_t light,
-                      const int8_t moonUp, day_entry_t entries[DAY_ENTRIES], int8_t lights[DAY_ENTRIES],
-                      int8_t moons[DAY_ENTRIES], uint8_t *count) {
-    if (event.state != day_event_t::FOUND || *count >= DAY_ENTRIES) {
+static constexpr int8_t SAME = -1;
+
+// The calendar while it is made: each entry with the light it brings and the Moon up (1) or down (0), or SAME
+typedef struct day_draft_t {
+    day_entry_t entries[DAY_ENTRIES];
+    int8_t lights[DAY_ENTRIES];
+    int8_t moons[DAY_ENTRIES];
+    uint8_t count;
+} day_draft_t;
+
+// One entry, kept in the order of time as they come: the later ones move up one, an equal time stays before it
+static void add_entry(day_draft_t *draft, const decltype(day_entry_t::what) what, const double julianDate,
+                      const day_event_t *event, const int8_t light, const int8_t moonUp) {
+    if (draft->count >= DAY_ENTRIES) {
         return;
     }
 
-    // Kept in the order of time as they come: the later entries move up one
-    uint8_t at = *count;
+    uint8_t at = draft->count;
 
-    while (at > 0 && entries[at - 1].julianDate > event.julianDate) {
-        entries[at] = entries[at - 1];
-        lights[at] = lights[at - 1];
-        moons[at] = moons[at - 1];
+    while (at > 0 && draft->entries[at - 1].julianDate > julianDate) {
+        draft->entries[at] = draft->entries[at - 1];
+        draft->lights[at] = draft->lights[at - 1];
+        draft->moons[at] = draft->moons[at - 1];
         at--;
     }
 
-    entries[at] = day_entry_t();
-    entries[at].what = what;
-    entries[at].julianDate = event.julianDate;
-    entries[at].event = &event;
-    lights[at] = light;
-    moons[at] = moonUp;
-    (*count)++;
+    draft->entries[at] = day_entry_t();
+    draft->entries[at].what = what;
+    draft->entries[at].julianDate = julianDate;
+    draft->entries[at].event = event;
+    draft->lights[at] = light;
+    draft->moons[at] = moonUp;
+    draft->count++;
+}
+
+// An event found: the event, if it is one, then the state it brings, if any
+static void add_event(day_draft_t *draft, const day_event_t &event, const decltype(day_entry_t::what) what,
+                      const int8_t light, const int8_t moonUp) {
+    if (event.state != day_event_t::FOUND) {
+        return;
+    }
+
+    if (what != day_entry_t::LIGHT) {
+        add_entry(draft, what, event.julianDate, &event, SAME, moonUp);
+    }
+
+    if (light != SAME) {
+        add_entry(draft, day_entry_t::LIGHT, event.julianDate, nullptr, light, SAME);
+    }
 }
 
 uint8_t day_calendar(const day_almanac_t &almanac, day_entry_t entries[DAY_ENTRIES]) {
-    static constexpr int8_t SAME = -1;
-    // Of each entry: the light it brings, the Moon up (1) or down (0), or the same as before
-    int8_t lights[DAY_ENTRIES] = {};
-    int8_t moons[DAY_ENTRIES] = {};
-    uint8_t count = 0;
+    static day_draft_t draft;
+    draft.count = 0;
 
-    // The morning's twilight i brings its own light, the evening's end of it the next darker one
+    add_entry(&draft, day_entry_t::MIDNIGHT, almanac.start, nullptr, SAME, SAME);
+    add_entry(&draft, day_entry_t::LIGHT, almanac.start, nullptr, almanac.lightAtStart, SAME);
+
+    // The morning's twilight i brings its own light, the evening's end of it the next darker one. The astronomical
+    // twilight's begin and end are dawn and dusk; the others pass without an event
     for (uint8_t i = 0; i < TWILIGHTS; i++) {
         const int8_t own = (int8_t) (SUN_CIVIL - i);
-        add_entry(almanac.dawn[i], day_entry_t::TWILIGHT, own, SAME, entries, lights, moons, &count);
-        add_entry(almanac.dusk[i], day_entry_t::TWILIGHT, (int8_t) (own - 1), SAME, entries, lights, moons, &count);
+        const bool astronomical = i == TWILIGHTS - 1;
+        add_event(&draft, almanac.dawn[i], astronomical ? day_entry_t::DAWN : day_entry_t::LIGHT, own, SAME);
+        add_event(&draft, almanac.dusk[i], astronomical ? day_entry_t::DUSK : day_entry_t::LIGHT, (int8_t) (own - 1),
+                  SAME);
     }
 
-    add_entry(almanac.sunRise, day_entry_t::SUNRISE, SUN_DAY, SAME, entries, lights, moons, &count);
-    add_entry(almanac.sunNoon, day_entry_t::SUN_NOON, SAME, SAME, entries, lights, moons, &count);
-    add_entry(almanac.sunSet, day_entry_t::SUNSET, SUN_CIVIL, SAME, entries, lights, moons, &count);
-    add_entry(almanac.moonRise, day_entry_t::MOONRISE, SAME, 1, entries, lights, moons, &count);
-    add_entry(almanac.moonNoon, day_entry_t::MOON_NOON, SAME, SAME, entries, lights, moons, &count);
-    add_entry(almanac.moonSet, day_entry_t::MOONSET, SAME, 0, entries, lights, moons, &count);
+    add_event(&draft, almanac.sunRise, day_entry_t::SUNRISE, SUN_DAY, SAME);
+    add_event(&draft, almanac.sunNoon, day_entry_t::SUN_NOON, SAME, SAME);
+    add_event(&draft, almanac.sunSet, day_entry_t::SUNSET, SUN_CIVIL, SAME);
+    add_event(&draft, almanac.moonRise, day_entry_t::MOONRISE, SAME, 1);
+    add_event(&draft, almanac.moonNoon, day_entry_t::MOON_NOON, SAME, SAME);
+    add_event(&draft, almanac.moonSet, day_entry_t::MOONSET, SAME, 0);
+    add_entry(&draft, day_entry_t::MIDNIGHT, almanac.end, nullptr, SAME, SAME);
 
-    // The two states at the start go first; the events after them carry the states on
-    const uint8_t events = count < DAY_ENTRIES - 2 ? count : DAY_ENTRIES - 2;
-
-    for (int16_t i = events - 1; i >= 0; i--) {
-        entries[i + 2] = entries[i];
-        lights[i + 2] = lights[i];
-        moons[i + 2] = moons[i];
-    }
-
-    entries[0] = day_entry_t();
-    entries[0].what = day_entry_t::SUN_AT_START;
-    entries[1] = day_entry_t();
-    entries[1].what = day_entry_t::MOON_AT_START;
-
+    // The states carried on from the start
     sun_light_t light = almanac.lightAtStart;
     bool moonUp = almanac.moonUpAtStart;
 
-    for (uint8_t i = 0; i < events + 2; i++) {
-        entries[i].julianDate = i < 2 ? almanac.start : entries[i].julianDate;
-        light = i >= 2 && lights[i] != SAME ? (sun_light_t) lights[i] : light;
-        moonUp = i >= 2 && moons[i] != SAME ? moons[i] == 1 : moonUp;
+    for (uint8_t i = 0; i < draft.count; i++) {
+        light = draft.lights[i] != SAME ? (sun_light_t) draft.lights[i] : light;
+        moonUp = draft.moons[i] != SAME ? draft.moons[i] == 1 : moonUp;
+        entries[i] = draft.entries[i];
         entries[i].light = light;
         entries[i].moonUp = moonUp;
     }
 
-    return events + 2;
+    return draft.count;
 }
