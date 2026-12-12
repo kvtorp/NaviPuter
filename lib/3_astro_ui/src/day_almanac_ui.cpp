@@ -110,11 +110,11 @@ void DayAlmanacView::compute() {
     }
 }
 
-// The mark at the last stop the time has reached
+// The mark at the last stop the time has reached, to the minute: the time set from a stop is its minute, rounded
 void DayAlmanacView::markAt(const double julianDate) {
     stop = 0;
 
-    for (uint8_t i = 1; i < stopCount && entries[stops[i]].julianDate <= julianDate; i++) {
+    for (uint8_t i = 1; i < stopCount && entries[stops[i]].julianDate <= julianDate + 30.0 / 86400; i++) {
         stop = i;
     }
 }
@@ -124,42 +124,98 @@ static bool has_details(const day_entry_t &entry) {
     return entry.event != nullptr && entry.what != day_entry_t::DAWN && entry.what != day_entry_t::DUSK;
 }
 
+// The day before or after, the mark as near the time as the day has a stop
+void DayAlmanacView::stepDay(const int8_t step, const double julianDate) {
+    julianDay += step;
+    compute();
+    markAt(julianDate);
+}
+
+void DayAlmanacView::showDetails() {
+    showingDetails = stopCount > 0 && has_details(entries[stops[stop]]);
+    draw();
+}
+
+/*
+ * , and / move the mark; past the first stop into the day before, at its last event, past the last into the day after,
+ * at its first: the midnight between is one, the same in both. ; and . go a day back and on, the mark at the same time
+ * of day. Other keys do nothing
+ */
 bool DayAlmanacView::notifyCharacter(const char c) {
-    if (showingDetails) {
-        showingDetails = false;
-        draw();
+    if (c == '1') {
+        plan();
         return false;
     }
 
+    if (showingDetails) {
+        if (c == '0') {
+            showingDetails = false;
+            draw();
+        }
+
+        return false;
+    }
+
+    const double timeOfDay = stopCount > 0 ? entries[stops[stop]].julianDate - day.start : 0;
+
     switch (c) {
         case ',':
-            stop = stop == 0 ? 0 : (uint8_t) (stop - 1);
+            if (stop > 0) {
+                stop--;
+                break;
+            }
+
+            stepDay(-1, day.end);
+            stop = stopCount > 1 ? (uint8_t) (stopCount - 2) : 0;
             break;
         case '/':
-            stop = stop + 1 < stopCount ? (uint8_t) (stop + 1) : stop;
+            if (stop + 1 < stopCount) {
+                stop++;
+                break;
+            }
+
+            stepDay(1, day.start);
+            stop = stopCount > 1 ? 1 : 0;
             break;
         case ';':
-        case '.': {
-            // The mark at the same time of the other day, as near as an event comes
-            const double time = stopCount > 0 ? entries[stops[stop]].julianDate - day.start : 0;
-            julianDay += c == '.' ? 1 : -1;
-            compute();
-            markAt(day.start + time);
+            stepDay(-1, 0);
+            markAt(day.start + timeOfDay);
             break;
-        }
-        case '1':
-            plan();
-            return false;
+        case '.':
+            stepDay(1, 0);
+            markAt(day.start + timeOfDay);
+            break;
         case '0':
-            showingDetails = stopCount > 0 && has_details(entries[stops[stop]]);
-            break;
+            showDetails();
+            return false;
         default:
-            leave();
             return false;
     }
 
     draw();
     return false;
+}
+
+// Esc: from the details back to the line, from the line out
+void DayAlmanacView::notifyEsc() {
+    if (showingDetails) {
+        showingDetails = false;
+        draw();
+        return;
+    }
+
+    leave();
+}
+
+// Enter: the details, or back from them
+void DayAlmanacView::notifyEnter() {
+    if (showingDetails) {
+        showingDetails = false;
+        draw();
+        return;
+    }
+
+    showDetails();
 }
 
 // The device's time set to the mark's, to the minute shown, and on to plan the sights then, at the origin
@@ -397,7 +453,7 @@ static void draw_phase(const double lit, const bool waxing) {
 
 /*
  * The mark's event to the second, and its angle: the azimuth of a rising or setting, the sextant altitude of a passage
- * for the height of eye. The Moon's with its phase, drawn north up, east to the left. Any key goes back
+ * for the height of eye. The Moon's with its phase, drawn north up, east to the left. Esc, Enter or 0 go back, 1 plans
  */
 void DayAlmanacView::drawDetails() {
     const day_entry_t &marked = entries[stops[stop]];
@@ -426,5 +482,6 @@ void DayAlmanacView::drawDetails() {
         draw_phase(day.moonLit, day.moonWaxing);
     }
 
+    screen.printBottomCorners("1: Planning", "");
     screen.update();
 }

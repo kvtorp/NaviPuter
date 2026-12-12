@@ -34,14 +34,24 @@ private:
  * Ortho > Almanac > Day: the day at the origin that holds the device's time, midnight to midnight by the Sun, as a
  * line: its states in colours, night to day, the Sun's and the Moon's risings, passages and settings drawn over it. A
  * mark under the line at one event, or at a twilight's beginning; its name and time, UTC, under it. , and / move the
- * mark, ; and . go a day back and on. 1 plans the sights at the mark's time, at the origin; 0 shows its details, if it
- * has any: a rising's or setting's azimuth, a passage's sextant altitude, the Moon's phase. Any other key leaves
+ * mark, on into the day before or after past the ends; ; and . go a day back and on. 1 plans the sights at the mark's
+ * time, at the origin; Enter or 0 shows its details, if it has any: a rising's or setting's azimuth, a passage's
+ * sextant altitude, the Moon's phase. Esc leaves. On the details, Esc, Enter or 0 go back to the line, 1 plans. Other
+ * keys do nothing
  */
 class DayAlmanacView : public View {
 public:
     DayAlmanacView() : View("Day") { }
 
     bool notifyCharacter(char c) override;
+
+    void notifyEsc() override;
+
+    void notifyEnter() override;
+
+    void notifyTab() override { }
+
+    void notifyDel() override { }
 
     void resume() override;
 
@@ -62,6 +72,8 @@ private:
 
     void compute();
     void markAt(double julianDate);
+    void stepDay(int8_t step, double julianDate);
+    void showDetails();
     void draw();
     void drawDetails();
     void plan();
