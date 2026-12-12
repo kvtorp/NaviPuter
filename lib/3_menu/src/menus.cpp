@@ -87,6 +87,8 @@ Page *getRootMenu() {
     plan->add(new SkyList());
     plan->add(new SkyPlanisphere());
     plan->add(new ClearPlan());
+    // Without a position: the sky of every twilight of the date
+    plan->add(new TwilightSky());
     MenuBase *observations = ortho->add(new MenuBase("Observations"));
     observations->add(new ObservationWizard());
     observations->add(new ListObservations());

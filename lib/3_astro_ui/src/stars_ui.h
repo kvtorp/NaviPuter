@@ -12,6 +12,7 @@
 #include <result_log.h>
 #include <eclipse_calendar.h>
 #include <day_almanac.h>
+#include <twilight_sky.h>
 
 // The almanac of one body, until a key is pressed
 class AlmanacView : public View {
@@ -27,6 +28,41 @@ private:
     uint8_t body = 0;
 
     void computeBody();
+};
+
+
+/*
+ * Ortho > Plan > Twilight Sky: the sky of everyone in twilight on the device's date, wherever they are; for planning
+ * sights without a position. The whole display, centred on the antisun, north right and east up, stretched across:
+ * the twilights' zeniths make a ring, a sausage on the screen, shaded by depth (civil, nautical, astronomical) as far
+ * as an hour and a half after sunset or before sunrise, and cut at the polar circles. Morning above, evening below,
+ * the latitudes across. The stars and planets of the catalogue, the asterisms, and the Moon's path through the date
+ * from 0h UTC, a dot every 6 hours. The arrow keys go a day back (; and ,) and on (. and /); Esc leaves, other keys
+ * do nothing
+ */
+class TwilightSky : public View {
+public:
+    TwilightSky() : View("Twilight Sky") { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEsc() override;
+
+    void notifyEnter() override { }
+
+    void notifyTab() override { }
+
+    void notifyDel() override { }
+
+protected:
+    void enter() override;
+
+private:
+    uint32_t julianDay = 0;
+    bool computed = false;
+
+    void compute();
+    void draw();
 };
 
 

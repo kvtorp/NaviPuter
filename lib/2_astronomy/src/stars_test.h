@@ -52,6 +52,9 @@ void test_observation_plan(self_test_t *test);
 // night and midnight sun at Tromso, light nights at Tisvildeleje, and Auckland, whose day spans two dates in UTC
 void test_day_almanac(self_test_t *test);
 
+// The twilight sky's frame, the Moon's path and the twilights' timing against the ring's geometry
+void test_twilight_sky(self_test_t *test);
+
 // The eclipses of Jupiter's moons against the IMCCE's, found by date, in order
 void test_eclipses(self_test_t *test);
 
