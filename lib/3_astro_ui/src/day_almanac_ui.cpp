@@ -5,15 +5,44 @@
 #include <persistence.h>
 #include <places.h>
 #include <stars_calc.h>
+#include <string.h>
 
-// The Moon's picture, right of the text: its middle, and its radius down, pixels
-static constexpr int32_t MOON_X = 210;
-static constexpr int32_t MOON_Y = 50;
+// The plan opened from the day, for the mark's time at the origin
+static PlanWizard dayPlanWizard;
+
+// Pixels on the canvas, top down: the header, the Moon's row of signs, the Sun's, the line, the mark, its name
+static constexpr int32_t MOON_ROW = 25;
+static constexpr int32_t SUN_ROW = 37;
+static constexpr int32_t LINE_TOP = 46;
+static constexpr int32_t LINE_HEIGHT = 12;
+static constexpr int32_t LINE_LEFT = 4;
+static constexpr int32_t LINE_WIDTH = 226;
+static constexpr int32_t TICK_OVER = 3;             // Midnight and noon: their ticks reach above and below the line
+static constexpr int32_t MARK_TOP = LINE_TOP + LINE_HEIGHT + 3;
+static constexpr int32_t MARK_HEIGHT = 6;
+static constexpr int32_t MARK_HALF_WIDTH = 4;
+static constexpr int32_t LABEL_TOP = MARK_TOP + MARK_HEIGHT + 1;
+static constexpr int32_t SIGN_RADIUS = 4;
+static constexpr int32_t ARROW_LENGTH = 7;
+static constexpr size_t LINE_CHARACTERS = 23;
+
+static constexpr uint16_t rgb565(const uint8_t red, const uint8_t green, const uint8_t blue) {
+    return (uint16_t) (((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3));
+}
+
+// The states of the Sun's light, night to day: the sky's colours, the night's light enough to be seen on black
+static constexpr uint16_t LIGHT_COLOURS[] = {
+    rgb565(28, 28, 100), rgb565(30, 50, 160), rgb565(50, 100, 210), rgb565(130, 180, 240), rgb565(250, 220, 80)
+};
+static constexpr uint16_t SUN_COLOUR = TFT_YELLOW;
+static constexpr uint16_t MOON_COLOUR = TFT_LIGHTGREY;
+
+// The Moon's picture on the details: its middle, and its radius down
+static constexpr int32_t MOON_X = 200;
+static constexpr int32_t MOON_Y = 46;
 static constexpr int32_t MOON_RADIUS_DOWN = 22;
 static constexpr uint16_t MOON_LIT = TFT_WHITE;
 static constexpr uint16_t MOON_DARK = TFT_DARKGREY;
-// Of the calendar: entries on a screen, under the date
-static constexpr uint8_t CALENDAR_LINES = 5;
 
 
 void DayAlmanacView::enter() {
@@ -30,7 +59,7 @@ void DayAlmanacView::enter() {
     compute_julian_date(&now);
     place = origin.position;
     julianDay = (uint32_t) floor(now.julianDate + 0.5 + place.longitude / 360);
-    selected = 0;
+    showingDetails = false;
     compute();
 
     const int8_t step = computed && now.julianDate < day.start ? -1 : computed && now.julianDate >= day.end ? 1 : 0;
@@ -40,70 +69,20 @@ void DayAlmanacView::enter() {
         compute();
     }
 
-    // On the calendar, at the last entry the time set has passed
-    for (uint8_t i = 1; i < entryCount && entries[i].julianDate <= now.julianDate; i++) {
-        selected = i;
-    }
-
+    markAt(now.julianDate);
     draw();
 }
 
-// Back from the message that the time is set: the same entry
+// Back from the plan: the day as it was
 void DayAlmanacView::resume() {
+    showingDetails = false;
     draw();
 }
 
 /*
- * ; and . move along the calendar's entries, one by one, and on through the pages of the Sun, the twilights and the
- * Moon, round; , and / go a day back and on, to the same place. Any other key leaves
+ * The mark stands at the events, and at the states that begin without one: the twilights in between. Not at the light
+ * the day begins with, nor at a state that comes with its event: dawn, sunrise, sunset and dusk stand for theirs
  */
-bool DayAlmanacView::notifyCharacter(const char c) {
-    const uint8_t places = (uint8_t) (entryCount + PAGES);
-
-    switch (c) {
-        case ';':
-            selected = (uint8_t) (selected == 0 ? places - 1 : selected - 1);
-            break;
-        case '.':
-            selected = (uint8_t) (selected + 1 >= places ? 0 : selected + 1);
-            break;
-        case ',':
-        case '/': {
-            const bool onPage = selected >= entryCount;
-            const uint8_t pageIndex = (uint8_t) (selected - entryCount);
-            julianDay += c == '/' ? 1 : -1;
-            compute();
-            selected = onPage ? (uint8_t) (entryCount + pageIndex) : selected < entryCount ? selected : 0;
-            break;
-        }
-        default:
-            leave();
-            return false;
-    }
-
-    draw();
-    return false;
-}
-
-// On the calendar: the device's time set to the entry's, to the minute shown, for planning the sights then
-void DayAlmanacView::notifyEnter() {
-    if (selected >= entryCount) {
-        return;
-    }
-
-    const timepoint_t time = time_at(round(entries[selected].julianDate * 1440) / 1440);
-    set_now(time);
-    LOG_STATUS("Device time set from the day's calendar: %04lu-%02lu-%02lu %02lu:%02lu", (unsigned long) time.year,
-               (unsigned long) time.month, (unsigned long) time.day, (unsigned long) time.hour,
-               (unsigned long) time.minute);
-
-    char text[96];
-    snprintf(text, sizeof(text), "Time set to\n%04lu-%02lu-%02lu %02lu:%02lu UTC\nPlan the sights in\nOrtho > Plan > New",
-             (unsigned long) time.year, (unsigned long) time.month, (unsigned long) time.day,
-             (unsigned long) time.hour, (unsigned long) time.minute);
-    screen.message.show(this, text);
-}
-
 void DayAlmanacView::compute() {
     screen.clearScreen();
     screen.print("Computing the day");
@@ -115,52 +94,90 @@ void DayAlmanacView::compute() {
     calendar_date_of(julianDay, &year, &month, &date);
     computed = compute_day_almanac(year, month, date, place, Persistence.getHeightOfEye(), &day);
     entryCount = computed ? day_calendar(day, entries) : 0;
+    stopCount = 0;
+
+    for (uint8_t i = 0; i < entryCount; i++) {
+        const bool withEvent = entries[i].what == day_entry_t::LIGHT
+                               && (i == 0 || entries[i - 1].julianDate == entries[i].julianDate);
+        stops[stopCount] = i;
+        stopCount = withEvent ? stopCount : (uint8_t) (stopCount + 1);
+    }
+
+    stop = stop < stopCount ? stop : 0;
 
     if (!computed) {
         LOG_ERROR("ER0554", "The day's almanac could not be computed");
     }
 }
 
-void DayAlmanacView::draw() {
-    uint32_t year = 0;
-    uint32_t month = 0;
-    uint32_t date = 0;
-    calendar_date_of(julianDay, &year, &month, &date);
+// The mark at the last stop the time has reached
+void DayAlmanacView::markAt(const double julianDate) {
+    stop = 0;
 
-    char text[16];
-    snprintf(text, sizeof(text), "%04lu-%02lu-%02lu", (unsigned long) year, (unsigned long) month,
-             (unsigned long) date);
-
-    screen.clearScreen();
-
-    if (!computed) {
-        screen.printf("%s\nThe ephemeris does\nnot cover the day", text);
-        screen.update();
-        return;
+    for (uint8_t i = 1; i < stopCount && entries[stops[i]].julianDate <= julianDate; i++) {
+        stop = i;
     }
-
-    if (selected < entryCount) {
-        drawCalendar(text);
-        screen.update();
-        return;
-    }
-
-    switch (selected - entryCount) {
-        case SUN_PAGE:
-            drawSun(text);
-            break;
-        case TWILIGHT_PAGE:
-            drawTwilight(text);
-            break;
-        default:
-            drawMoon(text);
-            break;
-    }
-
-    screen.update();
 }
 
-// The time of an event to the minute, UTC, and +1 or -1 if on another date than the page's
+// The details there are of an event: its azimuth or altitude, and the Moon's phase
+static bool has_details(const day_entry_t &entry) {
+    return entry.event != nullptr && entry.what != day_entry_t::DAWN && entry.what != day_entry_t::DUSK;
+}
+
+bool DayAlmanacView::notifyCharacter(const char c) {
+    if (showingDetails) {
+        showingDetails = false;
+        draw();
+        return false;
+    }
+
+    switch (c) {
+        case ',':
+            stop = stop == 0 ? 0 : (uint8_t) (stop - 1);
+            break;
+        case '/':
+            stop = stop + 1 < stopCount ? (uint8_t) (stop + 1) : stop;
+            break;
+        case ';':
+        case '.': {
+            // The mark at the same time of the other day, as near as an event comes
+            const double time = stopCount > 0 ? entries[stops[stop]].julianDate - day.start : 0;
+            julianDay += c == '.' ? 1 : -1;
+            compute();
+            markAt(day.start + time);
+            break;
+        }
+        case '1':
+            plan();
+            return false;
+        case '0':
+            showingDetails = stopCount > 0 && has_details(entries[stops[stop]]);
+            break;
+        default:
+            leave();
+            return false;
+    }
+
+    draw();
+    return false;
+}
+
+// The device's time set to the mark's, to the minute shown, and on to plan the sights then, at the origin
+void DayAlmanacView::plan() {
+    if (stopCount == 0) {
+        return;
+    }
+
+    const timepoint_t time = time_at(round(entries[stops[stop]].julianDate * 1440) / 1440);
+    set_now(time);
+    LOG_STATUS("Device time set from the day: %04lu-%02lu-%02lu %02lu:%02lu", (unsigned long) time.year,
+               (unsigned long) time.month, (unsigned long) time.day, (unsigned long) time.hour,
+               (unsigned long) time.minute);
+    dayPlanWizard.openHereAndNow(this);
+}
+
+
+// The time of an event to the minute, UTC, and +1 or -1 if on another date than the day's
 static void format_time(char *text, const size_t size, const double julianDate, const uint32_t julianDay) {
     const timepoint_t time = time_at(round(julianDate * 1440) / 1440);
     const int32_t days = (int32_t) julian_day_number(time.year, time.month, time.day) - (int32_t) julianDay;
@@ -172,211 +189,186 @@ static void format_time(char *text, const size_t size, const double julianDate, 
     }
 }
 
-// A rising or a setting: its time, or the side the body keeps to all day
-static void format_crossing(char *text, const size_t size, const day_event_t &event, const uint32_t julianDay) {
-    switch (event.state) {
-        case day_event_t::FOUND:
-            format_time(text, size, event.julianDate, julianDay);
-            return;
-        case day_event_t::ABOVE:
-            snprintf(text, size, "up all day");
-            return;
-        case day_event_t::BELOW:
-            snprintf(text, size, "down all day");
-            return;
-        default:
-            snprintf(text, size, "none");
-            return;
-    }
-}
-
-// A twilight's begin or end: its time; light all night, or dark all day, when the Sun keeps above or below the depth
-static void format_twilight(char *text, const size_t size, const day_event_t &event, const uint32_t julianDay) {
-    switch (event.state) {
-        case day_event_t::FOUND:
-            format_time(text, size, event.julianDate, julianDay);
-            return;
-        case day_event_t::ABOVE:
-            snprintf(text, size, "light");
-            return;
-        case day_event_t::BELOW:
-            snprintf(text, size, "dark");
-            return;
-        default:
-            snprintf(text, size, "--:--");
-            return;
-    }
-}
-
-// The azimuth of a rising or setting, in whole degrees, after its time
-static void format_azimuth(char *text, const size_t size, const day_event_t &event) {
-    text[0] = 0;
-
-    if (event.state != day_event_t::FOUND || isnan(event.azimuth)) {
-        return;
-    }
-
-    snprintf(text, size, " %03ld°", (long) fmod(round(rad2deg(event.azimuth)), 360));
-}
-
-// The sextant altitude at the meridian passage, in degrees and minutes, or below the horizon
-static void format_altitude(char *text, const size_t size, const day_event_t &event) {
-    if (event.state != day_event_t::FOUND) {
-        text[0] = 0;
-        return;
-    }
-
-    if (isnan(event.altitude)) {
-        snprintf(text, size, "below");
-        return;
-    }
-
-    const long minutes = lround(rad2deg(event.altitude) * 60);
-    snprintf(text, size, "%s%ld°%02ld'", minutes < 0 ? "-" : "", labs(minutes) / 60, labs(minutes) % 60);
-}
-
-// The states of the Sun's light: their names, and their colours, the sky's, from night to day
-static const char *const LIGHT_NAMES[] = { "Night", "Astronomical", "Nautical", "Civil", "Day" };
-
-static constexpr uint16_t rgb565(const uint8_t red, const uint8_t green, const uint8_t blue) {
-    return (uint16_t) (((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3));
-}
-
-static constexpr uint16_t LIGHT_COLOURS[] = {
-    rgb565(16, 16, 72), rgb565(24, 40, 140), rgb565(48, 96, 200), rgb565(130, 180, 240), rgb565(250, 220, 80)
-};
-
-// The swatch of a state, in a character's room before its name: pixels
-static constexpr int32_t SWATCH_WIDTH = 10;
-static constexpr int32_t SWATCH_TOP = 3;
-static constexpr int32_t SWATCH_HEIGHT = 12;
-
-// What an event of the calendar says, after its time
-static void format_event(char *text, const size_t size, const day_entry_t &entry) {
-    char angle[16] = {};
+// What the mark's entry is called: the event, or the twilight that begins
+static const char *stop_name(const day_entry_t &entry) {
+    static const char *const LIGHTS[] = { "Night", "Astr. twilight", "Naut. twilight", "Civil twilight", "Day" };
 
     switch (entry.what) {
         case day_entry_t::MIDNIGHT:
-            snprintf(text, size, "Midnight");
-            return;
+            return "Midnight";
         case day_entry_t::DAWN:
-            snprintf(text, size, "Dawn");
-            return;
-        case day_entry_t::DUSK:
-            snprintf(text, size, "Dusk");
-            return;
+            return "Dawn";
         case day_entry_t::SUNRISE:
-            format_azimuth(angle, sizeof(angle), *entry.event);
-            snprintf(text, size, "Sunrise%s", angle);
-            return;
-        case day_entry_t::SUNSET:
-            format_azimuth(angle, sizeof(angle), *entry.event);
-            snprintf(text, size, "Sunset%s", angle);
-            return;
+            return "Sunrise";
         case day_entry_t::SUN_NOON:
-            format_altitude(angle, sizeof(angle), *entry.event);
-            snprintf(text, size, "Noon Hs %s", angle);
-            return;
+            return "Noon";
+        case day_entry_t::SUNSET:
+            return "Sunset";
+        case day_entry_t::DUSK:
+            return "Dusk";
         case day_entry_t::MOONRISE:
-            format_azimuth(angle, sizeof(angle), *entry.event);
-            snprintf(text, size, "Moonrise%s", angle);
-            return;
+            return "Moonrise";
+        case day_entry_t::MOON_NOON:
+            return "Moon's passage";
         case day_entry_t::MOONSET:
-            format_azimuth(angle, sizeof(angle), *entry.event);
-            snprintf(text, size, "Moonset%s", angle);
-            return;
+            return "Moonset";
         default:
-            snprintf(text, size, "Moon noon");
-            return;
+            return entry.light <= SUN_DAY ? LIGHTS[entry.light] : "?";
+    }
+}
+
+static int32_t line_x(const day_almanac_t &day, const double julianDate) {
+    return LINE_LEFT + (int32_t) lround((julianDate - day.start) / (day.end - day.start) * LINE_WIDTH);
+}
+
+static bool is_moon(const day_entry_t &entry) {
+    return entry.what == day_entry_t::MOONRISE || entry.what == day_entry_t::MOON_NOON
+           || entry.what == day_entry_t::MOONSET;
+}
+
+static bool is_sun(const day_entry_t &entry) {
+    return entry.what == day_entry_t::SUNRISE || entry.what == day_entry_t::SUN_NOON || entry.what == day_entry_t::SUNSET;
+}
+
+// A small Sun, rays round it
+static void draw_sun(const int32_t x, const int32_t y) {
+    screen.canvas->fillCircle(x, y, SIGN_RADIUS - 1, SUN_COLOUR);
+
+    for (uint8_t ray = 0; ray < 8; ray++) {
+        const double angle = ray * M_PI / 4;
+        screen.canvas->drawPixel(x + (int32_t) lround(cos(angle) * (SIGN_RADIUS + 1)),
+                                 y + (int32_t) lround(sin(angle) * (SIGN_RADIUS + 1)), SUN_COLOUR);
+    }
+}
+
+// A small crescent Moon
+static void draw_crescent(const int32_t x, const int32_t y) {
+    screen.canvas->fillCircle(x, y, SIGN_RADIUS, MOON_COLOUR);
+    screen.canvas->fillCircle(x + 2, y - 1, SIGN_RADIUS - 1, TFT_BLACK);
+}
+
+// A flat arrow beside a sign, up for a rising, down for a setting
+static void draw_arrow(const int32_t x, const int32_t y, const bool up, const uint16_t colour) {
+    const int32_t top = y - ARROW_LENGTH / 2;
+    const int32_t tip = up ? top : top + ARROW_LENGTH - 1;
+    const int32_t back = up ? 2 : -2;
+
+    screen.canvas->drawFastVLine(x, top, ARROW_LENGTH, colour);
+    screen.canvas->drawLine(x, tip, x - 2, tip + back, colour);
+    screen.canvas->drawLine(x, tip, x + 2, tip + back, colour);
+}
+
+// The sign of a Sun's or Moon's event in its row, at its time; an arrow beside a rising or setting
+static void draw_sign(const day_entry_t &entry, const int32_t x) {
+    const bool moon = is_moon(entry);
+
+    if (!moon && !is_sun(entry)) {
+        return;
+    }
+
+    const int32_t y = moon ? MOON_ROW : SUN_ROW;
+
+    if (moon) {
+        draw_crescent(x, y);
+    } else {
+        draw_sun(x, y);
+    }
+
+    const bool rises = entry.what == day_entry_t::MOONRISE || entry.what == day_entry_t::SUNRISE;
+    const bool sets = entry.what == day_entry_t::MOONSET || entry.what == day_entry_t::SUNSET;
+
+    if (rises || sets) {
+        draw_arrow(x + SIGN_RADIUS + 4, y, rises, moon ? MOON_COLOUR : SUN_COLOUR);
     }
 }
 
 /*
- * The day as a timeline, written down: events and states in the order of their times, UTC, a screen of them at a time,
- * the one with the marked entry. A state has its colour before its name, as the stretch it begins would have in a
- * diagram; an event is a divider. +1 or -1 after a time on another date than the day's, and room for it on every line
- * if the day has one
+ * The header, the signs over the line, the line in the states' colours with a gap between, midnight and noon ticked,
+ * the mark under it, its name and time, and the keys. A sign that comes close to another is drawn over it
  */
-void DayAlmanacView::drawCalendar(const char *date) {
-    bool otherDates = false;
+void DayAlmanacView::draw() {
+    if (showingDetails) {
+        drawDetails();
+        return;
+    }
+
+    uint32_t year = 0;
+    uint32_t month = 0;
+    uint32_t date = 0;
+    calendar_date_of(julianDay, &year, &month, &date);
+    const long offset = lround(place.longitude * 4);
+
+    screen.clearScreen();
+    screen.printf("%04lu-%02lu-%02lu UTC%c%ld:%02ld h", (unsigned long) year, (unsigned long) month,
+                  (unsigned long) date, offset < 0 ? '-' : '+', labs(offset) / 60, labs(offset) % 60);
+
+    if (!computed || stopCount == 0) {
+        screen.print("\nThe ephemeris does\nnot cover the day");
+        screen.update();
+        return;
+    }
+
+    // Each state from its time to the next state's, a pixel short of it on each side but at the midnights
+    for (uint8_t i = 0; i < entryCount; i++) {
+        if (entries[i].what != day_entry_t::LIGHT) {
+            continue;
+        }
+
+        uint8_t next = (uint8_t) (i + 1);
+
+        while (next < entryCount && entries[next].what != day_entry_t::LIGHT) {
+            next++;
+        }
+
+        const int32_t left = line_x(day, entries[i].julianDate);
+        const int32_t right = next < entryCount ? line_x(day, entries[next].julianDate) - 1 : LINE_LEFT + LINE_WIDTH;
+        const int32_t inner = left == LINE_LEFT ? left : left + 1;
+
+        if (right > inner) {
+            screen.canvas->fillRect(inner, LINE_TOP, right - inner, LINE_HEIGHT, LIGHT_COLOURS[entries[i].light]);
+        }
+    }
 
     for (uint8_t i = 0; i < entryCount; i++) {
-        char time[16];
-        format_time(time, sizeof(time), entries[i].julianDate, julianDay);
-        otherDates = otherDates || strlen(time) > 5;
-    }
+        const int32_t x = line_x(day, entries[i].julianDate);
+        const bool ticked = entries[i].what == day_entry_t::MIDNIGHT || entries[i].what == day_entry_t::SUN_NOON;
 
-    screen.printf("%s UTC", date);
-    const uint8_t first = (uint8_t) (selected / CALENDAR_LINES * CALENDAR_LINES);
-
-    for (uint8_t i = first; i < entryCount && i < first + CALENDAR_LINES; i++) {
-        const day_entry_t &entry = entries[i];
-        char time[16];
-        format_time(time, sizeof(time), entry.julianDate, julianDay);
-        screen.printf("\n%s%-*s ", i == selected ? "▶" : " ", otherDates ? 7 : 5, time);
-
-        if (entry.what != day_entry_t::LIGHT) {
-            char text[24];
-            format_event(text, sizeof(text), entry);
-            screen.print(text);
-            continue;
+        if (ticked) {
+            screen.canvas->drawFastVLine(x, LINE_TOP - TICK_OVER, LINE_HEIGHT + 2 * TICK_OVER, TFT_WHITE);
         }
 
-        // The swatch over the room the spaces made, as printing would clear it
-        const int32_t x = screen.canvas->getCursorX();
-        const int32_t y = screen.canvas->getCursorY();
-        screen.print("  ");
-        screen.canvas->fillRect(x, y + SWATCH_TOP, SWATCH_WIDTH, SWATCH_HEIGHT, LIGHT_COLOURS[entry.light]);
-        screen.canvas->drawRect(x, y + SWATCH_TOP, SWATCH_WIDTH, SWATCH_HEIGHT, TFT_DARKGREY);
-        screen.print(entry.light <= SUN_DAY ? LIGHT_NAMES[entry.light] : "?");
+        draw_sign(entries[i], x);
     }
+
+    const day_entry_t &marked = entries[stops[stop]];
+    const int32_t x = line_x(day, marked.julianDate);
+    screen.canvas->fillTriangle(x, MARK_TOP, x - MARK_HALF_WIDTH, MARK_TOP + MARK_HEIGHT, x + MARK_HALF_WIDTH,
+                                MARK_TOP + MARK_HEIGHT, TFT_WHITE);
+
+    char time[16];
+    char label[48];
+    format_time(time, sizeof(time), marked.julianDate, julianDay);
+    snprintf(label, sizeof(label), "%s %s UTC", stop_name(marked), time);
+
+    // Without UTC if it does not fit: the header has it
+    const size_t length = strlen(label);
+    label[length > LINE_CHARACTERS ? length - 4 : length] = 0;
+    screen.canvas->setCursor(0, LABEL_TOP);
+    screen.print(label);
+    screen.printBottomCorners("1: Planning", has_details(marked) ? "0: Details" : "");
+    screen.update();
 }
 
-void DayAlmanacView::drawSun(const char *date) {
-    char rise[16];
-    char riseAzimuth[8];
-    char noon[16];
-    char altitude[16];
-    char set[16];
-    char setAzimuth[8];
-    format_crossing(rise, sizeof(rise), day.sunRise, julianDay);
-    format_azimuth(riseAzimuth, sizeof(riseAzimuth), day.sunRise);
-    format_crossing(noon, sizeof(noon), day.sunNoon, julianDay);
-    format_altitude(altitude, sizeof(altitude), day.sunNoon);
-    format_crossing(set, sizeof(set), day.sunSet, julianDay);
-    format_azimuth(setAzimuth, sizeof(setAzimuth), day.sunSet);
 
-    screen.printf("Sun %s UTC\n", date);
-    screen.printf("Rise %s%s\n", rise, riseAzimuth);
-    screen.printf("Noon %s\n", noon);
-    screen.printf("  Hs %s\n", altitude);
-    screen.printf("Set  %s%s\n", set, setAzimuth);
-    screen.print("; . page   , / day");
-}
-
-void DayAlmanacView::drawTwilight(const char *date) {
-    static const char *const NAMES[TWILIGHTS] = { "Civil", "Naut.", "Astr." };
-
-    screen.printf("Twilight %s\n", date);
-    screen.print("      Begins Ends");
-
-    for (uint8_t i = 0; i < TWILIGHTS; i++) {
-        // The Sun never as deep as the twilight's depth: it lasts all night, as the light nights of the north in
-        // summer; never as high: dark all day, in the polar night
-        const bool allNight = day.dawn[i].state == day_event_t::ABOVE && day.dusk[i].state == day_event_t::ABOVE;
-        const bool allDark = day.dawn[i].state == day_event_t::BELOW && day.dusk[i].state == day_event_t::BELOW;
-
-        if (allNight || allDark) {
-            screen.printf("\n%-5s %s", NAMES[i], allNight ? "lasts all night" : "dark all day");
-            continue;
-        }
-
-        char begins[16];
-        char ends[16];
-        format_twilight(begins, sizeof(begins), day.dawn[i], julianDay);
-        format_twilight(ends, sizeof(ends), day.dusk[i], julianDay);
-        screen.printf("\n%-5s %-6s %s", NAMES[i], begins, ends);
+// The sextant altitude at a meridian passage, in degrees and minutes, or below the horizon
+static void format_altitude(char *text, const size_t size, const day_event_t &event) {
+    if (isnan(event.altitude)) {
+        snprintf(text, size, "Below the horizon");
+        return;
     }
+
+    const long minutes = lround(rad2deg(event.altitude) * 60);
+    snprintf(text, size, "Hs %s%ld°%02ld'", minutes < 0 ? "-" : "", labs(minutes) / 60, labs(minutes) % 60);
 }
 
 /*
@@ -403,26 +395,36 @@ static void draw_phase(const double lit, const bool waxing) {
     }
 }
 
-void DayAlmanacView::drawMoon(const char *date) {
-    char rise[16];
-    char riseAzimuth[8];
-    char noon[16];
-    char altitude[16];
-    char set[16];
-    char setAzimuth[8];
-    format_crossing(rise, sizeof(rise), day.moonRise, julianDay);
-    format_azimuth(riseAzimuth, sizeof(riseAzimuth), day.moonRise);
-    format_crossing(noon, sizeof(noon), day.moonNoon, julianDay);
-    format_altitude(altitude, sizeof(altitude), day.moonNoon);
-    format_crossing(set, sizeof(set), day.moonSet, julianDay);
-    format_azimuth(setAzimuth, sizeof(setAzimuth), day.moonSet);
+/*
+ * The mark's event to the second, and its angle: the azimuth of a rising or setting, the sextant altitude of a passage
+ * for the height of eye. The Moon's with its phase, drawn north up, east to the left. Any key goes back
+ */
+void DayAlmanacView::drawDetails() {
+    const day_entry_t &marked = entries[stops[stop]];
+    const day_event_t &event = *marked.event;
+    const timepoint_t time = time_at(event.julianDate);
 
-    screen.printf("Moon %s\n", date);
-    screen.printf("Rise %s%s\n", rise, riseAzimuth);
-    screen.printf("Noon %s\n", noon);
-    screen.printf("  Hs %s\n", altitude);
-    screen.printf("Set  %s%s\n", set, setAzimuth);
-    screen.printf("%.0f%% %s", day.moonLit * 100, day.moonWaxing ? "waxing" : "waning");
+    screen.clearScreen();
+    screen.printf("%s\n%04lu-%02lu-%02lu\n%02lu:%02lu:%02lu UTC\n", stop_name(marked), (unsigned long) time.year,
+                  (unsigned long) time.month, (unsigned long) time.day, (unsigned long) time.hour,
+                  (unsigned long) time.minute, (unsigned long) time.second);
 
-    draw_phase(day.moonLit, day.moonWaxing);
+    if (marked.what == day_entry_t::SUN_NOON || marked.what == day_entry_t::MOON_NOON) {
+        char altitude[24];
+        format_altitude(altitude, sizeof(altitude), event);
+        screen.printf("%s\n", altitude);
+
+        if (!isnan(event.altitude)) {
+            screen.printf("Eye %.1f m", Persistence.getHeightOfEye());
+        }
+    } else {
+        screen.printf("Azimuth %03ld°", (long) fmod(round(rad2deg(event.azimuth)) + 360, 360));
+    }
+
+    if (is_moon(marked)) {
+        screen.printf("\n%.0f%% lit, %s", day.moonLit * 100, day.moonWaxing ? "waxing" : "waning");
+        draw_phase(day.moonLit, day.moonWaxing);
+    }
+
+    screen.update();
 }

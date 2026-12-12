@@ -31,10 +31,11 @@ private:
 
 
 /*
- * Ortho > Almanac > Day: the day of the device's date at the origin, on three pages: the Sun's rising, meridian
- * passage and setting; the twilights, or that one lasts all night or never comes; the Moon's, with its phase drawn,
- * north up and east to the left. Times UTC, to the minute, +1 or -1 after one on the day before or after in UTC. ; and
- * . turn the page, , and / go a day back and on; any other key leaves
+ * Ortho > Almanac > Day: the day at the origin that holds the device's time, midnight to midnight by the Sun, as a
+ * line: its states in colours, night to day, the Sun's and the Moon's risings, passages and settings drawn over it. A
+ * mark under the line at one event, or at a twilight's beginning; its name and time, UTC, under it. , and / move the
+ * mark, ; and . go a day back and on. 1 plans the sights at the mark's time, at the origin; 0 shows its details, if it
+ * has any: a rising's or setting's azimuth, a passage's sextant altitude, the Moon's phase. Any other key leaves
  */
 class DayAlmanacView : public View {
 public:
@@ -42,30 +43,28 @@ public:
 
     bool notifyCharacter(char c) override;
 
-    void notifyEnter() override;
-
     void resume() override;
 
 protected:
     void enter() override;
 
 private:
-    // After the calendar's entries, these pages
-    enum : uint8_t { SUN_PAGE, TWILIGHT_PAGE, MOON_PAGE, PAGES };
-    uint8_t selected = 0;       // The calendar's entry marked, or entryCount and on: the page
     uint32_t julianDay = 0;     // The date's Julian day number
     position_coords place;
     day_almanac_t day;
     bool computed = false;
     day_entry_t entries[DAY_ENTRIES];
     uint8_t entryCount = 0;
+    uint8_t stops[DAY_ENTRIES];         // The entries the mark can stand at
+    uint8_t stopCount = 0;
+    uint8_t stop = 0;                   // Where the mark stands, of the stops
+    bool showingDetails = false;
 
     void compute();
+    void markAt(double julianDate);
     void draw();
-    void drawCalendar(const char *date);
-    void drawSun(const char *date);
-    void drawTwilight(const char *date);
-    void drawMoon(const char *date);
+    void drawDetails();
+    void plan();
 };
 
 
@@ -261,6 +260,9 @@ public:
 
     void resume() override;
 
+    // Opened for now, at the origin, without asking: straight on to the bodies
+    void openHereAndNow(Page *returnTo);
+
 protected:
     void enter() override;
 
@@ -284,6 +286,7 @@ private:
 
     plan_situation_t situation;
     char idleText[128] = {};
+    bool hereAndNow = false;
 
     void askSituation();
     void askPlace();

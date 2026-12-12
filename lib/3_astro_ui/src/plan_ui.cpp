@@ -49,8 +49,21 @@ bool situation_here_and_now(plan_situation_t *situation) {
 
 // ************** New
 
+void PlanWizard::openHereAndNow(Page *returnTo) {
+    hereAndNow = true;
+    open(returnTo);
+}
+
 void PlanWizard::enter() {
     situation = plan_situation_t();
+    const bool given = hereAndNow && situation_here_and_now(&situation);
+    hereAndNow = false;
+
+    if (given) {
+        start();
+        return;
+    }
+
     askSituation();
 }
 
