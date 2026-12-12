@@ -52,4 +52,17 @@ bool compute_twilight_sky(uint32_t year, uint32_t month, uint32_t day, twilight_
  */
 double twilight_minutes(const twilight_sky_t &sky, double latitude, double depression);
 
+// Sunset as the almanacs have it: the upper limb on the horizon, refracted, the centre 50' below
+constexpr double SUNSET_DEPRESSION = 50.0 / 60 * M_PI / 180;
+
+// A direction's declination of date, radians
+double declination_of(const twilight_sky_t &sky, const Vector3D &direction);
+
+/*
+ * A direction as seen at sunset by an observer at a latitude, radians: its geometric altitude, and its azimuth from
+ * north through east. False where the Sun does not set that day
+ */
+bool sunset_view(const twilight_sky_t &sky, const Vector3D &direction, double latitude, double *altitude,
+                 double *azimuth);
+
 #endif //NAVIPUTER_TWILIGHT_SKY_H

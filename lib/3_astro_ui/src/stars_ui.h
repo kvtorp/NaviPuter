@@ -32,13 +32,12 @@ private:
 
 
 /*
- * Ortho > Plan > Twilight Sky: the sky of everyone in twilight on the device's date, wherever they are; for planning
- * sights without a position. The whole display, centred on the antisun, north right and east up, stretched across:
- * the twilights' zeniths make a ring, a sausage on the screen, shaded by depth (civil, nautical, astronomical) as far
- * as an hour and a half after sunset or before sunrise, and cut at the polar circles. Morning above, evening below,
- * the latitudes across. The stars and planets of the catalogue, the asterisms, and the Moon's path through the date
- * from 0h UTC, a dot every 6 hours. The arrow keys go a day back (; and ,) and on (. and /); Esc leaves, other keys
- * do nothing
+ * Ortho > Plan > Twilight Sky: the sky at sunset on the device's date for anyone between 65 south and 65 north, without
+ * a position; for planning sights in an emergency. The whole display: a block, the declinations across, south left,
+ * each star where the observer at its declination's latitude sees it at sunset, east horizon at the top, zenith on the
+ * middle line, west horizon at the bottom; capped by the outer halves of the planispheres at 65 south and north. The
+ * stars and planets of the catalogue, the asterisms, and the Moon's path through the date from 0h UTC, a dot every 6
+ * hours. The arrow keys go a day back (; and ,) and on (. and /); Esc leaves, other keys do nothing
  */
 class TwilightSky : public View {
 public:

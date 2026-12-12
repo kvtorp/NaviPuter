@@ -109,3 +109,34 @@ double twilight_minutes(const twilight_sky_t &sky, const double latitude, const 
 
     return (atDepth - atHorizon) / (2 * M_PI) * DAY_MINUTES;
 }
+
+double declination_of(const twilight_sky_t &sky, const Vector3D &direction) {
+    const double sine = dot(direction, sky.pole);
+    return asin(sine > 1 ? 1 : sine < -1 ? -1 : sine);
+}
+
+/*
+ * The Sun's hour angle at sunset there, less the direction's right ascension east of the Sun's: its hour angle then.
+ * The right ascensions as angles around the pole of date, between the two directions' parts across it
+ */
+bool sunset_view(const twilight_sky_t &sky, const Vector3D &direction, const double latitude, double *altitude,
+                 double *azimuth) {
+    const double sunset = hour_angle(latitude, sky.sunDeclination, SUNSET_DEPRESSION);
+
+    if (isnan(sunset)) {
+        return false;
+    }
+
+    const Vector3D sunAcross = sky.sun - dot(sky.sun, sky.pole) * sky.pole;
+    const Vector3D across = direction - dot(direction, sky.pole) * sky.pole;
+    const double eastOfSun = atan2(dot(cross(sunAcross, across), sky.pole), dot(sunAcross, across));
+    const double hourAngle = sunset - eastOfSun;
+    const double declination = declination_of(sky, direction);
+
+    const double sine = sin(latitude) * sin(declination) + cos(latitude) * cos(declination) * cos(hourAngle);
+    *altitude = asin(sine > 1 ? 1 : sine < -1 ? -1 : sine);
+    *azimuth = atan2(-cos(declination) * sin(hourAngle),
+                     sin(declination) * cos(latitude) - cos(declination) * sin(latitude) * cos(hourAngle));
+    *azimuth = *azimuth < 0 ? *azimuth + 2 * M_PI : *azimuth;
+    return true;
+}

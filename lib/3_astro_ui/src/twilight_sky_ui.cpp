@@ -9,30 +9,27 @@
 static twilight_sky_t sky;
 
 /*
- * The whole display, the antisun at its middle; degrees from it to pixels, across and down. The ring at 81 degrees,
- * mid-twilight, fills the width; down, the sky reaches 110 degrees out, past the ring towards the Sun's glow
+ * The sausage, under a line for the date. The block in the middle: across, the declinations from 65 south to 65
+ * north; down, the sky of the observer at that latitude at sunset, from the east horizon at the top through the zenith
+ * on the middle line to the west horizon at the bottom. The caps: the outer halves of the planispheres of the
+ * observers at 65 south and north at their sunsets, their zeniths on the block's ends, south to the left and north to
+ * the right, east up
  */
-static constexpr int32_t CENTRE_X = 120;
-static constexpr int32_t CENTRE_Y = 67;
-static constexpr float ACROSS = 1.35f;
-static constexpr float DOWN = 0.6f;
-static constexpr float FARTHEST = 140;          // Degrees from the antisun: beyond it, nothing is on the display
+static constexpr double EDGE = 65;                  // Degrees of latitude: the block's ends, the caps' observers
+static constexpr int32_t RADIUS = 54;               // Pixels: 90 degrees from the zenith, in the block and the caps
+static constexpr int32_t MIDDLE_Y = 20 + RADIUS;
+static constexpr int32_t BLOCK_LEFT = 2 + RADIUS;
+static constexpr int32_t BLOCK_WIDTH = 128;
+static constexpr int32_t BLOCK_RIGHT = BLOCK_LEFT + BLOCK_WIDTH;
+static constexpr double DOWN = RADIUS / 90.0;       // Pixels a degree from the zenith
+static constexpr double ACROSS = BLOCK_WIDTH / (2 * EDGE);     // Pixels a degree of declination
+static constexpr int32_t LONGEST_PIECE = 24;        // Pixels: a piece of a line longer than this jumps, and is left out
 
-static constexpr float RING_INNER = 72;         // The Sun 18 degrees down
-static constexpr float RING_OUTER = 90;         // At the horizon
-static constexpr float RING_MIDDLE = 81;
-static constexpr double TIME_LIMIT = 90;        // Minutes after sunset or before sunrise
-
-// Twilight by depth, dimmed to stay behind the stars: civil, nautical, astronomical
-static constexpr uint16_t rgb565(const uint8_t red, const uint8_t green, const uint8_t blue) {
-    return (uint16_t) (((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3));
-}
-
-static constexpr uint16_t TWILIGHT_COLOURS[] = { rgb565(62, 84, 124), rgb565(32, 48, 104), rgb565(18, 26, 72) };
+static constexpr uint16_t OUTLINE_COLOUR = TFT_DARKGREY;
+static constexpr uint16_t ZENITH_COLOUR = 0x2945;   // A dark grey: the zeniths' line, a background
 static constexpr uint16_t ASTERISM_COLOUR = 0x39E7;
 static constexpr uint16_t BODY_COLOUR = TFT_WHITE;
 static constexpr uint16_t MOON_COLOUR = TFT_LIGHTGREY;
-static constexpr uint16_t LABEL_COLOUR = TFT_DARKGREY;
 static constexpr int32_t MARK = 2;
 
 static constexpr int8_t LATITUDE_TICKS[] = { -60, -30, 0, 30, 60 };
@@ -77,141 +74,158 @@ void TwilightSky::notifyEsc() {
     leave();
 }
 
-// A direction to the display: false if too far from the antisun to be on it
-static bool chart_point(const Vector3D &direction, int32_t *x, int32_t *y) {
-    const double cosine = dot(direction, sky.antisun);
-    const float out = (float) rad2deg(acos(cosine > 1 ? 1 : cosine < -1 ? -1 : cosine));
+// The three parts of the chart: a direction is drawn in each it falls in
+typedef enum { BLOCK, SOUTH_CAP, NORTH_CAP } chart_part_t;
 
-    if (out > FARTHEST) {
+static constexpr chart_part_t CHART_PARTS[] = { BLOCK, SOUTH_CAP, NORTH_CAP };
+
+/*
+ * A direction on one part of the chart. The block: by its declination, as the observer at that latitude sees it at
+ * sunset, east of the meridian above the middle line, west below. A cap: as the cap's observer sees it, in the cap's
+ * outer half, a planisphere's. False if not on that part, or below the horizon there
+ */
+static bool chart_point(const Vector3D &direction, const chart_part_t part, int32_t *x, int32_t *y) {
+    const double declination = rad2deg(declination_of(sky, direction));
+
+    if (part == BLOCK && fabs(declination) > EDGE) {
         return false;
     }
 
-    const float around = (float) atan2(dot(direction, sky.east), dot(direction, sky.north));
-    *x = CENTRE_X + (int32_t) lroundf(out * cosf(around) * ACROSS);
-    *y = CENTRE_Y - (int32_t) lroundf(out * sinf(around) * DOWN);
+    const double latitude = part == BLOCK ? declination : part == NORTH_CAP ? EDGE : -EDGE;
+    double altitude = 0;
+    double azimuth = 0;
+    const bool sets = sunset_view(sky, direction, deg2rad(latitude), &altitude, &azimuth);
+
+    if (!sets || altitude < 0) {
+        return false;
+    }
+
+    const double fromZenith = 90 - rad2deg(altitude);
+
+    if (part == BLOCK) {
+        const bool west = sin(azimuth) < 0;
+        *x = BLOCK_LEFT + (int32_t) lround((declination + EDGE) * ACROSS);
+        *y = MIDDLE_Y + (int32_t) lround((west ? fromZenith : -fromZenith) * DOWN);
+        return true;
+    }
+
+    // North out to the right, south out to the left; east up
+    const double outwards = part == NORTH_CAP ? cos(azimuth) : -cos(azimuth);
+
+    if (outwards < 0) {
+        return false;
+    }
+
+    const int32_t centre = part == NORTH_CAP ? BLOCK_RIGHT : BLOCK_LEFT;
+    *x = centre + (int32_t) lround(fromZenith * cos(azimuth) * DOWN);
+    *y = MIDDLE_Y - (int32_t) lround(fromZenith * sin(azimuth) * DOWN);
     return true;
 }
 
 /*
- * Each pixel of the ring back to the sky: its zenith's latitude and the Sun's depth there; shaded by depth if within
- * the polar circles and the time limit of sunset or sunrise
+ * The block's edges, the horizons east and west; the caps' half circles, their horizons; the zeniths' line through
+ * the middle; the latitudes ticked on the edges, the equator longer. E, W, S and N at the horizons
  */
-static void draw_twilight() {
-    for (int32_t y = 0; y < screen.canvas->height(); y++) {
-        for (int32_t x = 0; x < screen.canvas->width(); x++) {
-            const float across = (float) (x - CENTRE_X) / ACROSS;
-            const float up = (float) (CENTRE_Y - y) / DOWN;
-            const float out = sqrtf(across * across + up * up);
+static void draw_outline() {
+    screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y, BLOCK_WIDTH, ZENITH_COLOUR);
+    screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y - RADIUS, BLOCK_WIDTH, OUTLINE_COLOUR);
+    screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y + RADIUS, BLOCK_WIDTH, OUTLINE_COLOUR);
 
-            if (out < RING_INNER || out > RING_OUTER) {
-                continue;
-            }
-
-            const double radians = deg2rad(out);
-            const Vector3D zenith = cos(radians) * sky.antisun +
-                                    sin(radians) * ((across / out) * sky.north + (up / out) * sky.east);
-            const double latitude = asin(dot(zenith, sky.pole));
-            const double depth = RING_OUTER - out;
-            const double minutes = twilight_minutes(sky, latitude, deg2rad(depth));
-
-            if (fabs(latitude) > POLAR_CIRCLE || isnan(minutes) || minutes > TIME_LIMIT) {
-                continue;
-            }
-
-            screen.canvas->drawPixel(x, y, TWILIGHT_COLOURS[depth < 6 ? 0 : depth < 12 ? 1 : 2]);
-        }
+    for (int32_t degree = -90; degree <= 90; degree++) {
+        const double angle = deg2rad(degree);
+        const int32_t across = (int32_t) lround(RADIUS * cos(angle));
+        const int32_t down = (int32_t) lround(RADIUS * sin(angle));
+        screen.canvas->drawPixel(BLOCK_RIGHT + across, MIDDLE_Y + down, OUTLINE_COLOUR);
+        screen.canvas->drawPixel(BLOCK_LEFT - across, MIDDLE_Y + down, OUTLINE_COLOUR);
     }
-}
-
-/*
- * The latitudes on the ring at mid-twilight: the morning's and the evening's at one latitude mirrored, so one across,
- * ticked on both and named on the middle line
- */
-static void draw_latitudes() {
-    const double out = deg2rad(RING_MIDDLE);
-    screen.canvas->setTextColor(LABEL_COLOUR, TFT_BLACK);
-    screen.canvas->setTextDatum(textdatum_t::middle_center);
 
     for (const int8_t latitude : LATITUDE_TICKS) {
-        const double cosine = (sin(deg2rad(latitude)) + cos(out) * sin(sky.sunDeclination)) /
-                              (sin(out) * cos(sky.sunDeclination));
-
-        if (cosine < -1 || cosine > 1) {
-            continue;
-        }
-
-        const double around = acos(cosine);
-        const int32_t x = CENTRE_X + (int32_t) lround(RING_MIDDLE * cosine * ACROSS);
-        const int32_t rise = (int32_t) lround(RING_MIDDLE * sin(around) * DOWN);
-        screen.canvas->drawFastVLine(x, CENTRE_Y - rise - 3, 7, LABEL_COLOUR);
-        screen.canvas->drawFastVLine(x, CENTRE_Y + rise - 3, 7, LABEL_COLOUR);
-
-        char name[8];
-        snprintf(name, sizeof(name), "%d%s", abs(latitude), latitude > 0 ? "N" : latitude < 0 ? "S" : "");
-        screen.canvas->drawString(name, x, CENTRE_Y);
+        const int32_t x = BLOCK_LEFT + (int32_t) lround((latitude + EDGE) * ACROSS);
+        const int32_t length = latitude == 0 ? 6 : 3;
+        screen.canvas->drawFastVLine(x, MIDDLE_Y - RADIUS, length, OUTLINE_COLOUR);
+        screen.canvas->drawFastVLine(x, MIDDLE_Y + RADIUS - length + 1, length, OUTLINE_COLOUR);
     }
 
+    screen.canvas->setTextColor(OUTLINE_COLOUR, TFT_BLACK);
+    screen.canvas->setTextDatum(textdatum_t::top_center);
+    screen.canvas->drawString("E", BLOCK_LEFT + BLOCK_WIDTH / 2, MIDDLE_Y - RADIUS + 2);
+    screen.canvas->setTextDatum(textdatum_t::bottom_center);
+    screen.canvas->drawString("W", BLOCK_LEFT + BLOCK_WIDTH / 2, MIDDLE_Y + RADIUS - 1);
+    screen.canvas->setTextDatum(textdatum_t::middle_left);
+    screen.canvas->drawString("S", BLOCK_LEFT - RADIUS + 3, MIDDLE_Y);
+    screen.canvas->setTextDatum(textdatum_t::middle_right);
+    screen.canvas->drawString("N", BLOCK_RIGHT + RADIUS - 2, MIDDLE_Y);
     screen.canvas->setTextDatum(textdatum_t::top_left);
     screen.canvas->setTextColor(TFT_WHITE, TFT_BLACK);
 }
 
-static void draw_asterism_piece(const float from[3], const float to[3], void *context) {
-    const Vector3D start = { from[0], from[1], from[2] };
-    const Vector3D end = { to[0], to[1], to[2] };
-    int32_t x1 = 0;
-    int32_t y1 = 0;
-    int32_t x2 = 0;
-    int32_t y2 = 0;
+// A line on each part of the chart both its ends are on, if they are near: a longer one jumps across the block's middle
+static void draw_piece(const Vector3D &start, const Vector3D &end, const uint16_t colour) {
+    for (const chart_part_t part : CHART_PARTS) {
+        int32_t x1 = 0;
+        int32_t y1 = 0;
+        int32_t x2 = 0;
+        int32_t y2 = 0;
 
-    if (chart_point(start, &x1, &y1) && chart_point(end, &x2, &y2)) {
-        screen.canvas->drawLine(x1, y1, x2, y2, ASTERISM_COLOUR);
+        if (!chart_point(start, part, &x1, &y1) || !chart_point(end, part, &x2, &y2)) {
+            continue;
+        }
+
+        if (abs(x2 - x1) > LONGEST_PIECE || abs(y2 - y1) > LONGEST_PIECE) {
+            continue;
+        }
+
+        screen.canvas->drawLine(x1, y1, x2, y2, colour);
     }
+}
+
+static void draw_asterism_piece(const float from[3], const float to[3], void *context) {
+    draw_piece({ from[0], from[1], from[2] }, { to[0], to[1], to[2] }, ASTERISM_COLOUR);
 }
 
 // The Moon's day: a line through its hours, a ring at 0h UTC, a dot every 6 hours after
 static void draw_moon_path() {
-    int32_t lastX = 0;
-    int32_t lastY = 0;
-    bool last = false;
-
     for (uint8_t hour = 0; hour <= TWILIGHT_MOON_HOURS; hour++) {
-        int32_t x = 0;
-        int32_t y = 0;
-        const bool shown = chart_point(sky.moon[hour], &x, &y);
-
-        if (shown && last) {
-            screen.canvas->drawLine(lastX, lastY, x, y, MOON_COLOUR);
+        if (hour > 0) {
+            draw_piece(sky.moon[hour - 1], sky.moon[hour], MOON_COLOUR);
         }
 
-        if (shown && hour == 0) {
-            screen.canvas->drawCircle(x, y, MARK + 1, MOON_COLOUR);
-        } else if (shown && hour % 6 == 0) {
-            screen.canvas->fillCircle(x, y, 1, MOON_COLOUR);
-        }
+        for (const chart_part_t part : CHART_PARTS) {
+            int32_t x = 0;
+            int32_t y = 0;
 
-        lastX = x;
-        lastY = y;
-        last = shown;
+            if (!chart_point(sky.moon[hour], part, &x, &y)) {
+                continue;
+            }
+
+            if (hour == 0) {
+                screen.canvas->drawCircle(x, y, MARK + 1, MOON_COLOUR);
+            } else if (hour % 6 == 0) {
+                screen.canvas->fillCircle(x, y, 1, MOON_COLOUR);
+            }
+        }
     }
 }
 
-// Stars as crosses, planets as filled squares, as on the planisphere
+// Stars as crosses, planets as filled squares, as on the planisphere; in each part they fall in
 static void draw_bodies() {
     for (uint32_t n = 0; n < sky.bodyCount; n++) {
-        int32_t x = 0;
-        int32_t y = 0;
+        for (const chart_part_t part : CHART_PARTS) {
+            int32_t x = 0;
+            int32_t y = 0;
 
-        if (!chart_point(sky.bodies[n].direction, &x, &y)) {
-            continue;
+            if (!chart_point(sky.bodies[n].direction, part, &x, &y)) {
+                continue;
+            }
+
+            if (IS_STAR(sky.bodies[n].body)) {
+                screen.canvas->drawFastHLine(x - MARK, y, 2 * MARK + 1, BODY_COLOUR);
+                screen.canvas->drawFastVLine(x, y - MARK, 2 * MARK + 1, BODY_COLOUR);
+                continue;
+            }
+
+            screen.canvas->fillRect(x - 1, y - 1, 3, 3, BODY_COLOUR);
         }
-
-        if (IS_STAR(sky.bodies[n].body)) {
-            screen.canvas->drawFastHLine(x - MARK, y, 2 * MARK + 1, BODY_COLOUR);
-            screen.canvas->drawFastVLine(x, y - MARK, 2 * MARK + 1, BODY_COLOUR);
-            continue;
-        }
-
-        screen.canvas->fillRect(x - 1, y - 1, 3, 3, BODY_COLOUR);
     }
 }
 
@@ -222,17 +236,16 @@ void TwilightSky::draw() {
     calendar_date_of(julianDay, &year, &month, &day);
 
     screen.clearFullScreen();
+    screen.printf("%04lu-%02lu-%02lu sunset", (unsigned long) year, (unsigned long) month, (unsigned long) day);
 
     if (!computed) {
-        screen.printf("%04lu-%02lu-%02lu\nThe ephemeris does\nnot cover the day", (unsigned long) year,
-                      (unsigned long) month, (unsigned long) day);
+        screen.print("\nThe ephemeris does\nnot cover the day");
         screen.updateFullScreen();
         return;
     }
 
     const unsigned long started = millis();
-    draw_twilight();
-    draw_latitudes();
+    draw_outline();
     trace_asterism_lines(draw_asterism_piece, nullptr);
 
     if (sky.moonFound) {
@@ -240,16 +253,6 @@ void TwilightSky::draw() {
     }
 
     draw_bodies();
-
-    char date[16];
-    snprintf(date, sizeof(date), "%04lu-%02lu-%02lu", (unsigned long) year, (unsigned long) month,
-             (unsigned long) day);
-    screen.print(date);
-    screen.canvas->setTextDatum(textdatum_t::top_right);
-    screen.canvas->drawString("Dawn", screen.canvas->width() - 1, 0);
-    screen.canvas->setTextDatum(textdatum_t::bottom_right);
-    screen.canvas->drawString("Dusk", screen.canvas->width() - 1, screen.canvas->height() - 1);
-    screen.canvas->setTextDatum(textdatum_t::top_left);
     LOG_STATUS("Twilight sky drawn in %lu ms", millis() - started);
     screen.updateFullScreen();
 }

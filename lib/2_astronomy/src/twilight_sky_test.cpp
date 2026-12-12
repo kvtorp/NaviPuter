@@ -43,6 +43,17 @@ void test_twilight_sky(self_test_t *test) {
     check_true(test, "Twilight sky: nautical twilight lasts all night just north of it",
                isnan(twilight_minutes(sky, deg2rad(edge + 0.2), deg2rad(12))));
 
+    // The Sun itself at sunset: its centre 50' down, at Tisvildeleje at midsummer in the north-west, where Skyfield
+    // has it at 317.176 degrees (day_almanac_test.cpp); the chart takes the Sun at noon, not at sunset
+    double altitude = 0;
+    double azimuth = 0;
+    const bool sets = sunset_view(sky, sky.sun, deg2rad(56.06), &altitude, &azimuth);
+    check_true(test, "Twilight sky: the Sun sets at 56 degrees north at midsummer", sets);
+    check_near(test, "Twilight sky: the Sun's altitude at sunset", rad2deg(altitude), -50.0 / 60, 0.001, "°");
+    check_near(test, "Twilight sky: the Sun's azimuth at sunset", rad2deg(azimuth), 317.176, 0.2, "°");
+    check_true(test, "Twilight sky: no sunset north of the polar circle at midsummer",
+               !sunset_view(sky, sky.sun, deg2rad(67.5), &altitude, &azimuth));
+
     // At the equator, astronomical twilight: cos H = -sin 18 / cos 23.44, H = 109.7 degrees, 19.7 past the horizon's
     check_near(test, "Twilight sky: astronomical twilight's length at the equator, minutes",
                twilight_minutes(sky, 0, deg2rad(18)), 78.7, 0.5, "min");
