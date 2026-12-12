@@ -6,7 +6,7 @@
 
 /*
  * The layout of the display, 240 by 135 pixels lying down: the canvas at the top, inside a margin, and for a page that
- * takes typing the prompt at the bottom, under a green line. Without it, the canvas reaches down to the margin at the
+ * takes typing the prompt at the bottom, under a subdued red line. Without it, the canvas reaches down to the margin at the
  * bottom
  */
 static constexpr int32_t DISPLAY_WIDTH = 240;
@@ -19,6 +19,8 @@ static constexpr int32_t PROMPT_TEXT_LEFT = 12;
 
 // The line above the prompt
 static constexpr int32_t FRAME_TOP = PROMPT_TOP - 3;
+// Its colour: a subdued red, RGB 165, 45, 45 in RGB565
+static constexpr uint16_t FRAME_COLOUR = ((165 & 0xF8) << 8) | ((45 & 0xFC) << 3) | (45 >> 3);
 
 static constexpr int32_t CANVAS_LEFT = 2;
 static constexpr int32_t CANVAS_TOP = 2;
@@ -362,9 +364,9 @@ void Screen::drawPrompt(const char *typed) {
 // The line above the prompt, and the sides beside it down to the bottom edge; the prompt covers all of the sides
 // but the top 3 pixels
 void Screen::drawFrame() {
-    M5Cardputer.Display.drawFastHLine(0, FRAME_TOP, DISPLAY_WIDTH, TFT_GREEN);
-    M5Cardputer.Display.drawFastVLine(0, FRAME_TOP, DISPLAY_HEIGHT - FRAME_TOP, TFT_GREEN);
-    M5Cardputer.Display.drawFastVLine(DISPLAY_WIDTH - 1, FRAME_TOP, DISPLAY_HEIGHT - FRAME_TOP, TFT_GREEN);
+    M5Cardputer.Display.drawFastHLine(0, FRAME_TOP, DISPLAY_WIDTH, FRAME_COLOUR);
+    M5Cardputer.Display.drawFastVLine(0, FRAME_TOP, DISPLAY_HEIGHT - FRAME_TOP, FRAME_COLOUR);
+    M5Cardputer.Display.drawFastVLine(DISPLAY_WIDTH - 1, FRAME_TOP, DISPLAY_HEIGHT - FRAME_TOP, FRAME_COLOUR);
 }
 
 
