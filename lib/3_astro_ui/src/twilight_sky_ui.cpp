@@ -126,11 +126,15 @@ static bool chart_point(const Vector3D &direction, chart_part_t *part, int32_t *
 }
 
 /*
- * The block's edges and the caps' half circles, 5 degrees above the horizons; the zeniths' line through the middle;
- * the latitudes ticked on the edges where their sunset zeniths are, the equator longer
+ * The block's edges and the caps' half circles, 5 degrees above the horizons; the zeniths' line through the middle,
+ * and the stadium around it at 45 degrees; the latitudes ticked on the edges where their sunset zeniths are, the
+ * equator longer
  */
 static void draw_outline() {
+    const int32_t halfway = (int32_t) lround(45 * SCALE);
     screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y, BLOCK_WIDTH, ZENITH_COLOUR);
+    screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y - halfway, BLOCK_WIDTH, ZENITH_COLOUR);
+    screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y + halfway, BLOCK_WIDTH, ZENITH_COLOUR);
     screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y - RADIUS, BLOCK_WIDTH, OUTLINE_COLOUR);
     screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y + RADIUS, BLOCK_WIDTH, OUTLINE_COLOUR);
 
@@ -140,6 +144,15 @@ static void draw_outline() {
         const int32_t down = (int32_t) lround(RADIUS * sin(angle));
         screen.canvas->drawPixel(BLOCK_RIGHT + across, MIDDLE_Y + down, OUTLINE_COLOUR);
         screen.canvas->drawPixel(BLOCK_LEFT - across, MIDDLE_Y + down, OUTLINE_COLOUR);
+    }
+
+    // The stadium: 45 degrees from the zenith, half way up, in the caps as in the block
+    for (int32_t degree = -90; degree <= 90; degree += 2) {
+        const double angle = deg2rad(degree);
+        const int32_t across = (int32_t) lround(halfway * cos(angle));
+        const int32_t down = (int32_t) lround(halfway * sin(angle));
+        screen.canvas->drawPixel(BLOCK_RIGHT + across, MIDDLE_Y + down, ZENITH_COLOUR);
+        screen.canvas->drawPixel(BLOCK_LEFT - across, MIDDLE_Y + down, ZENITH_COLOUR);
     }
 
     for (const int8_t latitude : LATITUDE_TICKS) {
