@@ -122,11 +122,21 @@ void trace_asterisms(const plan_situation_t &situation, const sky_piece_t piece,
 }
 
 void trace_asterism_lines(const star_piece_t piece, void *context) {
-    for (uint16_t line = 0; line < ASTERISM_LINE_COUNT; line++) {
-        float from[3];
-        float to[3];
-        unit_of(ASTERISM_STARS[ASTERISM_LINES[line][0]][0], ASTERISM_STARS[ASTERISM_LINES[line][0]][1], from);
-        unit_of(ASTERISM_STARS[ASTERISM_LINES[line][1]][0], ASTERISM_STARS[ASTERISM_LINES[line][1]][1], to);
-        piece(from, to, context);
+    for (uint16_t asterism = 0; asterism < ASTERISM_COUNT; asterism++) {
+        for (uint16_t line = ASTERISM_FIRST_LINE[asterism]; line < ASTERISM_FIRST_LINE[asterism + 1]; line++) {
+            float from[3];
+            float to[3];
+            unit_of(ASTERISM_STARS[ASTERISM_LINES[line][0]][0], ASTERISM_STARS[ASTERISM_LINES[line][0]][1], from);
+            unit_of(ASTERISM_STARS[ASTERISM_LINES[line][1]][0], ASTERISM_STARS[ASTERISM_LINES[line][1]][1], to);
+            piece(asterism, from, to, context);
+        }
     }
+}
+
+uint16_t asterism_count() {
+    return ASTERISM_COUNT;
+}
+
+const char *asterism_name(const uint16_t asterism) {
+    return asterism < ASTERISM_COUNT ? ASTERISM_NAMES[asterism] : "";
 }

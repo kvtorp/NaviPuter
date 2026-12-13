@@ -1,6 +1,8 @@
 #include "twilight_sky.h"
 #include "ephemeris_files.h"
 #include "stars_calc.h"
+#include <erfa.h>
+#include <geodesy.h>
 #include <logging.h>
 #include <math.h>
 
@@ -130,4 +132,23 @@ void peel_coordinates(const twilight_sky_t &sky, const Vector3D &direction, doub
 
 Vector3D peel_end(const twilight_sky_t &sky, const bool north) {
     return cos(SUNSET_DEPRESSION) * (north ? sky.north : sky.north * -1.0) + sin(SUNSET_DEPRESSION) * sky.antisun;
+}
+
+// The Earth's rotation angle a day of UT1, in turns: the sidereal day's
+static constexpr double ROTATION_RATE = 1.00273781191135448;
+
+/*
+ * Longitude 0 has the zenith under it when the Earth's rotation angle is the zenith's right ascension: from noon on,
+ * the first time it is, a sunset from noon to noon the next day
+ */
+void sunset_situation(const twilight_sky_t &sky, const Vector3D &zenith, plan_situation_t *situation) {
+    const double rightAscension = atan2(zenith.y, zenith.x);
+    const double atNoon = eraEra00(sky.julianDate, TIME_UT1_UTC_DIFFERENCE);
+    const double turn = fmod(fmod(rightAscension - atNoon, 2 * M_PI) + 2 * M_PI, 2 * M_PI);
+    const double latitude = declination_of(sky, zenith) * 180 / M_PI;
+
+    *situation = plan_situation_t();
+    situation->known = true;
+    situation->time = time_at(sky.julianDate + turn / (2 * M_PI * ROTATION_RATE));
+    situation->position = position_at_lat_lon(latitude, 0);
 }

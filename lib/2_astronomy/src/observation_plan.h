@@ -126,12 +126,17 @@ typedef void (*sky_piece_t)(float altitude1, float azimuth1, float altitude2, fl
 void trace_asterisms(const plan_situation_t &situation, sky_piece_t piece, void *context);
 
 /*
- * The asterisms among the stars, without a place or a time: each line given whole, by the stars at its ends, as unit
- * vectors, x towards the equinox, z towards the pole, J2000. For a chart of the sky itself, which draws them straight
+ * The asterisms among the stars, without a place or a time: each line given whole, with its asterism, by the stars at
+ * its ends, as unit vectors, x towards the equinox, z towards the pole, J2000. For a chart of the sky itself, which
+ * draws them straight
  */
-typedef void (*star_piece_t)(const float from[3], const float to[3], void *context);
+typedef void (*star_piece_t)(uint16_t asterism, const float from[3], const float to[3], void *context);
 
 void trace_asterism_lines(star_piece_t piece, void *context);
+
+// The asterisms: how many, and each one's name, UTF-8
+uint16_t asterism_count();
+const char *asterism_name(uint16_t asterism);
 
 extern ObservationPlan observationPlan;
 

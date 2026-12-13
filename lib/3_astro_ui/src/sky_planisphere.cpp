@@ -420,11 +420,18 @@ bool SkyPlanisphere::makePlan() {
     return true;
 }
 
-void SkyPlanisphere::enter() {
-    count = 0;
-    marked = 0;
-    finished = false;
-    skyExecuting = executing;
+void SkyPlanisphere::openSunset(Page *returnTo, const plan_situation_t &given, const char *label) {
+    situation = given;
+    strncpy(sunsetLabel, label, sizeof(sunsetLabel) - 1);
+    open(returnTo);
+}
+
+bool SkyPlanisphere::takeSituation() {
+    if (sunset) {
+        memset(planned, 0, sizeof(planned));
+        entryCount = 0;
+        return true;
+    }
 
     // Opening the plan deletes one that cannot be read: then there is none, and one is made; never when executing,
     // which is given a plan
@@ -432,13 +439,40 @@ void SkyPlanisphere::enter() {
     observationPlan.end();
 
     if (!executing && !readable && !observationPlan.exists() && !makePlan()) {
-        return;
+        return false;
     }
 
     readPlanned();
 
     if (!situation.known) {
         screen.message.show(parent, "The plan has no\ntime and place");
+        return false;
+    }
+
+    return true;
+}
+
+void SkyPlanisphere::printHeading(const bool sliced, const uint8_t slice) {
+    const char *zoom = sliced ? SLICE_NAMES[slice] : "";
+    const char *gap = sliced ? " " : "";
+
+    if (sunset) {
+        screen.printf("Sunset\n%s%s%s\n", sunsetLabel, gap, zoom);
+        return;
+    }
+
+    screen.printf("%02lu:%02lu%s%s\n", (unsigned long) situation.time.hour, (unsigned long) situation.time.minute, gap,
+                  zoom);
+}
+
+void SkyPlanisphere::enter() {
+    count = 0;
+    marked = 0;
+    finished = false;
+    choice = 0;
+    skyExecuting = executing;
+
+    if (!takeSituation()) {
         return;
     }
 
@@ -457,7 +491,7 @@ void SkyPlanisphere::enter() {
 
     draw_frame();
     draw_asterisms(situation);
-    screen.printf("%02lu:%02lu\n", (unsigned long) situation.time.hour, (unsigned long) situation.time.minute);
+    printHeading(false, 0);
     screen.updateFullScreen();
 
     count = list_bodies_above_horizon(situation, Persistence.getHeightOfEye(), skyBodies, SKY_MAX_BODIES, draw_placed,
@@ -487,8 +521,7 @@ void SkyPlanisphere::draw() {
     screen.clearFullScreen();
     draw_frame();
     draw_asterisms(situation);
-    screen.printf("%02lu:%02lu%s%s\n", (unsigned long) situation.time.hour, (unsigned long) situation.time.minute,
-                  sliced ? " " : "", sliced ? SLICE_NAMES[slice] : "");
+    printHeading(sliced, slice);
 
     for (uint32_t n = 0; n < count; n++) {
         draw_body(skyBodies[n]);
@@ -512,7 +545,8 @@ void SkyPlanisphere::draw() {
     screen.updateFullScreen();
 }
 
-// The arrow keys, unshifted: ; up and , left back, . down and / right on, around at the ends
+// The arrow keys, unshifted: ; up and , left back, . down and / right on, around at the ends. Other keys leave; a
+// sunset's sky takes a digit for the next, and ignores the rest
 bool SkyPlanisphere::notifyCharacter(const char c) {
     const int32_t step = c == ';' || c == ',' ? -1 : c == '.' || c == '/' ? 1 : 0;
 
@@ -527,6 +561,17 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
     // Executing, X skips the marked body
     if (executing && (c == 'x' || c == 'X')) {
         handled(false);
+        return false;
+    }
+
+    // A sunset's sky: a digit leaves for that sunset's; other keys nothing
+    if (sunset && c >= '1' && c <= '9') {
+        choice = (uint8_t) (c - '0');
+        notifyAnyKey();
+        return false;
+    }
+
+    if (step == 0 && sunset) {
         return false;
     }
 
@@ -553,6 +598,11 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
 // Executing, a sight of the marked body; else the marked body into the plan, or out of it, and what the plan then
 // holds is read back and shown
 void SkyPlanisphere::notifyEnter() {
+    // A sunset's sky has no plan
+    if (sunset) {
+        return;
+    }
+
     if (executing) {
         const planned_body_t &body = skyBodies[sky_index_of(entryBody[markedEntry], count)];
         sight.body = body;
@@ -582,6 +632,18 @@ void SkyPlanisphere::notifyEnter() {
 
     readPlanned();
     draw();
+}
+
+void SkyPlanisphere::notifyTab() {
+    if (!sunset) {
+        notifyAnyKey();
+    }
+}
+
+void SkyPlanisphere::notifyDel() {
+    if (!sunset) {
+        notifyAnyKey();
+    }
 }
 
 void SkyPlanisphere::notifyAnyKey() {

@@ -63,4 +63,11 @@ void peel_coordinates(const twilight_sky_t &sky, const Vector3D &direction, doub
 // The end of the sunset zeniths, north or south: along 0 or pi, above 0
 Vector3D peel_end(const twilight_sky_t &sky, bool north);
 
+/*
+ * The situation of the observer under a sunset zenith, for a planisphere: at its latitude, at longitude 0, at the UTC
+ * of that sunset there, the day's or the next's, from the Earth's rotation. Rough, as the chart: the zenith's right
+ * ascension taken as from the CIO, a few tenths of a degree. The place left to the caller
+ */
+void sunset_situation(const twilight_sky_t &sky, const Vector3D &zenith, plan_situation_t *situation);
+
 #endif //NAVIPUTER_TWILIGHT_SKY_H

@@ -1,6 +1,7 @@
 #include "stars_test.h"
 #include "twilight_sky.h"
 #include <self_test.h>
+#include <observation_plan.h>
 #include <angles.h>
 #include <logging.h>
 
@@ -71,4 +72,21 @@ void test_twilight_sky(self_test_t *test) {
                "°");
     check_near(test, "Twilight sky: the northern end's latitude", rad2deg(declination_of(sky, peel_end(sky, true))),
                90 - 23.436 - 50.0 / 60, 0.05, "°");
+
+    // A planisphere's situation for the sunset zenith at 56 north: the device's own almanac puts the Sun at sunset, its
+    // upper limb on the horizon, so its centre a semi-diameter, 16', down as the sextant sees it, refracted; in the
+    // north-west, as Skyfield has it at Tisvildeleje; and the time in the evening of the date, UTC
+    plan_situation_t situation;
+    planned_body_t sun;
+    sunset_zenith(sky, deg2rad(56.06), &zenith);
+    sunset_situation(sky, zenith, &situation);
+    const bool placed = place_planned_body(situation, SOLAR_SUN, 0, &sun);
+    check_true(test, "Twilight sky: the Sun placed at the sunset situation", placed);
+    check_near(test, "Twilight sky: the sunset situation's latitude", situation.position.latitude, 56.06, 0.01, "°");
+    check_near(test, "Twilight sky: the Sun's sextant altitude in the sunset situation", rad2deg(sun.altitude),
+               -16.0 / 60, 0.3, "°");
+    check_near(test, "Twilight sky: the Sun's azimuth in the sunset situation", rad2deg(sun.azimuth), 317.176, 0.5,
+               "°");
+    check_true(test, "Twilight sky: the sunset situation in the evening of the date",
+               situation.time.day == 21 && situation.time.hour >= 18);
 }

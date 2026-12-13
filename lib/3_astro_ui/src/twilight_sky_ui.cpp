@@ -3,7 +3,9 @@
 #include <device_clock.h>
 #include <logging.h>
 #include <observation_plan.h>
+#include <places.h>
 #include <stars_calc.h>
+#include <string.h>
 
 // Kept off the stack: the chart of the date
 static twilight_sky_t sky;
@@ -55,22 +57,43 @@ void TwilightSky::compute() {
     computed = compute_twilight_sky(year, month, day, &sky);
 }
 
-// ; and , a day back, . and / a day on
+/*
+ * The arrows walk the asterisms on the chart: ; up, . down, , left, / right. - a day back, = a day on. 1 to 9 a
+ * sunset's planisphere: 1 the southern end, 9 the northern, between them 60, 40 and 20 south, the equator, 20, 40 and
+ * 60 north
+ */
 bool TwilightSky::notifyCharacter(const char c) {
-    const bool back = c == ';' || c == ',';
-    const bool on = c == '.' || c == '/';
+    const int32_t across = c == ',' ? -1 : c == '/' ? 1 : 0;
+    const int32_t down = c == ';' ? -1 : c == '.' ? 1 : 0;
 
-    if (!back && !on) {
+    if (across != 0 || down != 0) {
+        select(across, down);
         return false;
     }
 
-    julianDay += on ? 1 : -1;
+    if (c >= '1' && c <= '9') {
+        openPlanisphere((uint8_t) (c - '0'));
+        return false;
+    }
+
+    if (c != '-' && c != '=') {
+        return false;
+    }
+
+    julianDay += c == '=' ? 1 : -1;
     compute();
     draw();
     return false;
 }
 
+// Esc lets go of the asterism first, then leaves
 void TwilightSky::notifyEsc() {
+    if (selected >= 0) {
+        selected = -1;
+        draw();
+        return;
+    }
+
     screen.restoreLayout();
     leave();
 }
@@ -195,8 +218,142 @@ static void draw_between(const Vector3D &start, const Vector3D &end, const uint1
     screen.canvas->drawLine(x1, y1, x2, y2, colour);
 }
 
-static void draw_asterism_line(const float from[3], const float to[3], void *context) {
+/*
+ * Where each asterism is on the chart: the middle of the ends of its lines drawn, to walk them by; none drawn, not on
+ * the chart. Measured before drawing, the chosen one drawn last, as bright as the stars
+ */
+static constexpr uint16_t MOST_ASTERISMS = 64;
+static int32_t asterismX[MOST_ASTERISMS] = {};
+static int32_t asterismY[MOST_ASTERISMS] = {};
+static int32_t asterismEnds[MOST_ASTERISMS] = {};
+
+static void measure_asterism_line(const uint16_t asterism, const float from[3], const float to[3], void *context) {
+    chart_part_t part1 = BLOCK;
+    chart_part_t part2 = BLOCK;
+    int32_t x1 = 0;
+    int32_t y1 = 0;
+    int32_t x2 = 0;
+    int32_t y2 = 0;
+    const bool both = chart_point({ from[0], from[1], from[2] }, &part1, &x1, &y1) &&
+                      chart_point({ to[0], to[1], to[2] }, &part2, &x2, &y2);
+    const bool drawn = both && (part1 == part2 || (abs(x2 - x1) <= LONGEST_JUMP && abs(y2 - y1) <= LONGEST_JUMP));
+
+    if (!drawn || asterism >= MOST_ASTERISMS) {
+        return;
+    }
+
+    asterismX[asterism] += x1 + x2;
+    asterismY[asterism] += y1 + y2;
+    asterismEnds[asterism] += 2;
+}
+
+static void measure_asterisms() {
+    memset(asterismX, 0, sizeof(asterismX));
+    memset(asterismY, 0, sizeof(asterismY));
+    memset(asterismEnds, 0, sizeof(asterismEnds));
+    trace_asterism_lines(measure_asterism_line, nullptr);
+}
+
+static bool on_chart(const int32_t asterism) {
+    return asterism >= 0 && asterism < MOST_ASTERISMS && asterismEnds[asterism] > 0;
+}
+
+// The context: the chosen asterism. The others dim, and on a second pass the chosen one bright
+static void draw_asterism_line(const uint16_t asterism, const float from[3], const float to[3], void *context) {
+    const int32_t chosen = *(const int32_t *) context;
+
+    if ((int32_t) asterism == chosen) {
+        return;
+    }
+
     draw_between({ from[0], from[1], from[2] }, { to[0], to[1], to[2] }, ASTERISM_COLOUR);
+}
+
+static void draw_chosen_line(const uint16_t asterism, const float from[3], const float to[3], void *context) {
+    if ((int32_t) asterism == *(const int32_t *) context) {
+        draw_between({ from[0], from[1], from[2] }, { to[0], to[1], to[2] }, BODY_COLOUR);
+    }
+}
+
+/*
+ * The nearest asterism on the chart the arrow's way, from the chosen one, or with none chosen from the edge the arrow
+ * leads away from; the distance across the arrow's way counted twice. -1 if there is none that way
+ */
+static int32_t asterism_towards(const int32_t from, const int32_t across, const int32_t down) {
+    const bool chosen = on_chart(from);
+    const int32_t fromX = chosen ? asterismX[from] / asterismEnds[from] : across > 0 ? 0 : across < 0 ? 240 : 120;
+    const int32_t fromY = chosen ? asterismY[from] / asterismEnds[from] : down > 0 ? 0 : down < 0 ? 135 : MIDDLE_Y;
+    int32_t best = -1;
+    int32_t bestScore = INT32_MAX;
+
+    for (int32_t n = 0; n < asterism_count() && n < MOST_ASTERISMS; n++) {
+        const int32_t dx = on_chart(n) ? asterismX[n] / asterismEnds[n] - fromX : 0;
+        const int32_t dy = on_chart(n) ? asterismY[n] / asterismEnds[n] - fromY : 0;
+        const int32_t along = dx * across + dy * down;
+        const int32_t aside = abs(dx * down) + abs(dy * across);
+        const int32_t score = along + 2 * aside;
+
+        if (on_chart(n) && n != from && along > 0 && score < bestScore) {
+            best = n;
+            bestScore = score;
+        }
+    }
+
+    return best;
+}
+
+void TwilightSky::select(const int32_t across, const int32_t down) {
+    const int32_t next = asterism_towards(selected, across, down);
+
+    if (next < 0) {
+        return;
+    }
+
+    selected = next;
+    LOG_STATUS("Twilight sky: %s", asterism_name((uint16_t) selected));
+    draw();
+}
+
+// Kept off the stack, as the pages are: a sunset's sky at a latitude, from a digit
+static SkyPlanisphere sunsetPlanisphere(false, true);
+
+static constexpr double SUNSET_LATITUDES[] = { 0, -60, -40, -20, 0, 20, 40, 60, 0 };    // 1 and 9: the ends
+
+void TwilightSky::openPlanisphere(const uint8_t digit) {
+    Vector3D zenith = {};
+    const bool end = digit == 1 || digit == 9;
+    const bool found = computed && (end || sunset_zenith(sky, deg2rad(SUNSET_LATITUDES[digit - 1]), &zenith));
+
+    if (!found) {
+        return;
+    }
+
+    zenith = end ? peel_end(sky, digit == 9) : zenith;
+    plan_situation_t situation;
+    sunset_situation(sky, zenith, &situation);
+    situation.place = PLAN_PLACE_ORIGIN;
+    strncpy(situation.placeName.buffer, ORIGIN_WAYPOINT, FILE_STRING_LENGTH);
+
+    // The latitude in whole degrees, N or S; the equator bare
+    const long degrees = lround(fabs(situation.position.latitude));
+    const char *side = degrees == 0 ? "" : situation.position.latitude > 0 ? "N" : "S";
+    char label[16] = {};
+    snprintf(label, sizeof(label), "%ld%s", degrees, side);
+    LOG_STATUS("Twilight sky: the sunset at %s, %02lu:%02lu UTC at longitude 0", label,
+               (unsigned long) situation.time.hour, (unsigned long) situation.time.minute);
+    sunsetPlanisphere.openSunset(this, situation, label);
+}
+
+// Back from a sunset's sky: on to the next if a digit was pressed there, else the chart as it was
+void TwilightSky::resume() {
+    const uint8_t digit = sunsetPlanisphere.chosen();
+
+    if (digit != 0) {
+        openPlanisphere(digit);
+        return;
+    }
+
+    draw();
 }
 
 // The Moon's day: a line through its hours, a ring at 0h UTC, a dot every 6 hours after
@@ -250,17 +407,28 @@ void TwilightSky::draw() {
     calendar_date_of(julianDay, &year, &month, &day);
 
     screen.clearFullScreen();
-    screen.printf("%04lu-%02lu-%02lu sunset", (unsigned long) year, (unsigned long) month, (unsigned long) day);
 
     if (!computed) {
+        screen.printf("%04lu-%02lu-%02lu sunset", (unsigned long) year, (unsigned long) month, (unsigned long) day);
         screen.print("\nThe ephemeris does\nnot cover the day");
         screen.updateFullScreen();
         return;
     }
 
+    // The chosen asterism's name in place of the date; let go of if the day has moved it off the chart
     const unsigned long started = millis();
+    measure_asterisms();
+    selected = on_chart(selected) ? selected : -1;
+
+    if (selected >= 0) {
+        screen.print(asterism_name((uint16_t) selected));
+    } else {
+        screen.printf("%04lu-%02lu-%02lu sunset", (unsigned long) year, (unsigned long) month, (unsigned long) day);
+    }
+
     draw_outline();
-    trace_asterism_lines(draw_asterism_line, nullptr);
+    trace_asterism_lines(draw_asterism_line, &selected);
+    trace_asterism_lines(draw_chosen_line, &selected);
 
     if (sky.moonFound) {
         draw_moon_path();
