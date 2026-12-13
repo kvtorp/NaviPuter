@@ -27,10 +27,10 @@ static constexpr int32_t LONGEST_PIECE = 24;        // Pixels: a piece of a line
 
 static constexpr uint16_t OUTLINE_COLOUR = TFT_DARKGREY;
 static constexpr uint16_t ZENITH_COLOUR = 0x2945;   // A dark grey: the zeniths' line, a background
-static constexpr uint16_t ASTERISM_COLOUR = 0x39E7;
+static constexpr uint16_t ASTERISM_COLOUR = 0x7C76;  // A blue grey, (120, 140, 180): the figures carry the chart
 static constexpr uint16_t BODY_COLOUR = TFT_WHITE;
 static constexpr uint16_t MOON_COLOUR = TFT_LIGHTGREY;
-static constexpr int32_t MARK = 2;
+static constexpr int32_t MARK = 1;                  // A star: a small cross, its brightness enough to find it
 
 static constexpr int8_t LATITUDE_TICKS[] = { -60, -30, 0, 30, 60 };
 
@@ -199,7 +199,7 @@ static void draw_moon_path() {
             }
 
             if (hour == 0) {
-                screen.canvas->drawCircle(x, y, MARK + 1, MOON_COLOUR);
+                screen.canvas->drawCircle(x, y, 3, MOON_COLOUR);
             } else if (hour % 6 == 0) {
                 screen.canvas->fillCircle(x, y, 1, MOON_COLOUR);
             }
