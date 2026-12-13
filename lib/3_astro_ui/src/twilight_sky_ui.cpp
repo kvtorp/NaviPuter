@@ -9,11 +9,12 @@
 static twilight_sky_t sky;
 
 /*
- * The sausage, under a line for the date. The block in the middle: across, the declinations from 65 south to 65
- * north; down, the sky of the observer at that latitude at sunset, from the east horizon at the top through the zenith
- * on the middle line to the west horizon at the bottom. The caps: the outer halves of the planispheres of the
- * observers at 65 south and north at their sunsets, their zeniths on the block's ends, south to the left and north to
- * the right, east up
+ * The sausage, under a line for the date. The caps: the halves towards the poles of the planispheres of the observers
+ * at 65 south and north at their sunsets, beyond their east-zenith-west circles, undistorted; their zeniths on the
+ * block's ends, south to the left and north to the right, east up. The block in the middle, the rest: across, the
+ * declinations from 65 south to 65 north; down, the sky of the observer at that latitude at sunset, from the east
+ * horizon at the top through the zenith on the middle line to the west horizon at the bottom. Each star in one place,
+ * the asterisms straight between them
  */
 static constexpr double EDGE = 65;                  // Degrees of latitude: the block's ends, the caps' observers
 static constexpr int32_t RADIUS = 54;               // Pixels: 90 degrees from the zenith, in the block and the caps
@@ -23,7 +24,7 @@ static constexpr int32_t BLOCK_WIDTH = 128;
 static constexpr int32_t BLOCK_RIGHT = BLOCK_LEFT + BLOCK_WIDTH;
 static constexpr double DOWN = RADIUS / 90.0;       // Pixels a degree from the zenith
 static constexpr double ACROSS = BLOCK_WIDTH / (2 * EDGE);     // Pixels a degree of declination
-static constexpr int32_t LONGEST_PIECE = 24;        // Pixels: a piece of a line longer than this jumps, and is left out
+static constexpr int32_t LONGEST_JUMP = 16;         // Pixels: a line from one part to another, longer, is left out
 
 static constexpr uint16_t OUTLINE_COLOUR = TFT_DARKGREY;
 static constexpr uint16_t ZENITH_COLOUR = 0x2945;   // A dark grey: the zeniths' line, a background
@@ -74,52 +75,76 @@ void TwilightSky::notifyEsc() {
     leave();
 }
 
-// The three parts of the chart: a direction is drawn in each it falls in
+// The three parts of the chart: each direction is drawn in one
 typedef enum { BLOCK, SOUTH_CAP, NORTH_CAP } chart_part_t;
 
-static constexpr chart_part_t CHART_PARTS[] = { BLOCK, SOUTH_CAP, NORTH_CAP };
-
 /*
- * A direction on one part of the chart. The block: by its declination, as the observer at that latitude sees it at
- * sunset, east of the meridian above the middle line, west below. A cap: as the cap's observer sees it, in the cap's
- * outer half, a planisphere's. False if not on that part, or below the horizon there
+ * A cap: the sky of its observer at sunset, at 65 north or south, on the side of the east-zenith-west circle towards
+ * the pole: a planisphere's half, undistorted. False if on the other side, or below the horizon
  */
-static bool chart_point(const Vector3D &direction, const chart_part_t part, int32_t *x, int32_t *y) {
-    const double declination = rad2deg(declination_of(sky, direction));
+static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t *x, int32_t *y) {
+    double altitude = 0;
+    double azimuth = 0;
+    const bool sets = sunset_view(sky, direction, deg2rad(cap == NORTH_CAP ? EDGE : -EDGE), &altitude, &azimuth);
+    const double outwards = cap == NORTH_CAP ? cos(azimuth) : -cos(azimuth);
 
-    if (part == BLOCK && fabs(declination) > EDGE) {
+    if (!sets || altitude < 0 || outwards < 0) {
         return false;
     }
 
-    const double latitude = part == BLOCK ? declination : part == NORTH_CAP ? EDGE : -EDGE;
+    // North out to the right, south out to the left; east up
+    const double fromZenith = 90 - rad2deg(altitude);
+    const int32_t centre = cap == NORTH_CAP ? BLOCK_RIGHT : BLOCK_LEFT;
+    *x = centre + (int32_t) lround(fromZenith * cos(azimuth) * DOWN);
+    *y = MIDDLE_Y - (int32_t) lround(fromZenith * sin(azimuth) * DOWN);
+    return true;
+}
+
+/*
+ * The block: by the declination, as the observer at that latitude sees it at sunset, east of the meridian above the
+ * middle line, west below. False if beyond the block's ends, or below the horizon
+ */
+static bool block_point(const Vector3D &direction, int32_t *x, int32_t *y) {
+    const double declination = rad2deg(declination_of(sky, direction));
     double altitude = 0;
     double azimuth = 0;
-    const bool sets = sunset_view(sky, direction, deg2rad(latitude), &altitude, &azimuth);
+
+    if (fabs(declination) > EDGE) {
+        return false;
+    }
+
+    const bool sets = sunset_view(sky, direction, deg2rad(declination), &altitude, &azimuth);
 
     if (!sets || altitude < 0) {
         return false;
     }
 
     const double fromZenith = 90 - rad2deg(altitude);
+    const bool west = sin(azimuth) < 0;
+    *x = BLOCK_LEFT + (int32_t) lround((declination + EDGE) * ACROSS);
+    *y = MIDDLE_Y + (int32_t) lround((west ? fromZenith : -fromZenith) * DOWN);
+    return true;
+}
 
-    if (part == BLOCK) {
-        const bool west = sin(azimuth) < 0;
-        *x = BLOCK_LEFT + (int32_t) lround((declination + EDGE) * ACROSS);
-        *y = MIDDLE_Y + (int32_t) lround((west ? fromZenith : -fromZenith) * DOWN);
+// Where a direction is on the chart: in its own hemisphere's cap if it falls there, else the other's, else the block
+static bool chart_point(const Vector3D &direction, chart_part_t *part, int32_t *x, int32_t *y) {
+    const bool northern = declination_of(sky, direction) >= 0;
+    const chart_part_t near = northern ? NORTH_CAP : SOUTH_CAP;
+    const chart_part_t far = northern ? SOUTH_CAP : NORTH_CAP;
+    *part = near;
+
+    if (cap_point(direction, near, x, y)) {
         return true;
     }
 
-    // North out to the right, south out to the left; east up
-    const double outwards = part == NORTH_CAP ? cos(azimuth) : -cos(azimuth);
+    *part = far;
 
-    if (outwards < 0) {
-        return false;
+    if (cap_point(direction, far, x, y)) {
+        return true;
     }
 
-    const int32_t centre = part == NORTH_CAP ? BLOCK_RIGHT : BLOCK_LEFT;
-    *x = centre + (int32_t) lround(fromZenith * cos(azimuth) * DOWN);
-    *y = MIDDLE_Y - (int32_t) lround(fromZenith * sin(azimuth) * DOWN);
-    return true;
+    *part = BLOCK;
+    return block_point(direction, x, y);
 }
 
 /*
@@ -159,73 +184,74 @@ static void draw_outline() {
     screen.canvas->setTextColor(TFT_WHITE, TFT_BLACK);
 }
 
-// A line on each part of the chart both its ends are on, if they are near: a longer one jumps across the block's middle
-static void draw_piece(const Vector3D &start, const Vector3D &end, const uint16_t colour) {
-    for (const chart_part_t part : CHART_PARTS) {
-        int32_t x1 = 0;
-        int32_t y1 = 0;
-        int32_t x2 = 0;
-        int32_t y2 = 0;
+/*
+ * A straight line between two directions, if both are on the chart: across from one part to another only if short,
+ * where the parts meet
+ */
+static void draw_between(const Vector3D &start, const Vector3D &end, const uint16_t colour) {
+    chart_part_t part1 = BLOCK;
+    chart_part_t part2 = BLOCK;
+    int32_t x1 = 0;
+    int32_t y1 = 0;
+    int32_t x2 = 0;
+    int32_t y2 = 0;
 
-        if (!chart_point(start, part, &x1, &y1) || !chart_point(end, part, &x2, &y2)) {
-            continue;
-        }
-
-        if (abs(x2 - x1) > LONGEST_PIECE || abs(y2 - y1) > LONGEST_PIECE) {
-            continue;
-        }
-
-        screen.canvas->drawLine(x1, y1, x2, y2, colour);
+    if (!chart_point(start, &part1, &x1, &y1) || !chart_point(end, &part2, &x2, &y2)) {
+        return;
     }
+
+    if (part1 != part2 && (abs(x2 - x1) > LONGEST_JUMP || abs(y2 - y1) > LONGEST_JUMP)) {
+        return;
+    }
+
+    screen.canvas->drawLine(x1, y1, x2, y2, colour);
 }
 
-static void draw_asterism_piece(const float from[3], const float to[3], void *context) {
-    draw_piece({ from[0], from[1], from[2] }, { to[0], to[1], to[2] }, ASTERISM_COLOUR);
+static void draw_asterism_line(const float from[3], const float to[3], void *context) {
+    draw_between({ from[0], from[1], from[2] }, { to[0], to[1], to[2] }, ASTERISM_COLOUR);
 }
 
 // The Moon's day: a line through its hours, a ring at 0h UTC, a dot every 6 hours after
 static void draw_moon_path() {
     for (uint8_t hour = 0; hour <= TWILIGHT_MOON_HOURS; hour++) {
         if (hour > 0) {
-            draw_piece(sky.moon[hour - 1], sky.moon[hour], MOON_COLOUR);
+            draw_between(sky.moon[hour - 1], sky.moon[hour], MOON_COLOUR);
         }
 
-        for (const chart_part_t part : CHART_PARTS) {
-            int32_t x = 0;
-            int32_t y = 0;
+        chart_part_t part = BLOCK;
+        int32_t x = 0;
+        int32_t y = 0;
 
-            if (!chart_point(sky.moon[hour], part, &x, &y)) {
-                continue;
-            }
+        if (!chart_point(sky.moon[hour], &part, &x, &y)) {
+            continue;
+        }
 
-            if (hour == 0) {
-                screen.canvas->drawCircle(x, y, 3, MOON_COLOUR);
-            } else if (hour % 6 == 0) {
-                screen.canvas->fillCircle(x, y, 1, MOON_COLOUR);
-            }
+        if (hour == 0) {
+            screen.canvas->drawCircle(x, y, 3, MOON_COLOUR);
+        } else if (hour % 6 == 0) {
+            screen.canvas->fillCircle(x, y, 1, MOON_COLOUR);
         }
     }
 }
 
-// Stars as crosses, planets as filled squares, as on the planisphere; in each part they fall in
+// Stars as crosses, planets as filled squares, as on the planisphere
 static void draw_bodies() {
     for (uint32_t n = 0; n < sky.bodyCount; n++) {
-        for (const chart_part_t part : CHART_PARTS) {
-            int32_t x = 0;
-            int32_t y = 0;
+        chart_part_t part = BLOCK;
+        int32_t x = 0;
+        int32_t y = 0;
 
-            if (!chart_point(sky.bodies[n].direction, part, &x, &y)) {
-                continue;
-            }
-
-            if (IS_STAR(sky.bodies[n].body)) {
-                screen.canvas->drawFastHLine(x - MARK, y, 2 * MARK + 1, BODY_COLOUR);
-                screen.canvas->drawFastVLine(x, y - MARK, 2 * MARK + 1, BODY_COLOUR);
-                continue;
-            }
-
-            screen.canvas->fillRect(x - 1, y - 1, 3, 3, BODY_COLOUR);
+        if (!chart_point(sky.bodies[n].direction, &part, &x, &y)) {
+            continue;
         }
+
+        if (IS_STAR(sky.bodies[n].body)) {
+            screen.canvas->drawFastHLine(x - MARK, y, 2 * MARK + 1, BODY_COLOUR);
+            screen.canvas->drawFastVLine(x, y - MARK, 2 * MARK + 1, BODY_COLOUR);
+            continue;
+        }
+
+        screen.canvas->fillRect(x - 1, y - 1, 3, 3, BODY_COLOUR);
     }
 }
 
@@ -246,7 +272,7 @@ void TwilightSky::draw() {
 
     const unsigned long started = millis();
     draw_outline();
-    trace_asterism_lines(draw_asterism_piece, nullptr);
+    trace_asterism_lines(draw_asterism_line, nullptr);
 
     if (sky.moonFound) {
         draw_moon_path();

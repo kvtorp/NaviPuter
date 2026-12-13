@@ -127,20 +127,6 @@ void trace_asterism_lines(const star_piece_t piece, void *context) {
         float to[3];
         unit_of(ASTERISM_STARS[ASTERISM_LINES[line][0]][0], ASTERISM_STARS[ASTERISM_LINES[line][0]][1], from);
         unit_of(ASTERISM_STARS[ASTERISM_LINES[line][1]][0], ASTERISM_STARS[ASTERISM_LINES[line][1]][1], to);
-
-        const float dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2];
-        const float angle = acosf(dot > 1 ? 1 : dot < -1 ? -1 : dot) / DEGREE;
-        const int pieces = angle > ASTERISM_PIECE ? (int) ceilf(angle / ASTERISM_PIECE) : 1;
-        float start[3] = { from[0], from[1], from[2] };
-
-        for (int n = 1; n <= pieces; n++) {
-            float point[3];
-            between(from, to, (float) n / (float) pieces, point);
-            piece(start, point, context);
-
-            for (int axis = 0; axis < 3; axis++) {
-                start[axis] = point[axis];
-            }
-        }
+        piece(from, to, context);
     }
 }
