@@ -10,13 +10,14 @@
 #include <vector.h>
 
 /*
- * In twilight the Sun is 0 to 18 degrees below the horizon, so the zenith is 90 to 108 degrees from it: on a ring
- * around the antisun, 72 to 90 degrees out, the same ring for everyone at that moment. The Earth turns the zeniths
- * through it; the Sun moves a degree a day, so the ring is the date's. Around it, the stars any twilight sees.
+ * At sunset the Sun is on everyone's west horizon and the antisun on everyone's east: every sunset observer's vertical
+ * through the Sun is a great circle through the Sun and the antisun. These circles cut the sky like an orange's peels,
+ * and the chart is drawn on them: along, around the Sun-antisun axis, from the sunset zeniths' northern end over the
+ * evening's zeniths to their southern end; above, from the zeniths' circle towards the antisun. The zeniths' circle
+ * ends where the sunsets stop, at latitude 90 less the Sun's declination.
  *
- * The chart's frame: the antisun at its centre, north (towards the celestial pole) and east (the way right ascension
- * grows) from it. A zenith on the ring has its latitude by north alone: the morning's and the evening's at one
- * latitude lie east and west of the antisun, mirrored. Unit vectors, ICRS
+ * The frame: the antisun, north (towards the celestial pole) and east (the way right ascension grows) from it. Unit
+ * vectors, ICRS
  */
 typedef struct sky_body_place_t {
     uint8_t body;
@@ -25,9 +26,6 @@ typedef struct sky_body_place_t {
 
 constexpr uint32_t TWILIGHT_MAX_BODIES = STAR_BIT - 1 + SOLAR_SATURN + 1;
 constexpr uint8_t TWILIGHT_MOON_HOURS = 24;
-
-// The twilights stop at the polar circles: above them, a pole's planisphere does in a pinch
-constexpr double POLAR_CIRCLE = (90 - 23.44) * M_PI / 180;
 
 typedef struct twilight_sky_t {
     double julianDate = 0;          // Noon UTC of the date: the Sun, the planets and the stars then
@@ -46,23 +44,23 @@ typedef struct twilight_sky_t {
 // The chart of the date. False if the ephemeris does not give the Sun then; the rest is left out if not found
 bool compute_twilight_sky(uint32_t year, uint32_t month, uint32_t day, twilight_sky_t *sky);
 
-/*
- * For a zenith at a latitude, radians, with the Sun a depression below the horizon, radians: the minutes since sunset,
- * in the evening, as until sunrise in the morning. NAN where the Sun does not come so deep there, or never sets
- */
-double twilight_minutes(const twilight_sky_t &sky, double latitude, double depression);
-
 // Sunset as the almanacs have it: the upper limb on the horizon, refracted, the centre 50' below
 constexpr double SUNSET_DEPRESSION = 50.0 / 60 * M_PI / 180;
 
 // A direction's declination of date, radians
 double declination_of(const twilight_sky_t &sky, const Vector3D &direction);
 
+// The zenith at sunset of the observer at a latitude, radians. False where the Sun does not set that day
+bool sunset_zenith(const twilight_sky_t &sky, double latitude, Vector3D *zenith);
+
 /*
- * A direction as seen at sunset by an observer at a latitude, radians: its geometric altitude, and its azimuth from
- * north through east. False where the Sun does not set that day
+ * A direction on the peels, radians: along, from the zeniths' northern end, 0, towards the evening's zeniths, to their
+ * southern end, pi; out of that, -pi to 0, the other half of the sky. Above, from the zeniths' circle towards the
+ * antisun: 90 degrees less its altitude for the observer whose zenith shares its peel
  */
-bool sunset_view(const twilight_sky_t &sky, const Vector3D &direction, double latitude, double *altitude,
-                 double *azimuth);
+void peel_coordinates(const twilight_sky_t &sky, const Vector3D &direction, double *along, double *above);
+
+// The end of the sunset zeniths, north or south: along 0 or pi, above 0
+Vector3D peel_end(const twilight_sky_t &sky, bool north);
 
 #endif //NAVIPUTER_TWILIGHT_SKY_H

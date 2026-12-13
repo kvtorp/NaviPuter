@@ -4,8 +4,6 @@
 #include <logging.h>
 #include <math.h>
 
-static constexpr double DAY_MINUTES = 1440;
-
 // The geocentric apparent direction of a body at a Julian date, UTC, and the pole of date then
 static bool direction_at(const uint8_t body, const double julianDate, Vector3D *direction, Vector3D *pole) {
     almanac_t almanac;
@@ -96,47 +94,40 @@ bool compute_twilight_sky(const uint32_t year, const uint32_t month, const uint3
     return done;
 }
 
-// The Sun's hour angle at a depression below the horizon, at a latitude; NAN if it never comes so deep, or so high
-static double hour_angle(const double latitude, const double declination, const double depression) {
-    const double cosine = (sin(-depression) - sin(latitude) * sin(declination)) / (cos(latitude) * cos(declination));
-
-    return cosine < -1 || cosine > 1 ? NAN : acos(cosine);
-}
-
-double twilight_minutes(const twilight_sky_t &sky, const double latitude, const double depression) {
-    const double atDepth = hour_angle(latitude, sky.sunDeclination, depression);
-    const double atHorizon = hour_angle(latitude, sky.sunDeclination, 0);
-
-    return (atDepth - atHorizon) / (2 * M_PI) * DAY_MINUTES;
-}
-
 double declination_of(const twilight_sky_t &sky, const Vector3D &direction) {
     const double sine = dot(direction, sky.pole);
     return asin(sine > 1 ? 1 : sine < -1 ? -1 : sine);
 }
 
 /*
- * The Sun's hour angle at sunset there, less the direction's right ascension east of the Sun's: its hour angle then.
- * The right ascensions as angles around the pole of date, between the two directions' parts across it
+ * The Sun's hour angle at sunset there; the zenith as far east of the Sun in right ascension, at the latitude. The
+ * right ascensions as angles around the pole of date
  */
-bool sunset_view(const twilight_sky_t &sky, const Vector3D &direction, const double latitude, double *altitude,
-                 double *azimuth) {
-    const double sunset = hour_angle(latitude, sky.sunDeclination, SUNSET_DEPRESSION);
+bool sunset_zenith(const twilight_sky_t &sky, const double latitude, Vector3D *zenith) {
+    const double cosine = (sin(-SUNSET_DEPRESSION) - sin(latitude) * sin(sky.sunDeclination)) /
+                          (cos(latitude) * cos(sky.sunDeclination));
 
-    if (isnan(sunset)) {
+    if (cosine < -1 || cosine > 1) {
         return false;
     }
 
-    const Vector3D sunAcross = sky.sun - dot(sky.sun, sky.pole) * sky.pole;
-    const Vector3D across = direction - dot(direction, sky.pole) * sky.pole;
-    const double eastOfSun = atan2(dot(cross(sunAcross, across), sky.pole), dot(sunAcross, across));
-    const double hourAngle = sunset - eastOfSun;
-    const double declination = declination_of(sky, direction);
-
-    const double sine = sin(latitude) * sin(declination) + cos(latitude) * cos(declination) * cos(hourAngle);
-    *altitude = asin(sine > 1 ? 1 : sine < -1 ? -1 : sine);
-    *azimuth = atan2(-cos(declination) * sin(hourAngle),
-                     sin(declination) * cos(latitude) - cos(declination) * sin(latitude) * cos(hourAngle));
-    *azimuth = *azimuth < 0 ? *azimuth + 2 * M_PI : *azimuth;
+    const double sunset = acos(cosine);
+    const Vector3D sunAcross = unit(sky.sun - dot(sky.sun, sky.pole) * sky.pole);
+    const Vector3D eastOfSun = cross(sky.pole, sunAcross);
+    *zenith = cos(latitude) * (cos(sunset) * sunAcross + sin(sunset) * eastOfSun) + sin(latitude) * sky.pole;
     return true;
+}
+
+/*
+ * The evening's zeniths lie east of the Sun by less than half a turn, so west of the antisun: around the axis from
+ * north towards west. The zeniths are 90 degrees and the depression from the Sun: above them by the depression
+ */
+void peel_coordinates(const twilight_sky_t &sky, const Vector3D &direction, double *along, double *above) {
+    const double sine = dot(direction, sky.antisun);
+    *along = atan2(-dot(direction, sky.east), dot(direction, sky.north));
+    *above = asin(sine > 1 ? 1 : sine < -1 ? -1 : sine) - SUNSET_DEPRESSION;
+}
+
+Vector3D peel_end(const twilight_sky_t &sky, const bool north) {
+    return cos(SUNSET_DEPRESSION) * (north ? sky.north : sky.north * -1.0) + sin(SUNSET_DEPRESSION) * sky.antisun;
 }

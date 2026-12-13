@@ -9,21 +9,21 @@
 static twilight_sky_t sky;
 
 /*
- * The sausage, under a line for the date. The caps: the halves towards the poles of the planispheres of the observers
- * at 65 south and north at their sunsets, beyond their east-zenith-west circles, undistorted; their zeniths on the
- * block's ends, south to the left and north to the right, east up. The block in the middle, the rest: across, the
- * declinations from 65 south to 65 north; down, the sky of the observer at that latitude at sunset, from the east
- * horizon at the top through the zenith on the middle line to the west horizon at the bottom. Each star in one place,
- * the asterisms straight between them
+ * The sausage, under a line for the date: the sky cut in orange peels, the great circles through the Sun and the
+ * antisun, each the vertical through the Sun of an observer at sunset (twilight_sky.h). The block in the middle: across,
+ * the sunset zeniths, from where the sunsets stop in the south on the left to where they stop in the north on the
+ * right; down each column, that observer's vertical through the Sun, the point opposite the sunset at the top, the
+ * zenith on the middle line, the sunset at the bottom. The caps: the planispheres of the observers at the ends, beyond
+ * their verticals through the Sun, the antisun's side up: each the half of its sky the block does not hold. Together
+ * the whole sky, each star in one place. All 5 degrees above the horizon and up, at one scale throughout
  */
-static constexpr double EDGE = 65;                  // Degrees of latitude: the block's ends, the caps' observers
-static constexpr int32_t RADIUS = 54;               // Pixels: 90 degrees from the zenith, in the block and the caps
+static constexpr double REACH = 85;                 // Degrees from the zenith: 5 above the horizon
+static constexpr int32_t RADIUS = 54;               // Pixels: the reach, in the block and the caps
+static constexpr double SCALE = RADIUS / REACH;     // Pixels a degree
 static constexpr int32_t MIDDLE_Y = 20 + RADIUS;
-static constexpr int32_t BLOCK_LEFT = 2 + RADIUS;
-static constexpr int32_t BLOCK_WIDTH = 128;
+static constexpr int32_t BLOCK_WIDTH = 114;         // 180 degrees along the zeniths
+static constexpr int32_t BLOCK_LEFT = (240 - BLOCK_WIDTH) / 2;
 static constexpr int32_t BLOCK_RIGHT = BLOCK_LEFT + BLOCK_WIDTH;
-static constexpr double DOWN = RADIUS / 90.0;       // Pixels a degree from the zenith
-static constexpr double ACROSS = BLOCK_WIDTH / (2 * EDGE);     // Pixels a degree of declination
 static constexpr int32_t LONGEST_JUMP = 16;         // Pixels: a line from one part to another, longer, is left out
 
 static constexpr uint16_t OUTLINE_COLOUR = TFT_DARKGREY;
@@ -75,81 +75,59 @@ void TwilightSky::notifyEsc() {
     leave();
 }
 
-// The three parts of the chart: each direction is drawn in one
+// The three parts of the chart: each direction is in one
 typedef enum { BLOCK, SOUTH_CAP, NORTH_CAP } chart_part_t;
 
-/*
- * A cap: the sky of its observer at sunset, at 65 north or south, on the side of the east-zenith-west circle towards
- * the pole: a planisphere's half, undistorted. False if on the other side, or below the horizon
- */
+// A cap: centred on its end of the zeniths, the antisun up, out from the block; false beyond the reach
 static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t *x, int32_t *y) {
-    double altitude = 0;
-    double azimuth = 0;
-    const bool sets = sunset_view(sky, direction, deg2rad(cap == NORTH_CAP ? EDGE : -EDGE), &altitude, &azimuth);
-    const double outwards = cap == NORTH_CAP ? cos(azimuth) : -cos(azimuth);
+    const Vector3D zenith = peel_end(sky, cap == NORTH_CAP);
+    const double cosine = dot(direction, zenith);
+    const double fromZenith = rad2deg(acos(cosine > 1 ? 1 : cosine < -1 ? -1 : cosine));
 
-    if (!sets || altitude < 0 || outwards < 0) {
+    if (fromZenith > REACH) {
         return false;
     }
 
-    // North out to the right, south out to the left; east up
-    const double fromZenith = 90 - rad2deg(altitude);
+    // Up towards the antisun; out, away from the block, is east at both ends
+    const Vector3D up = unit(sky.antisun - dot(sky.antisun, zenith) * zenith);
+    const Vector3D across = direction - dot(direction, zenith) * zenith;
+    const double length = norm(across);
+    const double upwards = length > 0 ? dot(across, up) / length : 0;
+    const double outwards = length > 0 ? dot(across, sky.east) / length : 0;
     const int32_t centre = cap == NORTH_CAP ? BLOCK_RIGHT : BLOCK_LEFT;
-    *x = centre + (int32_t) lround(fromZenith * cos(azimuth) * DOWN);
-    *y = MIDDLE_Y - (int32_t) lround(fromZenith * sin(azimuth) * DOWN);
+    const int32_t sideways = (int32_t) lround(fromZenith * outwards * SCALE);
+
+    *x = cap == NORTH_CAP ? centre + sideways : centre - sideways;
+    *y = MIDDLE_Y - (int32_t) lround(fromZenith * upwards * SCALE);
     return true;
 }
 
-/*
- * The block: by the declination, as the observer at that latitude sees it at sunset, east of the meridian above the
- * middle line, west below. False if beyond the block's ends, or below the horizon
- */
-static bool block_point(const Vector3D &direction, int32_t *x, int32_t *y) {
-    const double declination = rad2deg(declination_of(sky, direction));
-    double altitude = 0;
-    double azimuth = 0;
-
-    if (fabs(declination) > EDGE) {
-        return false;
-    }
-
-    const bool sets = sunset_view(sky, direction, deg2rad(declination), &altitude, &azimuth);
-
-    if (!sets || altitude < 0) {
-        return false;
-    }
-
-    const double fromZenith = 90 - rad2deg(altitude);
-    const bool west = sin(azimuth) < 0;
-    *x = BLOCK_LEFT + (int32_t) lround((declination + EDGE) * ACROSS);
-    *y = MIDDLE_Y + (int32_t) lround((west ? fromZenith : -fromZenith) * DOWN);
-    return true;
-}
-
-// Where a direction is on the chart: in its own hemisphere's cap if it falls there, else the other's, else the block
+// Where a direction is on the chart: the block if its peel holds a sunset zenith, else the cap that reaches it
 static bool chart_point(const Vector3D &direction, chart_part_t *part, int32_t *x, int32_t *y) {
-    const bool northern = declination_of(sky, direction) >= 0;
-    const chart_part_t near = northern ? NORTH_CAP : SOUTH_CAP;
-    const chart_part_t far = northern ? SOUTH_CAP : NORTH_CAP;
-    *part = near;
+    double along = 0;
+    double above = 0;
+    peel_coordinates(sky, direction, &along, &above);
 
-    if (cap_point(direction, near, x, y)) {
+    if (along >= 0) {
+        *part = BLOCK;
+        *x = BLOCK_RIGHT - (int32_t) lround(rad2deg(along) * SCALE);
+        *y = MIDDLE_Y - (int32_t) lround(rad2deg(above) * SCALE);
+        return fabs(rad2deg(above)) <= REACH;
+    }
+
+    *part = NORTH_CAP;
+
+    if (cap_point(direction, NORTH_CAP, x, y)) {
         return true;
     }
 
-    *part = far;
-
-    if (cap_point(direction, far, x, y)) {
-        return true;
-    }
-
-    *part = BLOCK;
-    return block_point(direction, x, y);
+    *part = SOUTH_CAP;
+    return cap_point(direction, SOUTH_CAP, x, y);
 }
 
 /*
- * The block's edges, the horizons east and west; the caps' half circles, their horizons; the zeniths' line through
- * the middle; the latitudes ticked on the edges, the equator longer. E, W, S and N at the horizons
+ * The block's edges and the caps' half circles, 5 degrees above the horizons; the zeniths' line through the middle;
+ * the latitudes ticked on the edges where their sunset zeniths are, the equator longer
  */
 static void draw_outline() {
     screen.canvas->drawFastHLine(BLOCK_LEFT, MIDDLE_Y, BLOCK_WIDTH, ZENITH_COLOUR);
@@ -165,23 +143,20 @@ static void draw_outline() {
     }
 
     for (const int8_t latitude : LATITUDE_TICKS) {
-        const int32_t x = BLOCK_LEFT + (int32_t) lround((latitude + EDGE) * ACROSS);
+        Vector3D zenith = {};
+        double along = 0;
+        double above = 0;
+
+        if (!sunset_zenith(sky, deg2rad(latitude), &zenith)) {
+            continue;
+        }
+
+        peel_coordinates(sky, zenith, &along, &above);
+        const int32_t x = BLOCK_RIGHT - (int32_t) lround(rad2deg(along) * SCALE);
         const int32_t length = latitude == 0 ? 6 : 3;
         screen.canvas->drawFastVLine(x, MIDDLE_Y - RADIUS, length, OUTLINE_COLOUR);
         screen.canvas->drawFastVLine(x, MIDDLE_Y + RADIUS - length + 1, length, OUTLINE_COLOUR);
     }
-
-    screen.canvas->setTextColor(OUTLINE_COLOUR, TFT_BLACK);
-    screen.canvas->setTextDatum(textdatum_t::top_center);
-    screen.canvas->drawString("E", BLOCK_LEFT + BLOCK_WIDTH / 2, MIDDLE_Y - RADIUS + 2);
-    screen.canvas->setTextDatum(textdatum_t::bottom_center);
-    screen.canvas->drawString("W", BLOCK_LEFT + BLOCK_WIDTH / 2, MIDDLE_Y + RADIUS - 1);
-    screen.canvas->setTextDatum(textdatum_t::middle_left);
-    screen.canvas->drawString("S", BLOCK_LEFT - RADIUS + 3, MIDDLE_Y);
-    screen.canvas->setTextDatum(textdatum_t::middle_right);
-    screen.canvas->drawString("N", BLOCK_RIGHT + RADIUS - 2, MIDDLE_Y);
-    screen.canvas->setTextDatum(textdatum_t::top_left);
-    screen.canvas->setTextColor(TFT_WHITE, TFT_BLACK);
 }
 
 /*

@@ -5,9 +5,8 @@
 #include <logging.h>
 
 /*
- * The twilight sky of midsummer 2026: its frame, the Sun's declination near the solstice's, the Moon's day of path,
- * and the twilight's timing against the ring's own geometry: the deepest the Sun comes at a latitude is where the ring
- * of that depth reaches no further north, the antisun's declination plus its radius
+ * The twilight sky of midsummer 2026: its frame, the Sun's declination near the solstice's, the Moon's day of path, the
+ * sunset zeniths against Skyfield's sunset, and the orange peels they lie on
  */
 void test_twilight_sky(self_test_t *test) {
     static twilight_sky_t sky;
@@ -35,26 +34,41 @@ void test_twilight_sky(self_test_t *test) {
     check_true(test, "Twilight sky: the Moon's path found", sky.moonFound);
     check_near(test, "Twilight sky: the Moon's path through the day", moonDay, 13.5, 1.5, "°");
 
-    // The ring 12 degrees deep reaches 90 - 12 - 23.44 = 54.56 degrees north: south of it nautical twilight ends,
-    // north of it it does not
-    const double edge = 90 - 12 - rad2deg(sky.sunDeclination);
-    check_true(test, "Twilight sky: nautical twilight ends just south of the ring's edge",
-               !isnan(twilight_minutes(sky, deg2rad(edge - 0.2), deg2rad(12))));
-    check_true(test, "Twilight sky: nautical twilight lasts all night just north of it",
-               isnan(twilight_minutes(sky, deg2rad(edge + 0.2), deg2rad(12))));
-
-    // The Sun itself at sunset: its centre 50' down, at Tisvildeleje at midsummer in the north-west, where Skyfield
-    // has it at 317.176 degrees (day_almanac_test.cpp); the chart takes the Sun at noon, not at sunset
-    double altitude = 0;
-    double azimuth = 0;
-    const bool sets = sunset_view(sky, sky.sun, deg2rad(56.06), &altitude, &azimuth);
+    // The Sun at the sunset of Tisvildeleje at midsummer: 90 degrees and 50' from the zenith, in the north-west, where
+    // Skyfield has it at 317.176 degrees (day_almanac_test.cpp); the chart takes the Sun at noon, not at sunset
+    Vector3D zenith = {};
+    const bool sets = sunset_zenith(sky, deg2rad(56.06), &zenith);
+    const Vector3D localNorth = unit(sky.pole - dot(sky.pole, zenith) * zenith);
+    const Vector3D localEast = cross(localNorth, zenith);
+    const double azimuth = rad2deg(atan2(dot(sky.sun, localEast), dot(sky.sun, localNorth))) + 360;
     check_true(test, "Twilight sky: the Sun sets at 56 degrees north at midsummer", sets);
-    check_near(test, "Twilight sky: the Sun's altitude at sunset", rad2deg(altitude), -50.0 / 60, 0.001, "°");
-    check_near(test, "Twilight sky: the Sun's azimuth at sunset", rad2deg(azimuth), 317.176, 0.2, "°");
+    check_near(test, "Twilight sky: the Sun's zenith distance at sunset", rad2deg(acos(dot(sky.sun, zenith))),
+               90 + 50.0 / 60, 0.001, "°");
+    check_near(test, "Twilight sky: the Sun's azimuth at sunset", azimuth, 317.176, 0.2, "°");
     check_true(test, "Twilight sky: no sunset north of the polar circle at midsummer",
-               !sunset_view(sky, sky.sun, deg2rad(67.5), &altitude, &azimuth));
+               !sunset_zenith(sky, deg2rad(67.5), &zenith));
 
-    // At the equator, astronomical twilight: cos H = -sin 18 / cos 23.44, H = 109.7 degrees, 19.7 past the horizon's
-    check_near(test, "Twilight sky: astronomical twilight's length at the equator, minutes",
-               twilight_minutes(sky, 0, deg2rad(18)), 78.7, 0.5, "min");
+    // The zeniths on the peels' middle line, from the northern end through the evening's to the southern
+    double along[3] = {};
+    double above[3] = {};
+    const double latitudes[3] = { 60, 0, -60 };
+
+    for (int n = 0; n < 3; n++) {
+        sunset_zenith(sky, deg2rad(latitudes[n]), &zenith);
+        peel_coordinates(sky, zenith, &along[n], &above[n]);
+    }
+
+    check_near(test, "Twilight sky: the zeniths on the middle line",
+               rad2deg(fabs(above[0]) + fabs(above[1]) + fabs(above[2])), 0, 1e-6, "°");
+    check_true(test, "Twilight sky: the zeniths from north to south along the peels",
+               0 < along[0] && along[0] < along[1] && along[1] < along[2] && along[2] < M_PI);
+
+    // The ends: the northern where the sunsets stop, at 90 - 23.44 less a little for the 50'
+    double endAlong = 0;
+    double endAbove = 0;
+    peel_coordinates(sky, peel_end(sky, true), &endAlong, &endAbove);
+    check_near(test, "Twilight sky: the northern end at along 0", rad2deg(fabs(endAlong) + fabs(endAbove)), 0, 1e-6,
+               "°");
+    check_near(test, "Twilight sky: the northern end's latitude", rad2deg(declination_of(sky, peel_end(sky, true))),
+               90 - 23.436 - 50.0 / 60, 0.05, "°");
 }
