@@ -14,7 +14,8 @@
  * through the Sun is a great circle through the Sun and the antisun. These circles cut the sky like an orange's peels,
  * and the chart is drawn on them: along, around the Sun-antisun axis, from the sunset zeniths' northern end over the
  * evening's zeniths to their southern end; above, from the zeniths' circle towards the antisun. The zeniths' circle
- * ends where the sunsets stop, at latitude 90 less the Sun's declination.
+ * ends where the sunsets stop, at latitude 90 less the Sun's declination. Sunrise mirrors it: the Sun on everyone's
+ * east horizon, the same peels and the same ends, the morning's zeniths the circle's other half.
  *
  * The frame: the antisun, north (towards the celestial pole) and east (the way right ascension grows) from it. Unit
  * vectors, ICRS
@@ -50,24 +51,26 @@ constexpr double SUNSET_DEPRESSION = 50.0 / 60 * M_PI / 180;
 // A direction's declination of date, radians
 double declination_of(const twilight_sky_t &sky, const Vector3D &direction);
 
-// The zenith at sunset of the observer at a latitude, radians. False where the Sun does not set that day
-bool sunset_zenith(const twilight_sky_t &sky, double latitude, Vector3D *zenith);
+// The zenith at sunset, or sunrise, of the observer at a latitude, radians. False where the Sun does not set that day
+bool horizon_zenith(const twilight_sky_t &sky, double latitude, bool rising, Vector3D *zenith);
 
 /*
  * A direction on the peels, radians: along, from the zeniths' northern end, 0, towards the evening's zeniths, to their
- * southern end, pi; out of that, -pi to 0, the other half of the sky. Above, from the zeniths' circle towards the
+ * southern end, pi; out of that, -pi to 0, the other half of the sky, the morning's zeniths from the northern end, 0,
+ * to the southern, -pi. Above, from the zeniths' circle towards the
  * antisun: 90 degrees less its altitude for the observer whose zenith shares its peel
  */
 void peel_coordinates(const twilight_sky_t &sky, const Vector3D &direction, double *along, double *above);
 
-// The end of the sunset zeniths, north or south: along 0 or pi, above 0
+// The end of the sunset and the sunrise zeniths, north or south: along 0 or pi, above 0
 Vector3D peel_end(const twilight_sky_t &sky, bool north);
 
 /*
- * The situation of the observer under a sunset zenith, for a planisphere: at its latitude, at longitude 0, at the UTC
- * of that sunset there, the day's or the next's, from the Earth's rotation. Rough, as the chart: the zenith's right
- * ascension taken as from the CIO, a few tenths of a degree. The place left to the caller
+ * The situation of the observer under a sunset or sunrise zenith, for a planisphere: at its latitude, at longitude 0,
+ * at the UTC of that sunset there, from noon of the date to noon the next day, or of that sunrise, through the date;
+ * from the Earth's rotation. Rough, as the chart: the zenith's right ascension taken as from the CIO, a few tenths of a
+ * degree. The place left to the caller
  */
-void sunset_situation(const twilight_sky_t &sky, const Vector3D &zenith, plan_situation_t *situation);
+void horizon_situation(const twilight_sky_t &sky, const Vector3D &zenith, bool rising, plan_situation_t *situation);
 
 #endif //NAVIPUTER_TWILIGHT_SKY_H

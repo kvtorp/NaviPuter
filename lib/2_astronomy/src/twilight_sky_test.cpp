@@ -38,7 +38,7 @@ void test_twilight_sky(self_test_t *test) {
     // The Sun at the sunset of Tisvildeleje at midsummer: 90 degrees and 50' from the zenith, in the north-west, where
     // Skyfield has it at 317.176 degrees (day_almanac_test.cpp); the chart takes the Sun at noon, not at sunset
     Vector3D zenith = {};
-    const bool sets = sunset_zenith(sky, deg2rad(56.06), &zenith);
+    const bool sets = horizon_zenith(sky, deg2rad(56.06), false, &zenith);
     const Vector3D localNorth = unit(sky.pole - dot(sky.pole, zenith) * zenith);
     const Vector3D localEast = cross(localNorth, zenith);
     const double azimuth = rad2deg(atan2(dot(sky.sun, localEast), dot(sky.sun, localNorth))) + 360;
@@ -47,7 +47,7 @@ void test_twilight_sky(self_test_t *test) {
                90 + 50.0 / 60, 0.001, "°");
     check_near(test, "Twilight sky: the Sun's azimuth at sunset", azimuth, 317.176, 0.2, "°");
     check_true(test, "Twilight sky: no sunset north of the polar circle at midsummer",
-               !sunset_zenith(sky, deg2rad(67.5), &zenith));
+               !horizon_zenith(sky, deg2rad(67.5), false, &zenith));
 
     // The zeniths on the peels' middle line, from the northern end through the evening's to the southern
     double along[3] = {};
@@ -55,7 +55,7 @@ void test_twilight_sky(self_test_t *test) {
     const double latitudes[3] = { 60, 0, -60 };
 
     for (int n = 0; n < 3; n++) {
-        sunset_zenith(sky, deg2rad(latitudes[n]), &zenith);
+        horizon_zenith(sky, deg2rad(latitudes[n]), false, &zenith);
         peel_coordinates(sky, zenith, &along[n], &above[n]);
     }
 
@@ -78,8 +78,8 @@ void test_twilight_sky(self_test_t *test) {
     // north-west, as Skyfield has it at Tisvildeleje; and the time in the evening of the date, UTC
     plan_situation_t situation;
     planned_body_t sun;
-    sunset_zenith(sky, deg2rad(56.06), &zenith);
-    sunset_situation(sky, zenith, &situation);
+    horizon_zenith(sky, deg2rad(56.06), false, &zenith);
+    horizon_situation(sky, zenith, false, &situation);
     const bool placed = place_planned_body(situation, SOLAR_SUN, 0, &sun);
     check_true(test, "Twilight sky: the Sun placed at the sunset situation", placed);
     check_near(test, "Twilight sky: the sunset situation's latitude", situation.position.latitude, 56.06, 0.01, "°");
@@ -89,4 +89,27 @@ void test_twilight_sky(self_test_t *test) {
                "°");
     check_true(test, "Twilight sky: the sunset situation in the evening of the date",
                situation.time.day == 21 && situation.time.hour >= 18);
+
+    // Sunrise mirrors it: the morning's zeniths on the middle line from the northern end the other way round, and
+    // the sunrise at 56 north in the north-east, 360 less the sunset's azimuth, in the small hours of the date, UTC
+    for (int n = 0; n < 3; n++) {
+        horizon_zenith(sky, deg2rad(latitudes[n]), true, &zenith);
+        peel_coordinates(sky, zenith, &along[n], &above[n]);
+    }
+
+    check_near(test, "Twilight sky: the sunrise zeniths on the middle line",
+               rad2deg(fabs(above[0]) + fabs(above[1]) + fabs(above[2])), 0, 1e-6, "°");
+    check_true(test, "Twilight sky: the sunrise zeniths from north to south the other way along the peels",
+               0 > along[0] && along[0] > along[1] && along[1] > along[2] && along[2] > -M_PI);
+
+    horizon_zenith(sky, deg2rad(56.06), true, &zenith);
+    horizon_situation(sky, zenith, true, &situation);
+    const bool risen = place_planned_body(situation, SOLAR_SUN, 0, &sun);
+    check_true(test, "Twilight sky: the Sun placed at the sunrise situation", risen);
+    check_near(test, "Twilight sky: the Sun's sextant altitude in the sunrise situation", rad2deg(sun.altitude),
+               -16.0 / 60, 0.3, "°");
+    check_near(test, "Twilight sky: the Sun's azimuth in the sunrise situation", rad2deg(sun.azimuth),
+               360 - 317.176, 0.5, "°");
+    check_true(test, "Twilight sky: the sunrise situation in the morning of the date",
+               situation.time.day == 21 && situation.time.hour < 6);
 }

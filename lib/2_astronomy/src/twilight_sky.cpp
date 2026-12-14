@@ -102,10 +102,10 @@ double declination_of(const twilight_sky_t &sky, const Vector3D &direction) {
 }
 
 /*
- * The Sun's hour angle at sunset there; the zenith as far east of the Sun in right ascension, at the latitude. The
- * right ascensions as angles around the pole of date
+ * The Sun's hour angle at sunset there; the zenith as far east of the Sun in right ascension at sunset, as far west at
+ * sunrise, at the latitude. The right ascensions as angles around the pole of date
  */
-bool sunset_zenith(const twilight_sky_t &sky, const double latitude, Vector3D *zenith) {
+bool horizon_zenith(const twilight_sky_t &sky, const double latitude, const bool rising, Vector3D *zenith) {
     const double cosine = (sin(-SUNSET_DEPRESSION) - sin(latitude) * sin(sky.sunDeclination)) /
                           (cos(latitude) * cos(sky.sunDeclination));
 
@@ -113,16 +113,17 @@ bool sunset_zenith(const twilight_sky_t &sky, const double latitude, Vector3D *z
         return false;
     }
 
-    const double sunset = acos(cosine);
+    const double hourAngle = rising ? -acos(cosine) : acos(cosine);
     const Vector3D sunAcross = unit(sky.sun - dot(sky.sun, sky.pole) * sky.pole);
     const Vector3D eastOfSun = cross(sky.pole, sunAcross);
-    *zenith = cos(latitude) * (cos(sunset) * sunAcross + sin(sunset) * eastOfSun) + sin(latitude) * sky.pole;
+    *zenith = cos(latitude) * (cos(hourAngle) * sunAcross + sin(hourAngle) * eastOfSun) + sin(latitude) * sky.pole;
     return true;
 }
 
 /*
  * The evening's zeniths lie east of the Sun by less than half a turn, so west of the antisun: around the axis from
- * north towards west. The zeniths are 90 degrees and the depression from the Sun: above them by the depression
+ * north towards west; the morning's mirror them, from north towards east. The zeniths are 90 degrees and the
+ * depression from the Sun: above them by the depression
  */
 void peel_coordinates(const twilight_sky_t &sky, const Vector3D &direction, double *along, double *above) {
     const double sine = dot(direction, sky.antisun);
@@ -138,17 +139,19 @@ Vector3D peel_end(const twilight_sky_t &sky, const bool north) {
 static constexpr double ROTATION_RATE = 1.00273781191135448;
 
 /*
- * Longitude 0 has the zenith under it when the Earth's rotation angle is the zenith's right ascension: from noon on,
- * the first time it is, a sunset from noon to noon the next day
+ * Longitude 0 has the zenith under it when the Earth's rotation angle is the zenith's right ascension: the first time
+ * it is, from noon on for a sunset, noon to noon the next day; from midnight on for a sunrise, through the date
  */
-void sunset_situation(const twilight_sky_t &sky, const Vector3D &zenith, plan_situation_t *situation) {
+void horizon_situation(const twilight_sky_t &sky, const Vector3D &zenith, const bool rising,
+                       plan_situation_t *situation) {
+    const double from = rising ? sky.julianDate - 0.5 : sky.julianDate;
     const double rightAscension = atan2(zenith.y, zenith.x);
-    const double atNoon = eraEra00(sky.julianDate, TIME_UT1_UTC_DIFFERENCE);
-    const double turn = fmod(fmod(rightAscension - atNoon, 2 * M_PI) + 2 * M_PI, 2 * M_PI);
+    const double atFrom = eraEra00(from, TIME_UT1_UTC_DIFFERENCE);
+    const double turn = fmod(fmod(rightAscension - atFrom, 2 * M_PI) + 2 * M_PI, 2 * M_PI);
     const double latitude = declination_of(sky, zenith) * 180 / M_PI;
 
     *situation = plan_situation_t();
     situation->known = true;
-    situation->time = time_at(sky.julianDate + turn / (2 * M_PI * ROTATION_RATE));
+    situation->time = time_at(from + turn / (2 * M_PI * ROTATION_RATE));
     situation->position = position_at_lat_lon(latitude, 0);
 }

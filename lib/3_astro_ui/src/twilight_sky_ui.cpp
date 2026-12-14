@@ -12,12 +12,16 @@ static twilight_sky_t sky;
 
 /*
  * The sausage, under a line for the date: the sky cut in orange peels, the great circles through the Sun and the
- * antisun, each the vertical through the Sun of an observer at sunset (twilight_sky.h). The block in the middle: across,
- * the sunset zeniths, from where the sunsets stop in the south on the left to where they stop in the north on the
- * right; down each column, that observer's vertical through the Sun, the point opposite the sunset at the top, the
+ * antisun, each the vertical through the Sun of an observer at sunset (twilight_sky.h). The block in the middle:
+ * across, the sunset zeniths, from where the sunsets stop in the south on the left to where they stop in the north on
+ * the right; down each column, that observer's vertical through the Sun, the point opposite the sunset at the top, the
  * zenith on the middle line, the sunset at the bottom. The caps: the planispheres of the observers at the ends, beyond
  * their verticals through the Sun, the antisun's side up: each the half of its sky the block does not hold. Together
- * the whole sky, each star in one place. All 5 degrees above the horizon and up, at one scale throughout
+ * the whole sky, each star in one place. All 5 degrees above the horizon and up, at one scale throughout.
+ *
+ * At sunrise the same, mirrored: the morning's zeniths across, the Sun at the top. So east is up and north to the
+ * right in both, and neither shows the sky mirrored. The Sun's side glows, at the bottom at sunset, at the top at
+ * sunrise
  */
 static constexpr double REACH = 85;                 // Degrees from the zenith: 5 above the horizon
 static constexpr int32_t RADIUS = 54;               // Pixels: the reach, in the block and the caps
@@ -38,9 +42,14 @@ static constexpr int32_t MARK = 1;                  // A star: a small cross, it
 static constexpr int8_t LATITUDE_TICKS[] = { -60, -30, 0, 30, 60 };
 
 
+// The chart drawn: the morning's, at sunrise, or the evening's, at sunset
+static bool rising = false;
+
+// The sunset of the device's date: the more useful of the two, watched as it comes, the stars after
 void TwilightSky::enter() {
     const timepoint_t now = get_now();
     julianDay = julian_day_number(now.year, now.month, now.day);
+    sunrise = false;
     compute();
     draw();
 }
@@ -58,9 +67,9 @@ void TwilightSky::compute() {
 }
 
 /*
- * The arrows walk the asterisms on the chart: ; up, . down, , left, / right. - a day back, = a day on. 1 to 9 a
- * sunset's planisphere: 1 the southern end, 9 the northern, between them 60, 40 and 20 south, the equator, 20, 40 and
- * 60 north
+ * The arrows walk the asterisms on the chart: ; up, . down, , left, / right. - and = the sunrise or sunset before and
+ * after, in turn: a date's sunrise, its sunset, the next date's sunrise. 1 to 9 that sunset's or sunrise's
+ * planisphere: 1 the southern end, 9 the northern, between them 60, 40 and 20 south, the equator, 20, 40 and 60 north
  */
 bool TwilightSky::notifyCharacter(const char c) {
     const int32_t across = c == ',' ? -1 : c == '/' ? 1 : 0;
@@ -80,8 +89,17 @@ bool TwilightSky::notifyCharacter(const char c) {
         return false;
     }
 
-    julianDay += c == '=' ? 1 : -1;
-    compute();
+    // On from a sunset to the next date's sunrise, back from a sunrise to the date before's sunset; the date's
+    // computed again only then
+    const bool on = c == '=';
+    const bool newDate = on == !sunrise;
+    julianDay += newDate ? (on ? 1 : -1) : 0;
+    sunrise = !sunrise;
+
+    if (newDate) {
+        compute();
+    }
+
     draw();
     return false;
 }
@@ -101,7 +119,11 @@ void TwilightSky::notifyEsc() {
 // The three parts of the chart: each direction is in one
 typedef enum { BLOCK, SOUTH_CAP, NORTH_CAP } chart_part_t;
 
-// A cap: centred on its end of the zeniths, the antisun up, out from the block; false beyond the reach
+/*
+ * A cap: centred on its end of the zeniths, east up, out from the block; false beyond the reach. East is the antisun
+ * at sunset and the Sun at sunrise; out, away from the block, is east of the antisun at sunset at both ends, west of
+ * it at sunrise. So north is to the right and the sky is never seen mirrored
+ */
 static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t *x, int32_t *y) {
     const Vector3D zenith = peel_end(sky, cap == NORTH_CAP);
     const double cosine = dot(direction, zenith);
@@ -111,12 +133,13 @@ static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t
         return false;
     }
 
-    // Up towards the antisun; out, away from the block, is east at both ends
-    const Vector3D up = unit(sky.antisun - dot(sky.antisun, zenith) * zenith);
+    const Vector3D east = rising ? sky.sun : sky.antisun;
+    const Vector3D out = rising ? sky.east * -1.0 : sky.east;
+    const Vector3D up = unit(east - dot(east, zenith) * zenith);
     const Vector3D across = direction - dot(direction, zenith) * zenith;
     const double length = norm(across);
     const double upwards = length > 0 ? dot(across, up) / length : 0;
-    const double outwards = length > 0 ? dot(across, sky.east) / length : 0;
+    const double outwards = length > 0 ? dot(across, out) / length : 0;
     const int32_t centre = cap == NORTH_CAP ? BLOCK_RIGHT : BLOCK_LEFT;
     const int32_t sideways = (int32_t) lround(fromZenith * outwards * SCALE);
 
@@ -125,16 +148,20 @@ static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t
     return true;
 }
 
-// Where a direction is on the chart: the block if its peel holds a sunset zenith, else the cap that reaches it
+/*
+ * Where a direction is on the chart: the block if its peel holds a sunset zenith, or at sunrise a sunrise zenith, else
+ * the cap that reaches it. In the block north to the right, and east up: the antisun's side at sunset, the Sun's at
+ * sunrise
+ */
 static bool chart_point(const Vector3D &direction, chart_part_t *part, int32_t *x, int32_t *y) {
     double along = 0;
     double above = 0;
     peel_coordinates(sky, direction, &along, &above);
 
-    if (along >= 0) {
+    if (rising ? along <= 0 : along >= 0) {
         *part = BLOCK;
-        *x = BLOCK_RIGHT - (int32_t) lround(rad2deg(along) * SCALE);
-        *y = MIDDLE_Y - (int32_t) lround(rad2deg(above) * SCALE);
+        *x = BLOCK_RIGHT - (int32_t) lround(fabs(rad2deg(along)) * SCALE);
+        *y = MIDDLE_Y + (int32_t) lround((rising ? 1 : -1) * rad2deg(above) * SCALE);
         return fabs(rad2deg(above)) <= REACH;
     }
 
@@ -183,12 +210,12 @@ static void draw_outline() {
         double along = 0;
         double above = 0;
 
-        if (!sunset_zenith(sky, deg2rad(latitude), &zenith)) {
+        if (!horizon_zenith(sky, deg2rad(latitude), rising, &zenith)) {
             continue;
         }
 
         peel_coordinates(sky, zenith, &along, &above);
-        const int32_t x = BLOCK_RIGHT - (int32_t) lround(rad2deg(along) * SCALE);
+        const int32_t x = BLOCK_RIGHT - (int32_t) lround(fabs(rad2deg(along)) * SCALE);
         const int32_t length = latitude == 0 ? 6 : 3;
         screen.canvas->drawFastVLine(x, MIDDLE_Y - RADIUS, length, OUTLINE_COLOUR);
         screen.canvas->drawFastVLine(x, MIDDLE_Y + RADIUS - length + 1, length, OUTLINE_COLOUR);
@@ -314,15 +341,16 @@ void TwilightSky::select(const int32_t across, const int32_t down) {
     draw();
 }
 
-// Kept off the stack, as the pages are: a sunset's sky at a latitude, from a digit
-static SkyPlanisphere sunsetPlanisphere(false, true);
+// Kept off the stack, as the pages are: a sunset's or a sunrise's sky at a latitude, from a digit
+static SkyPlanisphere horizonPlanisphere(false, true);
 
-static constexpr double SUNSET_LATITUDES[] = { 0, -60, -40, -20, 0, 20, 40, 60, 0 };    // 1 and 9: the ends
+static constexpr double PLANISPHERE_LATITUDES[] = { 0, -60, -40, -20, 0, 20, 40, 60, 0 };    // 1 and 9: the ends
 
 void TwilightSky::openPlanisphere(const uint8_t digit) {
     Vector3D zenith = {};
     const bool end = digit == 1 || digit == 9;
-    const bool found = computed && (end || sunset_zenith(sky, deg2rad(SUNSET_LATITUDES[digit - 1]), &zenith));
+    const bool found = computed && (end || horizon_zenith(sky, deg2rad(PLANISPHERE_LATITUDES[digit - 1]), sunrise,
+                                                          &zenith));
 
     if (!found) {
         return;
@@ -330,23 +358,23 @@ void TwilightSky::openPlanisphere(const uint8_t digit) {
 
     zenith = end ? peel_end(sky, digit == 9) : zenith;
     plan_situation_t situation;
-    sunset_situation(sky, zenith, &situation);
+    horizon_situation(sky, zenith, sunrise, &situation);
     situation.place = PLAN_PLACE_ORIGIN;
     strncpy(situation.placeName.buffer, ORIGIN_WAYPOINT, FILE_STRING_LENGTH);
 
-    // The latitude in whole degrees, N or S; the equator bare
+    // Sunset or Sunrise over the latitude in whole degrees, N or S; the equator bare
     const long degrees = lround(fabs(situation.position.latitude));
     const char *side = degrees == 0 ? "" : situation.position.latitude > 0 ? "N" : "S";
-    char label[16] = {};
-    snprintf(label, sizeof(label), "%ld%s", degrees, side);
-    LOG_STATUS("Twilight sky: the sunset at %s, %02lu:%02lu UTC at longitude 0", label,
-               (unsigned long) situation.time.hour, (unsigned long) situation.time.minute);
-    sunsetPlanisphere.openSunset(this, situation, label);
+    char heading[24] = {};
+    snprintf(heading, sizeof(heading), "%s\n%ld%s", sunrise ? "Sunrise" : "Sunset", degrees, side);
+    LOG_STATUS("Twilight sky: the %s at %ld%s, %02lu:%02lu UTC at longitude 0", sunrise ? "sunrise" : "sunset", degrees,
+               side, (unsigned long) situation.time.hour, (unsigned long) situation.time.minute);
+    horizonPlanisphere.openGiven(this, situation, heading);
 }
 
-// Back from a sunset's sky: on to the next if a digit was pressed there, else the chart as it was
+// Back from a sunset's or a sunrise's sky: on to the next if a digit was pressed there, else the chart as it was
 void TwilightSky::resume() {
-    const uint8_t digit = sunsetPlanisphere.chosen();
+    const uint8_t digit = horizonPlanisphere.chosen();
 
     if (digit != 0) {
         openPlanisphere(digit);
@@ -400,16 +428,68 @@ static void draw_bodies() {
     }
 }
 
+/*
+ * The Sun's side, glowing: by the distance from the Sun, yellow at the edge, through orange to black 30 degrees out.
+ * In the block the distance is the depression and the zeniths' 90 degrees, plus the height towards the Sun; in a cap,
+ * from its zenith 90 degrees and the depression from the Sun, by the cosines. Under everything else, the half of the
+ * chart towards the Sun only, in floats: a background
+ */
+static constexpr float GLOW_REACH = 30;             // Degrees from the Sun
+static constexpr float GLOW_EDGE = 90 + 50.0f / 60 - REACH;    // At the edge: the brightest
+
+static uint16_t glow_colour(const float fromSun) {
+    const float strength = (GLOW_REACH - fromSun) / (GLOW_REACH - GLOW_EDGE);
+    const float t = strength > 1 ? 1 : strength < 0 ? 0 : strength;
+    return screen.canvas->color565((uint8_t) (150 * t), (uint8_t) (85 * t * t), (uint8_t) (20 * t * t * t));
+}
+
+static void draw_glow() {
+    const float toZenith = (90 + 50.0f / 60) * (float) M_PI / 180;     // From the Sun to every zenith
+    const int32_t towardsSun = rising ? -1 : 1;
+
+    for (int32_t step = 0; step <= RADIUS; step++) {
+        const int32_t y = MIDDLE_Y + towardsSun * step;
+        const float fromZenith = (float) step / (float) SCALE;
+        const float inBlock = 90 + 50.0f / 60 - fromZenith;
+
+        if (inBlock < GLOW_REACH) {
+            screen.canvas->drawFastHLine(BLOCK_LEFT, y, BLOCK_WIDTH, glow_colour(inBlock));
+        }
+
+        for (int32_t out = 1; out <= RADIUS; out++) {
+            const float radius = sqrtf((float) (out * out + step * step));
+
+            if (radius > (float) RADIUS) {
+                break;
+            }
+
+            // The angle from the cap's direction to the Sun, straight towards the edge
+            const float distance = radius / (float) SCALE * (float) M_PI / 180;
+            const float towards = (float) step / radius;
+            const float cosine = cosf(distance) * cosf(toZenith) + sinf(distance) * sinf(toZenith) * towards;
+            const float fromSun = acosf(cosine > 1 ? 1 : cosine < -1 ? -1 : cosine) * 180 / (float) M_PI;
+
+            if (fromSun < GLOW_REACH) {
+                const uint16_t colour = glow_colour(fromSun);
+                screen.canvas->drawPixel(BLOCK_RIGHT + out, y, colour);
+                screen.canvas->drawPixel(BLOCK_LEFT - out, y, colour);
+            }
+        }
+    }
+}
+
 void TwilightSky::draw() {
     uint32_t year = 0;
     uint32_t month = 0;
     uint32_t day = 0;
     calendar_date_of(julianDay, &year, &month, &day);
+    rising = sunrise;
+    const char *event = sunrise ? "sunrise" : "sunset";
 
     screen.clearFullScreen();
 
     if (!computed) {
-        screen.printf("%04lu-%02lu-%02lu sunset", (unsigned long) year, (unsigned long) month, (unsigned long) day);
+        screen.printf("%04lu-%02lu-%02lu %s", (unsigned long) year, (unsigned long) month, (unsigned long) day, event);
         screen.print("\nThe ephemeris does\nnot cover the day");
         screen.updateFullScreen();
         return;
@@ -423,9 +503,10 @@ void TwilightSky::draw() {
     if (selected >= 0) {
         screen.print(asterism_name((uint16_t) selected));
     } else {
-        screen.printf("%04lu-%02lu-%02lu sunset", (unsigned long) year, (unsigned long) month, (unsigned long) day);
+        screen.printf("%04lu-%02lu-%02lu %s", (unsigned long) year, (unsigned long) month, (unsigned long) day, event);
     }
 
+    draw_glow();
     draw_outline();
     trace_asterism_lines(draw_asterism_line, &selected);
     trace_asterism_lines(draw_chosen_line, &selected);

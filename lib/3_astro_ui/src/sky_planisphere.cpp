@@ -39,7 +39,7 @@ static constexpr double SKY_LOW_ALTITUDE = 5;           // Degrees
 static constexpr double SKY_MIDDLE_ALTITUDE = 45;
 static constexpr int32_t SKY_MARK = 2;                  // Pixels from the centre of a mark to its edge
 static constexpr int32_t SKY_OUTLINE = SKY_MARK + 4;    // The radius of the blue outline
-static constexpr int32_t SKY_STAR_MARK = 1;             // A star: a small cross, clear of the asterisms; planned, SKY_MARK
+static constexpr int32_t SKY_STAR_MARK = 1;             // A star: a small cross, clear of the asterisms
 
 // The name, written in a sprite of its own and turned upright onto the canvas: room for the longest name. Allocated
 // once, as the canvas is, so that a fragmented heap cannot leave it out later
@@ -424,14 +424,14 @@ bool SkyPlanisphere::makePlan() {
     return true;
 }
 
-void SkyPlanisphere::openSunset(Page *returnTo, const plan_situation_t &given, const char *label) {
-    situation = given;
-    strncpy(sunsetLabel, label, sizeof(sunsetLabel) - 1);
+void SkyPlanisphere::openGiven(Page *returnTo, const plan_situation_t &sky, const char *heading) {
+    situation = sky;
+    strncpy(givenHeading, heading, sizeof(givenHeading) - 1);
     open(returnTo);
 }
 
 bool SkyPlanisphere::takeSituation() {
-    if (sunset) {
+    if (given) {
         memset(planned, 0, sizeof(planned));
         entryCount = 0;
         return true;
@@ -460,8 +460,8 @@ void SkyPlanisphere::printHeading(const bool sliced, const uint8_t slice) {
     const char *zoom = sliced ? SLICE_NAMES[slice] : "";
     const char *gap = sliced ? " " : "";
 
-    if (sunset) {
-        screen.printf("Sunset\n%s%s%s\n", sunsetLabel, gap, zoom);
+    if (given) {
+        screen.printf("%s%s%s\n", givenHeading, gap, zoom);
         return;
     }
 
@@ -550,7 +550,7 @@ void SkyPlanisphere::draw() {
 }
 
 // The arrow keys, unshifted: ; up and , left back, . down and / right on, around at the ends. Other keys leave; a
-// sunset's sky takes a digit for the next, and ignores the rest
+// sunset's or sunrise's sky takes a digit for the next, and ignores the rest
 bool SkyPlanisphere::notifyCharacter(const char c) {
     const int32_t step = c == ';' || c == ',' ? -1 : c == '.' || c == '/' ? 1 : 0;
 
@@ -568,14 +568,14 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
         return false;
     }
 
-    // A sunset's sky: a digit leaves for that sunset's; other keys nothing
-    if (sunset && c >= '1' && c <= '9') {
+    // A sunset's or sunrise's sky: a digit leaves for that latitude's; other keys nothing
+    if (given && c >= '1' && c <= '9') {
         choice = (uint8_t) (c - '0');
         notifyAnyKey();
         return false;
     }
 
-    if (step == 0 && sunset) {
+    if (step == 0 && given) {
         return false;
     }
 
@@ -602,8 +602,8 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
 // Executing, a sight of the marked body; else the marked body into the plan, or out of it, and what the plan then
 // holds is read back and shown
 void SkyPlanisphere::notifyEnter() {
-    // A sunset's sky has no plan
-    if (sunset) {
+    // A sunset's or sunrise's sky has no plan
+    if (given) {
         return;
     }
 
@@ -639,13 +639,13 @@ void SkyPlanisphere::notifyEnter() {
 }
 
 void SkyPlanisphere::notifyTab() {
-    if (!sunset) {
+    if (!given) {
         notifyAnyKey();
     }
 }
 
 void SkyPlanisphere::notifyDel() {
-    if (!sunset) {
+    if (!given) {
         notifyAnyKey();
     }
 }

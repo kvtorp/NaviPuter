@@ -34,11 +34,12 @@ private:
 /*
  * Ortho > Plan > Twilight Sky: the sky at sunset on the device's date for anyone whose Sun sets, without a position;
  * an overview of the night ahead, for planning sights in an emergency. The whole display, the sky in orange peels
- * (twilight_sky_ui.cpp): a block along the sunset zeniths, south left, capped by the planispheres at their ends. The
- * stars and planets of the catalogue, the asterisms, and the Moon's path through the date from 0h UTC, a dot every 6
- * hours. The arrow keys walk the asterisms, the one walked to bright and named in place of the date; - and = go a day
- * back and on; 1 to 9 open the planisphere of a sunset, from the southern end to the northern. Esc lets go of the
- * asterism, then leaves; other keys do nothing
+ * (twilight_sky_ui.cpp): a block along the sunset zeniths, south left, capped by the planispheres at their ends, east
+ * up, the Sun's side glowing. The stars and planets of the catalogue, the asterisms, and the Moon's path through the
+ * date from 0h UTC, a dot every 6 hours. The arrow keys walk the asterisms, the one walked to bright and named in place
+ * of the date; - and = go back and on by sunrises and sunsets in turn, the sunrise's chart the sunset's mirrored, the
+ * Sun at the top; 1 to 9 open the planisphere of that sunset or sunrise, from the southern end to the northern. Esc
+ * lets go of the asterism, then leaves; other keys do nothing
  */
 class TwilightSky : public View {
 public:
@@ -54,7 +55,8 @@ public:
 
     void notifyDel() override { }
 
-    // Back from a sunset's planisphere: the next one if a digit was pressed there, else the chart as it was
+    // Back from a sunset's or sunrise's planisphere: the next one if a digit was pressed there, else the chart as it
+    // was
     void resume() override;
 
 protected:
@@ -63,6 +65,7 @@ protected:
 private:
     uint32_t julianDay = 0;
     bool computed = false;
+    bool sunrise = false;       // The date's sunrise, or its sunset
     int32_t selected = -1;      // The asterism walked to, -1 for none
 
     void compute();
@@ -71,7 +74,7 @@ private:
     // The arrows: the next asterism that way, if there is one
     void select(int32_t across, int32_t down);
 
-    // A digit: the planisphere of that sunset
+    // A digit: the planisphere of that sunset or sunrise
     void openPlanisphere(uint8_t digit);
 };
 
@@ -477,8 +480,8 @@ private:
  */
 class SkyPlanisphere : public View {
 public:
-    explicit SkyPlanisphere(const bool executing = false, const bool sunset = false)
-        : View("Planisphere"), executing(executing), sunset(sunset) { }
+    explicit SkyPlanisphere(const bool executing = false, const bool given = false)
+        : View("Planisphere"), executing(executing), given(given) { }
 
     bool notifyCharacter(char c) override;
 
@@ -489,13 +492,13 @@ public:
     void notifyDel() override;
 
     /*
-     * A sunset's sky, from the Twilight Sky: the situation given, under "Sunset" and the label, the plan neither read
+     * A sunset's or sunrise's sky, from the Twilight Sky: the situation given, under the heading, the plan neither read
      * nor touched; the arrows and q as always, Enter, Tab and Del nothing, Esc back. A digit 1 to 9 leaves with it
-     * chosen, for the next sunset to be shown
+     * chosen, for the next one to be shown
      */
-    void openSunset(Page *returnTo, const plan_situation_t &given, const char *label);
+    void openGiven(Page *returnTo, const plan_situation_t &situation, const char *heading);
 
-    // The digit pressed to leave a sunset's sky, 0 if none
+    // The digit pressed to leave a given sky, 0 if none
     uint8_t chosen() const { return choice; }
 
     // Back from a sight
@@ -512,9 +515,9 @@ protected:
 
 private:
     const bool executing;
-    const bool sunset;
+    const bool given;
     plan_situation_t situation;
-    char sunsetLabel[16] = {};
+    char givenHeading[24] = {};
     uint8_t choice = 0;
     uint32_t count = 0;         // The bodies above the horizon
     uint32_t marked = 0;        // Their index in the list, by azimuth
@@ -543,11 +546,11 @@ private:
     // Which bodies are in the plan, read from it; executing, also their order
     void readPlanned();
 
-    // The situation to draw: a sunset's as given, else the plan's, one made if there is none. False, said on a
-    // message, if there is none
+    // The situation to draw: a sunset's or sunrise's as given, else the plan's, one made if there is none. False, said
+    // on a message, if there is none
     bool takeSituation();
 
-    // Above the sky: the plan's time, or Sunset and the label; zoomed, the slice
+    // Above the sky: the plan's time, or the given heading; zoomed, the slice
     void printHeading(bool sliced, uint8_t slice);
 
     // A plan for now, at the origin; false, said on a message, if it could not be made
