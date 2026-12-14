@@ -39,6 +39,7 @@ static constexpr double SKY_LOW_ALTITUDE = 5;           // Degrees
 static constexpr double SKY_MIDDLE_ALTITUDE = 45;
 static constexpr int32_t SKY_MARK = 2;                  // Pixels from the centre of a mark to its edge
 static constexpr int32_t SKY_OUTLINE = SKY_MARK + 4;    // The radius of the blue outline
+static constexpr int32_t SKY_STAR_MARK = 1;             // A star: a small cross, clear of the asterisms
 
 // The name, written in a sprite of its own and turned upright onto the canvas: room for the longest name. Allocated
 // once, as the canvas is, so that a fragmented heap cannot leave it out later
@@ -232,8 +233,8 @@ static void draw_body(const planned_body_t &body) {
             break;
         default:
             if (IS_STAR(body.body)) {
-                screen.canvas->drawFastHLine(x - SKY_MARK, y, 2 * SKY_MARK + 1, colour);
-                screen.canvas->drawFastVLine(x, y - SKY_MARK, 2 * SKY_MARK + 1, colour);
+                screen.canvas->drawFastHLine(x - SKY_STAR_MARK, y, 2 * SKY_STAR_MARK + 1, colour);
+                screen.canvas->drawFastVLine(x, y - SKY_STAR_MARK, 2 * SKY_STAR_MARK + 1, colour);
                 break;
             }
 

@@ -1,6 +1,6 @@
 """
 Makes the font of the screen, lib/1_screen/src/navi_font.cpp, from assets/fonts/JetBrainsMono-Regular.ttf: printable
-ASCII, the degree sign, a right-pointing triangle and ö, antialiased, as a VLW font compiled into flash. Run by hand when the font is to change:
+ASCII, the degree sign, a right-pointing triangle and ö, the zero slashed, antialiased, as a VLW font compiled into flash. Run by hand when the font is to change:
 
     python tools/make_navi_font.py
 
@@ -39,10 +39,17 @@ LINE = 18
 # under the orange arrow. And ö, for Boötes among the asterisms
 CHARACTERS = [chr(c) for c in range(0x20, 0x7F)] + ["°", "▶", "ö"]
 
+# Glyphs taken from the font's alternates instead of its defaults: the slashed zero of the zero feature, as the dotted
+# one reads as an 8 on the small screen
+ALTERNATES = {"0": "zero.zero"}
+
 
 def rasterise(face, character):
     """The glyph as coverage rows (0 to 255), its left offset, its top above the baseline, and its advance."""
-    face.load_char(character, freetype.FT_LOAD_RENDER)
+    if character in ALTERNATES:
+        face.load_glyph(face.get_name_index(ALTERNATES[character].encode("ascii")), freetype.FT_LOAD_RENDER)
+    else:
+        face.load_char(character, freetype.FT_LOAD_RENDER)
     glyph = face.glyph
     bitmap = glyph.bitmap
     rows = [list(bitmap.buffer[r * bitmap.pitch:r * bitmap.pitch + bitmap.width]) for r in range(bitmap.rows)]
