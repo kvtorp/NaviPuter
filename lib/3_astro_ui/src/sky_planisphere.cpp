@@ -34,12 +34,12 @@ static constexpr uint16_t SKY_WAITING_COLOUR = 0x5D7F;  // Executing: planned, t
 static constexpr uint16_t SKY_TAKEN_COLOUR = TFT_GREEN;
 static constexpr uint16_t SKY_SKIPPED_COLOUR = TFT_RED;
 static constexpr uint16_t SKY_EXECUTING_MARK_COLOUR = TFT_WHITE;
-static constexpr uint16_t SKY_ASTERISM_COLOUR = 0x39E7;   // A dim grey, darker than the circles: a background
+static constexpr uint16_t SKY_ASTERISM_COLOUR = 0x7C76;   // A blue grey, as on the Twilight Sky: the figures guide
 static constexpr double SKY_LOW_ALTITUDE = 5;           // Degrees
 static constexpr double SKY_MIDDLE_ALTITUDE = 45;
 static constexpr int32_t SKY_MARK = 2;                  // Pixels from the centre of a mark to its edge
 static constexpr int32_t SKY_OUTLINE = SKY_MARK + 4;    // The radius of the blue outline
-static constexpr int32_t SKY_STAR_MARK = 1;             // A star: a small cross, clear of the asterisms
+static constexpr int32_t SKY_STAR_MARK = 1;             // A star: a small cross, clear of the asterisms; planned, SKY_MARK
 
 // The name, written in a sprite of its own and turned upright onto the canvas: room for the longest name. Allocated
 // once, as the canvas is, so that a fragmented heap cannot leave it out later
@@ -190,7 +190,7 @@ static void draw_asterism_piece(const float altitude1, const float azimuth1, con
     screen.canvas->drawLine(x1, y1, x2, y2, SKY_ASTERISM_COLOUR);
 }
 
-// The asterisms, dim, under the bodies: what the eye finds in the sky, to find the bodies by
+// The asterisms under the bodies: what the eye finds in the sky, to find the bodies by
 static void draw_asterisms(const plan_situation_t &situation) {
     trace_asterisms(situation, draw_asterism_piece, nullptr);
 }
@@ -224,6 +224,9 @@ static void draw_body(const planned_body_t &body) {
     body_point(body, &x, &y);
     const uint16_t colour = body_colour(body.body);
 
+    // A star in the plan stands out by its size as well as its colour
+    const int32_t arm = planned[body.body] ? SKY_MARK : SKY_STAR_MARK;
+
     switch (body.body) {
         case SOLAR_SUN:
             screen.canvas->fillCircle(x, y, SKY_MARK + 1, colour);
@@ -233,8 +236,8 @@ static void draw_body(const planned_body_t &body) {
             break;
         default:
             if (IS_STAR(body.body)) {
-                screen.canvas->drawFastHLine(x - SKY_STAR_MARK, y, 2 * SKY_STAR_MARK + 1, colour);
-                screen.canvas->drawFastVLine(x, y - SKY_STAR_MARK, 2 * SKY_STAR_MARK + 1, colour);
+                screen.canvas->drawFastHLine(x - arm, y, 2 * arm + 1, colour);
+                screen.canvas->drawFastVLine(x, y - arm, 2 * arm + 1, colour);
                 break;
             }
 
