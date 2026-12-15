@@ -42,6 +42,8 @@ void ExecutePlan::enter() {
     snprintf(deleteText, sizeof(deleteText), "%lu %s\nin the list\n\nDelete them first?", (unsigned long) existing,
              existing == 1 ? "observation" : "observations");
     deleteInput.question = deleteText;
+    deleteInput.keepLabel = "Keep";
+    deleteInput.goLabel = "Delete";
     deleteInput.open(this);
 }
 
@@ -71,7 +73,7 @@ void ExecutePlan::resume() {
         return;
     }
 
-    if (deleteInput.yes && !clear_observation_lists()) {
+    if (deleteInput.goAhead && !clear_observation_lists()) {
         LOG_ERROR("ER0545", "Observations could not be cleared before the plan");
         screen.message.show(parent, "Could not clear\nobservations");
         return;

@@ -46,31 +46,46 @@ void ObservationDetail::enter() {
         observation->state == observation_t::EXCLUDED ? "Excluded: not used" : "";
     // Room for six lines: the verdict line, empty for a sight in good standing, keeps the prompt apart
     screen.println(verdict);
-    screen.println(prompt());
+    screen.printf("1: %s\n", verb());
     screen.update();
 }
 
-const char *ObservationDetail::prompt() const {
-    return "1: Back  0: Delete";
+// Back from the question: done if 0 answered it, else the observation again
+void ObservationDetail::resume() {
+    if (!confirming) {
+        enter();
+        return;
+    }
+
+    confirming = false;
+
+    if (!confirm.set || !confirm.goAhead) {
+        enter();
+        return;
+    }
+
+    act();
 }
 
 void ObservationDetail::act() {
     remove();
 }
 
+// 1 asks; anything else is ignored, so that a stray key does not leave or delete
 bool ObservationDetail::notifyCharacter(const char c) {
-    switch (c) {
-        case '1':
-            leave();
-            break;
-        case '0':
-            act();
-            break;
-        default:
-            // Anything else is ignored, so that a stray key does not leave or delete
-            break;
+    if (c != '1') {
+        return false;
     }
 
+    const timepoint_t &time = observation->step0.timepoint;
+    snprintf(question, sizeof(question), "%s %s\nat %02lu:%02lu:%02lu?", verb(),
+             starNames.getName(observation->step0.body).buffer, (unsigned long) time.hour,
+             (unsigned long) time.minute, (unsigned long) time.second);
+    confirm.question = question;
+    confirm.keepLabel = "Keep";
+    confirm.goLabel = verb();
+    confirming = true;
+    confirm.open(this);
     return false;
 }
 

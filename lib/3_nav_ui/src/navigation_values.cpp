@@ -162,6 +162,36 @@ static void show_scalar(Page *parent, const scalar_p &scalar, const char *unit, 
 }
 
 
+// The question before clearing a position: what it is; none, the message instead
+static bool ask_position(char *text, const size_t size, const position_p &place, const char *what,
+                         const char *none) {
+    char position[32];
+
+    if (place.provenance == NOT_SET) {
+        snprintf(text, size, "%s", none);
+        return false;
+    }
+
+    format_position(position, sizeof(position), place.position);
+    snprintf(text, size, "Clear %s?\n%s", what, position);
+    return true;
+}
+
+// The question before clearing a value: what it is; none, the message instead
+static bool ask_scalar(char *text, const size_t size, const scalar_p &scalar, const char *what, const char *format,
+                       const char *none) {
+    char value[24];
+
+    if (scalar.provenance == NOT_SET) {
+        snprintf(text, size, "%s", none);
+        return false;
+    }
+
+    snprintf(value, sizeof(value), format, scalar.value);
+    snprintf(text, size, "Clear %s,\n%s?", what, value);
+    return true;
+}
+
 // Saves a value cleared in the record, and says so
 static void show_cleared(Page *parent, const char *cleared, const char *notSaved) {
     const bool saved = save_persistence();
@@ -175,9 +205,13 @@ void DisplayOrigin::enter() {
 }
 
 
-void ClearOrigin::enter() {
+bool ClearOrigin::ask(char *text, const size_t size) {
+    return ask_position(text, size, places.origin(), "the origin", "No origin");
+}
+
+void ClearOrigin::act() {
     const bool cleared = places.clearOrigin();
-    screen.message.show(parent, cleared ? "Cleared origin" : "Origin\nNOT cleared");
+    screen.message.show(parent, cleared ? "Origin cleared" : "Origin\nnot cleared");
 }
 
 
@@ -186,9 +220,13 @@ void DisplayDestination::enter() {
 }
 
 
-void ClearDestination::enter() {
+bool ClearDestination::ask(char *text, const size_t size) {
+    return ask_position(text, size, places.destination(), "the destination", "No destination");
+}
+
+void ClearDestination::act() {
     const bool cleared = places.clearDestination();
-    screen.message.show(parent, cleared ? "Cleared destination" : "Destination\nNOT cleared");
+    screen.message.show(parent, cleared ? "Destination cleared" : "Destination\nnot cleared");
 }
 
 
@@ -197,9 +235,13 @@ void DisplayCourse::enter() {
 }
 
 
-void ClearCourse::enter() {
+bool ClearCourse::ask(char *text, const size_t size) {
+    return ask_scalar(text, size, Persistence.getCourse(), "the course", "%05.1f°", "No course");
+}
+
+void ClearCourse::act() {
     Persistence.clearCourse();
-    show_cleared(parent, "Cleared course", "Cleared course\nnot saved");
+    show_cleared(parent, "Course cleared", "Course cleared\nnot saved");
 }
 
 
@@ -208,9 +250,13 @@ void DisplayDistance::enter() {
 }
 
 
-void ClearDistance::enter() {
+bool ClearDistance::ask(char *text, const size_t size) {
+    return ask_scalar(text, size, Persistence.getDistance(), "the distance", "%.1f nm", "No distance");
+}
+
+void ClearDistance::act() {
     Persistence.clearDistance();
-    show_cleared(parent, "Cleared distance", "Cleared distance\nnot saved");
+    show_cleared(parent, "Distance cleared", "Distance cleared\nnot saved");
 }
 
 
@@ -219,9 +265,13 @@ void DisplaySpeed::enter() {
 }
 
 
-void ClearSpeed::enter() {
+bool ClearSpeed::ask(char *text, const size_t size) {
+    return ask_scalar(text, size, Persistence.getSpeed(), "the speed", "%.1f kn", "No speed");
+}
+
+void ClearSpeed::act() {
     Persistence.clearSpeed();
-    show_cleared(parent, "Cleared speed", "Cleared speed\nnot saved");
+    show_cleared(parent, "Speed cleared", "Speed cleared\nnot saved");
 }
 
 
@@ -230,9 +280,13 @@ void DisplayDuration::enter() {
 }
 
 
-void ClearDuration::enter() {
+bool ClearDuration::ask(char *text, const size_t size) {
+    return ask_scalar(text, size, Persistence.getDuration(), "the duration", "%.2f h", "No duration");
+}
+
+void ClearDuration::act() {
     Persistence.clearDuration();
-    show_cleared(parent, "Cleared duration", "Cleared duration\nnot saved");
+    show_cleared(parent, "Duration cleared", "Duration cleared\nnot saved");
 }
 
 
@@ -244,9 +298,15 @@ void DisplayOdometer::enter() {
 }
 
 
-void ClearOdometer::enter() {
+bool ClearOdometer::ask(char *text, const size_t size) {
+    const double odometer = Persistence.getOdometer();
+    snprintf(text, size, odometer == 0 ? "The odometer\nis at zero" : "Clear the odometer,\n%.1f nm?", odometer);
+    return odometer != 0;
+}
+
+void ClearOdometer::act() {
     Persistence.setOdometer(0);
-    show_cleared(parent, "Cleared odometer", "Cleared odometer\nnot saved");
+    show_cleared(parent, "Odometer cleared", "Odometer cleared\nnot saved");
 }
 
 

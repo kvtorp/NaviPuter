@@ -8,10 +8,6 @@ void ExcludeObservationDetail::setObservation(const uint32_t n, observation_t *s
     excluded = shown;
 }
 
-const char *ExcludeObservationDetail::prompt() const {
-    return "1: Back  0: Exclude";
-}
-
 void ExcludeObservationDetail::act() {
     screen.message.show(parent, wrapExclude());
 }

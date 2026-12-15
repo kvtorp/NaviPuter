@@ -100,12 +100,14 @@ protected:
 };
 
 
-class ClearOrigin : public CalculationBase {
+class ClearOrigin : public GuardedAction {
 public:
-    ClearOrigin() : CalculationBase("Clear Origin") { }
+    ClearOrigin() : GuardedAction("Clear Origin") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 
@@ -118,12 +120,14 @@ protected:
 };
 
 
-class ClearDestination : public CalculationBase {
+class ClearDestination : public GuardedAction {
 public:
-    ClearDestination() : CalculationBase("Clear Destination") { }
+    ClearDestination() : GuardedAction("Clear Destination") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 
@@ -136,12 +140,14 @@ protected:
 };
 
 
-class ClearCourse : public CalculationBase {
+class ClearCourse : public GuardedAction {
 public:
-    ClearCourse() : CalculationBase("Clear Course") { }
+    ClearCourse() : GuardedAction("Clear Course") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 
@@ -154,12 +160,14 @@ protected:
 };
 
 
-class ClearDistance : public CalculationBase {
+class ClearDistance : public GuardedAction {
 public:
-    ClearDistance() : CalculationBase("Clear Distance") { }
+    ClearDistance() : GuardedAction("Clear Distance") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 
@@ -172,12 +180,14 @@ protected:
 };
 
 
-class ClearSpeed : public CalculationBase {
+class ClearSpeed : public GuardedAction {
 public:
-    ClearSpeed() : CalculationBase("Clear Speed") { }
+    ClearSpeed() : GuardedAction("Clear Speed") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 
@@ -190,12 +200,14 @@ protected:
 };
 
 
-class ClearDuration : public CalculationBase {
+class ClearDuration : public GuardedAction {
 public:
-    ClearDuration() : CalculationBase("Clear Duration") { }
+    ClearDuration() : GuardedAction("Clear Duration") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 
@@ -210,12 +222,14 @@ protected:
 };
 
 
-class ClearOdometer : public CalculationBase {
+class ClearOdometer : public GuardedAction {
 public:
-    ClearOdometer() : CalculationBase("Clear Odometer") { }
+    ClearOdometer() : GuardedAction("Clear Odometer") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 

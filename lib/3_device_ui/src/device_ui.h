@@ -112,8 +112,9 @@ private:
 
 /*
  * At startup, before any file is opened: for each low-loss file whose flash copy is newer than the card's, as after a
- * voyage without the card, 1 keeps the card's, 2 takes the flash's, 3 clears both (own_choices_pending, file_check.h).
- * Esc leaves them all for the next startup, the card's in use until then
+ * voyage without the card, 1 keeps the card's, 2 takes the flash's, 3 clears both (own_choices_pending, file_check.h),
+ * each after a question saying what is lost, which 0 answers. Esc leaves them all for the next startup, the card's in
+ * use until then
  */
 class OwnFileChoice : public Page {
 public:
@@ -130,7 +131,12 @@ protected:
     void enter() override;
 
 private:
+    // Each choice loses a copy, so each asks first: 0 carries it out, 1 or Esc goes back to the choices
+    bool confirming = false;
+    char pending = '1';   // The choice's digit
+
     void draw();
+    void ask();
 };
 
 
@@ -169,7 +175,7 @@ private:
  * The years of the planets, and of the eclipses of Jupiter's moons, kept in the flash, the copy that survives losing the
  * card: shows the flash's span and the
  * card's, asks for the first year and the last, within the card's, checks that the flash has room for them, and after
- * Enter rebuilds the flash copy from the card's copies. Esc leaves at any point before the rebuild
+ * 0 rebuilds the flash copy from the card's copies; 1 keeps it as it is. Esc leaves at any point before the rebuild
  */
 class FlashSpanWizard : public WizardBase {
 public:

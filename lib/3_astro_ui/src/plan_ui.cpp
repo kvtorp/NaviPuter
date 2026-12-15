@@ -352,7 +352,22 @@ void ShowPlan::wrapDraw() {
 
 // ************** Clear
 
-void ClearPlan::enter() {
+bool ClearPlan::ask(char *text, const size_t size) {
+    const bool opened = observationPlan.begin();
+    const uint32_t count = opened ? observationPlan.count() : 0;
+    const bool timed = opened && observationPlan.situation().known;
+    observationPlan.end();
+
+    if (count == 0 && !timed) {
+        snprintf(text, size, "The plan is empty");
+        return false;
+    }
+
+    snprintf(text, size, "Clear the plan,\n%lu %s?", (unsigned long) count, count == 1 ? "body" : "bodies");
+    return true;
+}
+
+void ClearPlan::act() {
     const bool cleared = observationPlan.clear();
 
     screen.message.show(parent, cleared ? "Plan cleared" : "Plan could not\nbe cleared");

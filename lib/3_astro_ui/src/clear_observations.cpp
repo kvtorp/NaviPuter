@@ -11,7 +11,14 @@ bool clear_observation_lists() {
     return observationsCleared && interceptsCleared && fixesCleared;
 }
 
-void ClearObservations::enter() {
+bool ClearObservations::ask(char *text, const size_t size) {
+    const uint32_t count = observationList.getObservationCount();
+    snprintf(text, size, count == 0 ? "No observations" : "Clear %lu\n%s?", (unsigned long) count,
+             count == 1 ? "observation" : "observations");
+    return count > 0;
+}
+
+void ClearObservations::act() {
     const bool cleared = clear_observation_lists();
 
     screen.message.show(parent, cleared ? "Observations cleared" : "Could not clear\nobservations");

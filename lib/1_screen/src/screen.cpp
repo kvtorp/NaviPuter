@@ -809,8 +809,13 @@ bool DateInput::valid() const {
 // ************** Choice
 
 void YesNoInput::printQuestion() {
+    char keep[24];
+    char go[24];
+    snprintf(keep, sizeof(keep), "1: %s", keepLabel);
+    snprintf(go, sizeof(go), "0: %s", goLabel);
+
     screen.println(question);
-    screen.printBottomCorners("1: Yes", "0: No");
+    screen.printBottomCorners(keep, go);
 }
 
 bool YesNoInput::notifyCharacter(const char c) {
@@ -818,9 +823,33 @@ bool YesNoInput::notifyCharacter(const char c) {
         return false;
     }
 
-    yes = c == '1';
+    goAhead = c == '0';
     accept();
     return false;
+}
+
+
+void GuardedAction::enter() {
+    const bool something = ask(text, sizeof(text));
+
+    if (!something) {
+        screen.message.show(parent, text);
+        return;
+    }
+
+    question.question = text;
+    question.keepLabel = "Keep";
+    question.goLabel = verb();
+    question.open(this);
+}
+
+void GuardedAction::resume() {
+    if (!question.set || !question.goAhead) {
+        leave();
+        return;
+    }
+
+    act();
 }
 
 

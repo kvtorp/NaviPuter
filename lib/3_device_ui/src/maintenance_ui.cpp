@@ -127,25 +127,56 @@ void OwnFileChoice::draw() {
         screen.printf("Card: b%lu\n", (unsigned long) choice.card.boot);
     }
 
-    screen.println("1 Keep the card's");
-    screen.println("2 Take the flash's");
-    screen.print("3 Clear both");
+    screen.println("1: Keep the card's");
+    screen.println("2: Take the flash's");
+    screen.print("3: Clear both");
+    screen.update();
+}
+
+// What the choice loses, and 0 to go ahead
+void OwnFileChoice::ask() {
+    screen.clearScreen();
+    screen.println(pending == '1' ? "Keep the card's?" :
+                   pending == '2' ? "Take the flash's?" : "Clear both?");
+    screen.println(pending == '1' ? "The newer copy in" :
+                   pending == '2' ? "The card's copy" : "Both copies");
+    screen.println(pending == '1' ? "the flash is lost" : "is lost");
+    screen.printBottomCorners("1: Back", pending == '1' ? "0: Card's" :
+                                         pending == '2' ? "0: Flash's" : "0: Clear");
     screen.update();
 }
 
 void OwnFileChoice::enter() {
     postponed = false;
+    confirming = false;
     draw();
 }
 
 bool OwnFileChoice::notifyCharacter(const char c) {
-    const bool chosen = c >= '1' && c <= '3';
-
-    if (!chosen) {
+    if (confirming && c == '1') {
+        confirming = false;
+        draw();
         return false;
     }
 
-    const own_choice_t choice = c == '1' ? OWN_KEEP_CARD : c == '2' ? OWN_TAKE_FLASH : OWN_CLEAR;
+    if (!confirming) {
+        const bool chosen = c >= '1' && c <= '3';
+
+        if (chosen) {
+            pending = c;
+            confirming = true;
+            ask();
+        }
+
+        return false;
+    }
+
+    if (c != '0') {
+        return false;
+    }
+
+    confirming = false;
+    const own_choice_t choice = pending == '1' ? OWN_KEEP_CARD : pending == '2' ? OWN_TAKE_FLASH : OWN_CLEAR;
     const bool resolved = resolve_own_choice(0, choice);
 
     // Not carried out: left for the next startup, as with Esc, rather than asked again and again
@@ -155,6 +186,12 @@ bool OwnFileChoice::notifyCharacter(const char c) {
 }
 
 void OwnFileChoice::notifyEsc() {
+    if (confirming) {
+        confirming = false;
+        draw();
+        return;
+    }
+
     LOG_STATUS("Own files: the navigator's choices left for the next startup");
     postponed = true;
 }
@@ -279,7 +316,20 @@ void FlashSpanWizard::askYear() {
 bool FlashSpanWizard::notifyCharacter(const char c) {
     const bool typing = state == FIRST_YEAR || state == LAST_YEAR;
 
-    // Asked to confirm, or done: any key but Enter leaves, the flash as it was
+    // Asked to confirm: 0 builds, 1 leaves the flash as it was, other keys nothing
+    if (state == CONFIRM) {
+        if (c == '0') {
+            build();
+        }
+
+        if (c == '1') {
+            leave();
+        }
+
+        return false;
+    }
+
+    // Done: the outcome, read as a message is, and any key leaves
     if (!typing) {
         leave();
         return false;
@@ -288,7 +338,14 @@ bool FlashSpanWizard::notifyCharacter(const char c) {
     return c >= '0' && c <= '9';
 }
 
+// A year typed goes on; nothing typed, nothing. Enter does not answer the question
 void FlashSpanWizard::notifyEnter() {
+    const bool typing = state == FIRST_YEAR || state == LAST_YEAR;
+
+    if ((typing && keys.text()[0] == 0) || state == CONFIRM) {
+        return;
+    }
+
     const uint32_t typed = (uint32_t) strtoul(keys.text(), nullptr, 10);
     keys.clearPrompt();
 
@@ -301,9 +358,6 @@ void FlashSpanWizard::notifyEnter() {
         case LAST_YEAR:
             lastYear = typed;
             checkSpan();
-            break;
-        case CONFIRM:
-            build();
             break;
         default:
             leave();
@@ -349,8 +403,7 @@ void FlashSpanWizard::checkSpan() {
     }
 
     state = CONFIRM;
-    screen.println("Enter: build it");
-    screen.print("Esc: leave as it is");
+    screen.printBottomCorners("1: Keep", "0: Build");
     screen.update();
 }
 

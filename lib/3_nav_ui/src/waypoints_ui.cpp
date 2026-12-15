@@ -51,7 +51,7 @@ void FindWaypoint::drawChoices() {
         const char *end = n + 1 < found.count ? "\n" : "";
 
         if (read) {
-            screen.printf("%lu %s%s", (unsigned long) waypoint.number, waypoint.name.buffer, end);
+            screen.printf("WP%lu %s%s", (unsigned long) waypoint.number, waypoint.name.buffer, end);
         } else {
             screen.printf("? not readable%s", end);
         }
@@ -65,9 +65,10 @@ void FindWaypoint::drawChosen() {
     format_position(positionText, sizeof(positionText), chosen.position);
 
     screen.clearScreen();
-    screen.printf("WP%lu\n%s\n%s\n", (unsigned long) chosen.number, chosen.name.buffer, positionText);
-    screen.println("1 Origin 2 Destin.");
-    screen.print("0 Delete");
+    screen.printf("WP%lu %s\n%s\n", (unsigned long) chosen.number, chosen.name.buffer, positionText);
+    screen.println("1: Origin");
+    screen.println("2: Destination");
+    screen.print("3: Delete");
     screen.update();
 }
 
@@ -122,9 +123,10 @@ void FindWaypoint::notifyDel() {
     drawChoices();
 }
 
+// Enter takes the first waypoint found by what was typed; nothing typed, nothing: the first of all is only first by
+// number. Enter does nothing to a waypoint shown
 void FindWaypoint::notifyEnter() {
-    if (state != CHOOSING) {
-        act('\r');
+    if (state != CHOOSING || input.length == 0) {
         return;
     }
 
@@ -151,34 +153,36 @@ void FindWaypoint::notifyEnter() {
     drawChosen();
 }
 
-// What a key does to the waypoint shown: 1 origin, 2 destination, 0 delete and 1 to confirm; any other leaves. Delete
-// and its confirmation sit at opposite ends of the keyboard, one for each thumb, against deleting by accident
+// What a key does to the waypoint shown: 1 origin, 2 destination, 3 delete, after the question, which 0 answers and
+// 1 does not; other keys nothing, Esc leaves
 void FindWaypoint::act(const char c) {
     char text[MESSAGE_LENGTH];
 
-    if (state == CONFIRMING && c == '1') {
+    if (state == CONFIRMING && c == '0') {
         const bool removed = waypointLibrary.remove(chosen.slot);
-        describe(text, sizeof(text), removed ? "Deleted" : "NOT deleted", chosen);
+        describe(text, sizeof(text), removed ? "Deleted" : "Not deleted", chosen);
         screen.message.show(parent, text);
         return;
     }
 
-    if (state == SHOWING && c == '0') {
+    if (state == CONFIRMING && c == '1') {
+        state = SHOWING;
+        drawChosen();
+        return;
+    }
+
+    if (state == SHOWING && c == '3') {
         state = CONFIRMING;
         screen.clearScreen();
         screen.printf("Delete WP%lu\n%s?\n", (unsigned long) chosen.number, chosen.name.buffer);
-        screen.println("1: delete it");
-        screen.print("Any other key: keep");
+        screen.printBottomCorners("1: Keep", "0: Delete");
         screen.update();
         return;
     }
 
     if (state == SHOWING && (c == '1' || c == '2')) {
         setPlace(c == '1');
-        return;
     }
-
-    leave();
 }
 
 // The waypoint chosen made the origin, or the destination, and the message says which it is
@@ -305,20 +309,19 @@ void SavePositionWaypoint::resume() {
 
 // ************** Maintenance
 
-void CompactWaypoints::enter() {
+// The deleted slots go for good: a deleted waypoint can no longer be brought back
+bool CompactWaypoints::ask(char *text, const size_t size) {
     const uint32_t slots = waypointLibrary.slotCount();
     const uint32_t waypoints = waypointLibrary.count();
+    const uint32_t deleted = slots - waypoints;
 
-    screen.clearScreen();
-    screen.println("Waypoints");
-    screen.printf("%lu kept\n", (unsigned long) waypoints);
-    screen.printf("%lu slots deleted\n", (unsigned long) (slots - waypoints));
-    screen.println("Enter: compact");
-    screen.print("Any other key: leave");
-    screen.update();
+    snprintf(text, size, deleted == 0 ? "Waypoints\n%lu kept\nNo slots deleted" :
+                                        "Waypoints\n%lu kept\n%lu slots deleted\n\nCompact them away?",
+             (unsigned long) waypoints, (unsigned long) deleted);
+    return deleted > 0;
 }
 
-void CompactWaypoints::notifyEnter() {
+void CompactWaypoints::act() {
     uint32_t moved = 0;
     char text[MESSAGE_LENGTH];
 

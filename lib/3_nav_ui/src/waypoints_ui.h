@@ -13,8 +13,9 @@
 
 /*
  * Find: the waypoints whose names or numbers begin with what is typed, as the body chooser shows bodies; Tab completes
- * to where the names part, Del takes a letter back. Enter shows the first: its number, name and position, with
- * 1 use it as origin, 2 as destination, 0 delete it (1 to confirm: one thumb, then the other). Any other key leaves.
+ * to where the names part, Del takes a letter back. Enter shows the first, when something is typed: its number, name
+ * and position, with 1 use it as origin, 2 as destination, 3 delete it, after the question, which 0 answers. Other
+ * keys do nothing; Esc leaves.
  * Found for the origin or the destination, Enter sets the first as that at once, and the message shows which. Found
  * for another screen, Enter takes the first back to it, as chosen()
  */
@@ -122,15 +123,17 @@ private:
     NameInput nameInput{"Waypoint name"};
 };
 
-// Device > Maintenance > Waypoints: the count of waypoints and of deleted slots; Enter compacts the file
-class CompactWaypoints : public View {
+// Device > Maintenance > Waypoints: the counts of waypoints and of deleted slots, and compacting the file, which 0 does
+class CompactWaypoints : public GuardedAction {
 public:
-    CompactWaypoints() : View("Waypoints") { }
-
-    void notifyEnter() override;
+    CompactWaypoints() : GuardedAction("Waypoints") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    const char *verb() const override { return "Compact"; }
+
+    void act() override;
 };
 
 #endif //NAVIPUTER_WAYPOINTS_UI_H

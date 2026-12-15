@@ -571,17 +571,19 @@ private:
 };
 
 // Ortho > Plan > Clear: the plan deleted
-class ClearPlan : public View {
+class ClearPlan : public GuardedAction {
 public:
-    ClearPlan() : View("Clear") { }
+    ClearPlan() : GuardedAction("Clear") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 
 // One stored observation: body, entered altitude, azimuth if known, and the verdict of the last calculation.
-// 1 or Esc goes back to the list, 0 deletes it: 0 sits at the far end of the keyboard from Esc and 1.
+// 1 deletes it, after the question, which 0 answers; Esc goes back to the list
 class ObservationDetail : public View {
 public:
     ObservationDetail() : View("Observation") { }
@@ -591,17 +593,23 @@ public:
 
     bool notifyCharacter(char c) override;
 
+    void resume() override;
+
 protected:
     void enter() override;
 
     uint32_t number = 0;
 
-    // The bottom line, and what 0 does: delete here
-    virtual const char *prompt() const;
+    // What 1 does, the word for it, and doing it: delete here
+    virtual const char *verb() const { return "Delete"; }
     virtual void act();
 
 private:
     const observation_t *observation = nullptr;
+
+    YesNoInput confirm;
+    char question[48] = {};
+    bool confirming = false;
 
     void remove();
     // Returns the message to show
@@ -617,7 +625,7 @@ public:
     void setObservation(uint32_t number, observation_t *shown);
 
 protected:
-    const char *prompt() const override;
+    const char *verb() const override { return "Exclude"; }
     void act() override;
 
 private:
@@ -799,23 +807,29 @@ private:
 bool clear_observation_lists();
 
 
-class ClearObservations : public CalculationBase {
+class ClearObservations : public GuardedAction {
 public:
-    ClearObservations() : CalculationBase("Clear") { }
+    ClearObservations() : GuardedAction("Clear") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 
 // For testing: reduces every observation again from what was entered, geocentrically, as if just entered. The
 // locations and verdicts of earlier calculations are gone, so the next Calculate starts from zero
-class ResetObservations : public CalculationBase {
+class ResetObservations : public GuardedAction {
 public:
-    ResetObservations() : CalculationBase("Reset") { }
+    ResetObservations() : GuardedAction("Reset") { }
 
 protected:
-    void enter() override;
+    bool ask(char *text, size_t size) override;
+
+    const char *verb() const override { return "Reset"; }
+
+    void act() override;
 
 private:
     // Kept here rather than on the stack, it holds a full almanac

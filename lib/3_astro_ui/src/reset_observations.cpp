@@ -4,7 +4,14 @@
 #include <stars_calc.h>
 
 
-void ResetObservations::enter() {
+bool ResetObservations::ask(char *text, const size_t size) {
+    const uint32_t count = observationList.getObservationCount();
+    snprintf(text, size, count == 0 ? "No observations" : "Reset %lu %s?\nTheir calculations\nare lost",
+             (unsigned long) count, count == 1 ? "observation" : "observations");
+    return count > 0;
+}
+
+void ResetObservations::act() {
     const uint32_t count = observationList.getObservationCount();
     uint32_t failed = 0;
 

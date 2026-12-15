@@ -522,18 +522,53 @@ protected:
 };
 
 
-// A question answered 1 for yes or 0 for no, each shown in the corner under its key. Esc leaves without
+/*
+ * A question with two answers, each named in the corner over its key (info/ui-consistency.md, R1): 0 goes ahead, 1
+ * keeps, as Esc does. Nothing else answers it, Enter included, so that a key meant for the page before cannot
+ */
 class YesNoInput : public InputBase {
 public:
     bool notifyCharacter(char c) override;
 
-    // Set before opening
+    // Set before opening: the question, and what each answer does, as Keep and Delete
     const char *question = "";
+    const char *keepLabel = "No";
+    const char *goLabel = "Yes";
 
-    bool yes = false;
+    // 0 was pressed
+    bool goAhead = false;
 
 protected:
     void printQuestion() override;
+};
+
+
+/*
+ * A destructive action, as every one is guarded (info/ui-consistency.md, R1 and R2): opened by a digit, never by 0,
+ * it asks a question that says what would be lost, and 0 goes ahead. Where nothing would be lost, a message says so
+ * and nothing is asked
+ */
+class GuardedAction : public Page {
+public:
+    explicit GuardedAction(const char *n) : Page(n) { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+    // The question, saying what would be lost; false where nothing would, the text then the message to show
+    virtual bool ask(char *text, size_t size) = 0;
+
+    // The word on the 0 corner, such as Clear or Delete
+    virtual const char *verb() const { return "Clear"; }
+
+    // After 0: does it, and shows the outcome
+    virtual void act() = 0;
+
+private:
+    YesNoInput question;
+    char text[MESSAGE_LENGTH] = {};
 };
 
 
