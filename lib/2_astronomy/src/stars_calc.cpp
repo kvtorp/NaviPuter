@@ -155,14 +155,20 @@ void get_solar_vectors(const double normalised_time, const coefficient_set_t &co
 }
 
 
-bool load_solar_system_coefficients(uint8_t body, timepoint_t timepoint, coefficient_set_t *coefficients) {
+// Synced when loaded; OutOfBounds when no copy spans the day, else the record is damaged in every copy
+RecordState load_solar_system_coefficients(uint8_t body, timepoint_t timepoint, coefficient_set_t *coefficients) {
     coefficient_result result = {};
 
     solarSystemEphemeris.getCoefficients(body, timepoint, &result);
 
     *coefficients = result.coefficients;
 
-    return result.state == RecordState::Synced;
+    return result.state;
+}
+
+// Why the almanac could not load its data, from the state of the read
+static almanac_t::Reason load_failure(const RecordState state) {
+    return state == RecordState::OutOfBounds ? almanac_t::OUT_OF_SPAN : almanac_t::DAMAGED;
 }
 
 
@@ -194,7 +200,7 @@ static double fraction_of_star_year(const timepoint_t &time, const uint32_t year
  * linearly in space, as the catalogue's space motion is linear: exact for it, where interpolating the directions alone
  * is not. The time must have its Julian date computed.
  */
-bool get_star_vector(const uint8_t star, timepoint_t timepoint, Vector3D *direction, double *distance) {
+RecordState get_star_vector(const uint8_t star, timepoint_t timepoint, Vector3D *direction, double *distance) {
     uint32_t year = timepoint.year;
     double fraction = fraction_of_star_year(timepoint, year);
 
@@ -209,8 +215,12 @@ bool get_star_vector(const uint8_t star, timepoint_t timepoint, Vector3D *direct
     const position_result last = starPositions.getPosition(star, year + 1);
     starPositions.end();
 
-    if (first.state != RecordState::Synced || last.state != RecordState::Synced) {
-        return false;
+    if (first.state != RecordState::Synced) {
+        return first.state;
+    }
+
+    if (last.state != RecordState::Synced) {
+        return last.state;
     }
 
     const Vector3D position = first.direction * (first.distance * (1 - fraction)) +
@@ -219,7 +229,7 @@ bool get_star_vector(const uint8_t star, timepoint_t timepoint, Vector3D *direct
     *distance = norm(position);
     *direction = position / *distance;
 
-    return true;
+    return RecordState::Synced;
 }
 
 static inline double clamp_unit(double value) {
@@ -543,6 +553,7 @@ bool reduce_for_fix(observation_t *observation, const Vector3D &fixLocation) {
 
         if (!found) {
             LOG_ERROR("ER0465", "The run back from the fix to the sight reaches a pole");
+            observation->failure = observation_t::RUN_REACHES_POLE;
             observation->state = observation_t::ERROR;
             return false;
         }
@@ -660,26 +671,26 @@ void step1_compute_earth(almanac_t *almanac) {
 
     solarSystemEphemeris.begin();
 
-    const bool beam_coefficients_loaded = load_solar_system_coefficients(
+    const RecordState beam_coefficients_read = load_solar_system_coefficients(
         SOLAR_BEAM,
         almanac->step0.timepoint,
         &almanac->step1.beam);
 
-    if (!beam_coefficients_loaded) {
+    if (beam_coefficients_read != RecordState::Synced) {
         solarSystemEphemeris.end();
-        almanac->reason = almanac_t::FILE_ERROR;
+        almanac->reason = load_failure(beam_coefficients_read);
         LOG_ERROR("ER0404", "No coefficients for BEAM");
         return;
     }
 
-    const bool earth_coefficients_loaded = load_solar_system_coefficients(
+    const RecordState earth_coefficients_read = load_solar_system_coefficients(
         SOLAR_EARTH,
         almanac->step0.timepoint,
         &almanac->step1.earth);
 
-    if (!earth_coefficients_loaded) {
+    if (earth_coefficients_read != RecordState::Synced) {
         solarSystemEphemeris.end();
-        almanac->reason = almanac_t::FILE_ERROR;
+        almanac->reason = load_failure(earth_coefficients_read);
         LOG_ERROR("ER0405", "No coefficients for earth");
         return;
     }
@@ -719,13 +730,13 @@ void step2_compute_solar(almanac_t *almanac) {
     Vector3D B = {.x = 0, .y = 0, .z = 0};
     Vector3D Vdummy = {.x = 0, .y = 0, .z = 0};
 
-    const bool body_coefficients_loaded = load_solar_system_coefficients(
+    const RecordState body_coefficients_read = load_solar_system_coefficients(
         almanac->step0.body,
         almanac->step0.timepoint,
         &almanac->step2.body);
 
-    if (!body_coefficients_loaded) {
-        almanac->reason = almanac_t::FILE_ERROR;
+    if (body_coefficients_read != RecordState::Synced) {
+        almanac->reason = load_failure(body_coefficients_read);
         LOG_ERROR("ER0406", "No coefficients for body");
         return;
     }
@@ -791,31 +802,30 @@ void step4_get_ls_chebyshev(almanac_t *almanac) {
     }
 
     almanac->state = almanac_t::ERROR;
-    bool beam_coefficients_loaded = false;
+    RecordState beam_coefficients_read = RecordState::Synced;
 
     if (NEEDS_BEAM(almanac->step0.body)) {
-        beam_coefficients_loaded = load_solar_system_coefficients(
+        beam_coefficients_read = load_solar_system_coefficients(
             SOLAR_BEAM,
             almanac->step3.timepoint,
             &almanac->step4.beam);
     } else {
         almanac->step4.beam = coefficient_set_t{};
-        beam_coefficients_loaded = true;
     }
 
-    if (!beam_coefficients_loaded) {
-        almanac->reason = almanac_t::FILE_ERROR;
+    if (beam_coefficients_read != RecordState::Synced) {
+        almanac->reason = load_failure(beam_coefficients_read);
         LOG_ERROR("ER0407", "No coefficients for BEAM, light time");
         return;
     }
 
-    const bool body_coefficients_loaded = load_solar_system_coefficients(
+    const RecordState body_coefficients_read = load_solar_system_coefficients(
         almanac->step0.body,
         almanac->step3.timepoint,
         &almanac->step4.body);
 
-    if (!body_coefficients_loaded) {
-        almanac->reason = almanac_t::FILE_ERROR;
+    if (body_coefficients_read != RecordState::Synced) {
+        almanac->reason = load_failure(body_coefficients_read);
         LOG_ERROR("ER0408", "No coefficients for body, light time");
         return;
     }
@@ -858,13 +868,13 @@ void step6_compute_star_direction(almanac_t *almanac) {
 
     almanac->state = almanac_t::ERROR;
 
-    const bool star_loaded = get_star_vector(
+    const RecordState star_read = get_star_vector(
         almanac->step0.body,
         almanac->step0.timepoint,
         &almanac->step6.direction, &almanac->step6.distance);
 
-    if (!star_loaded) {
-        almanac->reason = almanac_t::FILE_ERROR;
+    if (star_read != RecordState::Synced) {
+        almanac->reason = load_failure(star_read);
         LOG_ERROR("ER0409", "No direction for star");
         return;
     }
@@ -1034,30 +1044,35 @@ void step0_set_measurements(
 
     if (!(sight >= 0 && sight <= deg2rad(120))) {
         LOG_ERROR("ER0410", "Sight is implausible");
+        observation->failure = observation_t::IMPLAUSIBLE_ENTRY;
         observation->state = observation_t::ERROR;
         return;
     }
 
     if (!(height_of_eye >= 0 && height_of_eye < 20000)) {
         LOG_ERROR("ER0411", "Height of eye is implausible");
+        observation->failure = observation_t::IMPLAUSIBLE_ENTRY;
         observation->state = observation_t::ERROR;
         return;
     }
 
     if (!(limb >= -1 && limb <= 1)) {
         LOG_ERROR("ER0412", "Limb is out of range");
+        observation->failure = observation_t::IMPLAUSIBLE_ENTRY;
         observation->state = observation_t::ERROR;
         return;
     }
 
     if (!(index_compensation > deg2rad(-1) && index_compensation < deg2rad(1))) {
         LOG_ERROR("ER0413", "Index compensation is implausible");
+        observation->failure = observation_t::IMPLAUSIBLE_ENTRY;
         observation->state = observation_t::ERROR;
         return;
     }
 
     if (!(STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT >= 0 && STANDARD_ATMOSPHERE_REFRACTION_COEFFICIENT < 1)) {
         LOG_ERROR("ER0414", "Atmospheric refraction constant is wrong");
+        observation->failure = observation_t::IMPLAUSIBLE_ENTRY;
         observation->state = observation_t::ERROR;
         return;
     }
@@ -1096,12 +1111,14 @@ void step1_compute_almanac(observation_t *observation) {
         calculate_sky_position.bullets[i](&observation->step1.almanac);
         if (observation->step1.almanac.state == almanac_t::ERROR) {
             LOG_ERROR("ER0415", "Error calculating almanac for sight");
+            observation->failure = observation_t::NO_ALMANAC;
             observation->state = observation_t::ERROR;
             return;
         }
     }
 
     if (observation->step1.almanac.state != almanac_t::COMPLETE) {
+        observation->failure = observation_t::NO_ALMANAC;
         observation->state = observation_t::ERROR;
         return;
     }
@@ -1132,6 +1149,7 @@ void step3_convert_to_astronomical_horizon(observation_t *observation) {
 
     if (!(observation->step3.astronomicalHorizonAltitude > deg2rad(1))) {
         LOG_ERROR("ER0416", "Sight too low to process");
+        observation->failure = observation_t::TOO_LOW;
         observation->state = observation_t::ERROR;
         return;
     }
@@ -1252,6 +1270,7 @@ void step8_advance_to_fix(observation_t *observation) {
 
     if (!reached) {
         LOG_ERROR("ER0464", "The run from the sight to the fix reaches a pole");
+        observation->failure = observation_t::RUN_REACHES_POLE;
         observation->state = observation_t::ERROR;
         return;
     }

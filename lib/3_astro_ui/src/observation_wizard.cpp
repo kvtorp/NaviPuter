@@ -14,6 +14,26 @@ static const char *limb_name(const limb_t limb) {
     return limb == LIMB_LOWER ? ", lower limb" : limb == LIMB_UPPER ? ", upper limb" : "";
 }
 
+// Why a sight could not be reduced, and what the navigator can do about it; lines that fit the screen
+static const char *reduction_failure_text(const observation_t &observation) {
+    const uint8_t reason = observation.step1.almanac.reason;
+
+    switch (observation.failure) {
+        case observation_t::IMPLAUSIBLE_ENTRY:
+            return "A value typed is\nout of range";
+        case observation_t::TOO_LOW:
+            return "Under 1° above the\nhorizon, after dip:\nrefraction not known";
+        case observation_t::RUN_REACHES_POLE:
+            return "The run reaches\na pole";
+        case observation_t::NO_ALMANAC:
+            return reason == almanac_t::OUT_OF_SPAN ? "Date outside the\nalmanac data: check\nAlmanac > Set date" :
+                   reason == almanac_t::DAMAGED ? "Almanac data damaged\nin every copy: see\nHealth > File check" :
+                   reason == almanac_t::BAD_BODY ? "Unknown body" : "No almanac";
+        default:
+            return "Cause not known";
+    }
+}
+
 void ObservationWizard::enter() {
     savedText[0] = '\0';
     askBody();
@@ -158,8 +178,10 @@ bool ObservationWizard::wrapProcess() {
     }
 
     if (observation.state != observation_t::COMPLETE) {
-        LOG_ERROR("ER0504", "Sight reduction failed");
-        snprintf(resultMessage, sizeof(resultMessage), "Sight NOT reduced\nNOT saved");
+        LOG_ERROR("ER0504", "Sight reduction failed, failure %u, almanac reason %u", (unsigned) observation.failure,
+                  (unsigned) observation.step1.almanac.reason);
+        snprintf(resultMessage, sizeof(resultMessage), "Sight NOT reduced\n%s\n\nNOT saved",
+                 reduction_failure_text(observation));
         return false;
     }
 

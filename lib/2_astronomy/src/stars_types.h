@@ -81,7 +81,9 @@ typedef struct almanac_t {
         PRECESSION_NUTATION_APPLIED,
         COMPLETE, ERROR
     } state = NEW;
-    enum : uint8_t { NONE, BAD_BODY, FILE_ERROR  } reason = NONE;
+    // Why it went to ERROR: the date outside the span of every copy of the data, or no copy holding the record sound.
+    // In the padding after the state, so the stored observations keep their layout
+    enum Reason : uint8_t { NONE, BAD_BODY, OUT_OF_SPAN, DAMAGED } reason = NONE;
     struct {
         uint8_t body = SOLAR_INVALID;
         timepoint_t timepoint;
@@ -184,6 +186,16 @@ typedef struct observation_t {
         EXCLUDED
     } state = NEW;
 
+    // Why it went to ERROR, for the navigator to be told (reduction_failure_text). In the padding after the state, so
+    // the stored observations keep their layout; read only right after a reduction, never from a stored one
+    enum : uint8_t {
+        NO_FAILURE,
+        IMPLAUSIBLE_ENTRY,  // An entered value out of range
+        NO_ALMANAC,         // The almanac could not be computed: step1.almanac.reason says why
+        TOO_LOW,            // Less than a degree above the astronomical horizon, where refraction is not known
+        RUN_REACHES_POLE    // The run between the sight and the fix reaches a pole
+    } failure = NO_FAILURE;
+
     struct {
         timepoint_t timepoint;
         uint8_t body = SOLAR_INVALID;
@@ -235,6 +247,10 @@ typedef struct observation_t {
     } step8;
 
 } observation_t;
+
+// The failure reasons sit in padding: the stored observations (memcpy'd whole) must keep their layout
+static_assert(offsetof(almanac_t, step0) == 8, "almanac_t layout changed");
+static_assert(offsetof(observation_t, step0) == 8, "observation_t layout changed");
 
 
 typedef struct almanac_magazine_t {

@@ -44,6 +44,15 @@ void AltitudeInput::notifyEnter() {
         return;
     }
 
+    // A sextant's arc reads to some 120°, as the sight reduction takes it
+    if (degrees > 120) {
+        LOG_ERROR("ER0555", "Altitude %.2f is past a sextant's arc", degrees);
+        invalid = true;
+        keys.clearPrompt();
+        draw();
+        return;
+    }
+
     altitude = deg2rad(degrees);
     strncpy(typed, keys.text(), INPUT_MAX_LENGTH);
     typed[INPUT_MAX_LENGTH] = '\0';

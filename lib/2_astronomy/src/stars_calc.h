@@ -57,10 +57,10 @@ void step11_apply_earth_rotation(almanac_t *almanac);
 
 void compute_ls_position(almanac_t *observation);
 void compute_earth_attitude(timepoint_t timepoint, Vector3D attitude);
-bool load_solar_system_coefficients(uint8_t body, timepoint_t *timepoint, coefficient_set_t *coefficients);
+RecordState load_solar_system_coefficients(uint8_t body, timepoint_t timepoint, coefficient_set_t *coefficients);
 void evaluate_chebyshev(double normalised_time, const float *coefficients, double *position, double *speed);
 void get_solar_location_and_speed(uint8_t body, uint32_t julianDay, double julianTime, Vector3D *position, Vector3D *speed);
-bool get_star_vector(uint8_t star, timepoint_t timepoint, Vector3D *direction, double *distance);
+RecordState get_star_vector(uint8_t star, timepoint_t timepoint, Vector3D *direction, double *distance);
 
 
 // The dip of the sea horizon below the astronomical horizon, radians, for a height of eye in meters

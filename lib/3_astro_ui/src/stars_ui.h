@@ -290,7 +290,7 @@ private:
 
     // Kept here rather than on the stack, it holds a full almanac
     observation_t observation;
-    char resultMessage[48] = {};
+    char resultMessage[128] = {};
 
     // The body and its limb; the step and the body, above the limb; the step, the body and its limb, above the time;
     // with the date and time, above the altitude; the sight saved, in place of the bodies
