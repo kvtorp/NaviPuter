@@ -400,7 +400,13 @@ on a second page given the screen size: latitude/longitude, CEP50 and CEP75
 in nm, the ratio, number of contributing sights and pool points,
 termination outcome, and the rejected sights.
 
-**[open]** Non-fix outcomes need their own screens: NO_FIX and DIVERGED.
+**[built]** 2026-12-16: the non-fix outcomes have screens of their own. NO_FIX says why: no sights, one sight,
+or, of two or more, how many pairs were under 20° apart, had circles that only touch, or cut under 20°, and that
+bodies wide apart in azimuth cut well (the counts are in `fix_result_t`, not in the result log). DIVERGED shows
+"NOT converging", the last two movements of the estimate, the sights used, and "Last estimate, NOT a fix" above the
+position, then a page saying the sights disagree, and to look at Observations > Plot and retake or exclude the odd
+ones; then the run, as before. The last estimate is still kept as FIX, marked calculated, and as a dated waypoint:
+**[open]** whether a position that did not converge should be kept as FIX at all.
 
 ## Logging
 
