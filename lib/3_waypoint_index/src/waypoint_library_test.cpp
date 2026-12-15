@@ -148,6 +148,14 @@ static void test_places(self_test_t *test, WaypointLibrary &library) {
 
     check_true(test, "places: the destination cleared, none",
                testPlaces.clearDestination() && testPlaces.destination().provenance == NOT_SET);
+
+    // Set again into the slot it freed: found, and the origin as it was
+    const bool destinationAgain = testPlaces.setDestination(island, PROVIDED);
+    check_true(test, "places: the destination set again after a clear, found where it was put",
+               destinationAgain && testPlaces.destination().provenance == PROVIDED &&
+               testPlaces.destination().position.latitude == island.latitude);
+    check_true(test, "places: the destination set again leaves the origin as it was",
+               testPlaces.origin().position.latitude == again.latitude);
 }
 
 void test_waypoint_library(self_test_t *test) {
@@ -175,6 +183,19 @@ void test_waypoint_library(self_test_t *test) {
                finds(restarted, "sadrag", 2) && finds(restarted, "wp1", 0) && finds_nothing(restarted, "cabrera"));
 
     test_places(test, restarted);
+
+    // The places after a start, the index as the start leaves it: rebuilt only if it does not match the file
+    check_true(test, "places: the index holds every name and number the file gives it, nothing to rebuild at a start",
+               restarted.indexMatches());
+
+    WaypointLibrary booted;
+    booted.initialise();
+    Places bootedPlaces = Places(booted);
+    check_true(test, "places: after a start, the destination where it was set, the origin where it was",
+               bootedPlaces.destination().provenance == PROVIDED &&
+               fabs(bootedPlaces.destination().position.latitude - 39.15) < 1e-9 &&
+               bootedPlaces.origin().provenance == CALCULATED &&
+               fabs(bootedPlaces.origin().position.latitude - 39.31) < 1e-9);
 
     unlink_own_file(working_path(MAIN_WAYPOINTS));
     unlink_own_file(working_path(WAYPOINT_INDEX));

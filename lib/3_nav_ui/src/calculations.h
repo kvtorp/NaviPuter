@@ -10,6 +10,23 @@
 
 
 /*
+ * A position a calculation needs, asked with the choices of the place's own menu: typed, from the last fix, from a
+ * waypoint, the same pages. Back to the calculation once the place is set; a choice that did not set it, such as From
+ * last fix with no fix, comes back to the choices, and Esc abandons
+ */
+class PlaceStep : public MenuBase {
+public:
+    // heading: what is missing, such as "No origin set"; origin: the place it sets, else the destination
+    PlaceStep(const char *heading, bool origin);
+
+    void resume() override;
+
+private:
+    const bool origin;
+};
+
+
+/*
  * A guided calculation: asks for each value still missing, by the page that sets it, then calculates. A step left
  * without its value, by Esc or an entry that is not valid, abandons the calculation. The result shows until a key is
  * pressed, then back where the calculation was opened
@@ -48,7 +65,7 @@ protected:
 // The course and distance from the origin to the destination; asks for either if missing
 class LoxoDistanceWizard : public GuidedCalculation {
 public:
-    // The wizards that set the origin and the destination, the ones of the menu
+    // The steps that set the origin and the destination, as their menus do
     LoxoDistanceWizard(Page *originWizard, Page *destinationWizard)
         : GuidedCalculation("Distance Ori/Dest"), originWizard(originWizard), destinationWizard(destinationWizard) { }
 
@@ -147,7 +164,7 @@ private:
  */
 class CourseOffsetCalculationWizard : public GuidedCalculation {
 public:
-    // The wizards that set the origin and the destination, the ones of the menu
+    // The steps that set the origin and the destination, as their menus do
     CourseOffsetCalculationWizard(Page *originWizard, Page *destinationWizard)
         : GuidedCalculation("Calculate Offset"), originWizard(originWizard), destinationWizard(destinationWizard) { }
 

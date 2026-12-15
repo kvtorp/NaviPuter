@@ -142,6 +142,10 @@ MenuBase *MenuBase::add(MenuBase *entry) {
 void MenuBase::enter() {
     screen.clearScreen();
 
+    if (heading != nullptr) {
+        screen.println(heading);
+    }
+
     for (uint32_t i = 0; i < entryCount; i++) {
         screen.print(i + 1);
         screen.print(": ");

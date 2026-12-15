@@ -59,7 +59,8 @@ uint32_t WaypointIndexFile::expectedMatches() {
             continue;
         }
 
-        expected += 1 + (sanitise(waypoint.name).length > 0 ? 1 : 0);
+        // As addAll keys it: its name, and its number unless it is a place
+        expected += (is_place_number(waypoint.number) ? 0 : 1) + (sanitise(waypoint.name).length > 0 ? 1 : 0);
     }
 
     return expected;
@@ -120,6 +121,14 @@ uint32_t WaypointLibrary::count() {
     file.end();
 
     return waypoints;
+}
+
+bool WaypointLibrary::indexMatches() {
+    const bool opened = initialised && file.begin();
+    const bool matches = opened && index.getMatchCount() == index.expectedMatches();
+    file.end();
+
+    return matches;
 }
 
 uint32_t WaypointLibrary::slotCount() {

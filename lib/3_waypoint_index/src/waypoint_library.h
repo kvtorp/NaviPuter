@@ -25,8 +25,8 @@ public:
     // At its path for the medium in use; rebuilt from the file, open, where its count of names is not the file's
     void initialise() override;
 
-    // The count of names a complete index holds: the number of each waypoint not deleted, and its name where it has
-    // one the index can hold. The file open
+    // The count of names a complete index holds: the number of each waypoint not deleted, but a place, which is found
+    // by its name alone, and its name where it has one the index can hold. The file open
     uint32_t expectedMatches();
 
     // With the card: the card's copy to the flash, unless the flash holds the same
@@ -54,6 +54,9 @@ public:
 
     // The waypoints not deleted, and the slots of the file
     uint32_t count();
+
+    // The index holds as many names as the file gives it: a start finds nothing to rebuild
+    bool indexMatches();
     uint32_t slotCount();
 
     bool get(uint32_t slot, waypoint_t *waypoint);

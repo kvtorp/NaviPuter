@@ -114,6 +114,9 @@ public:
 protected:
     void enter() override;
 
+    // A line above the entries, such as the question a menu answers; it takes the room of one entry
+    const char *heading = nullptr;
+
 private:
     Page *entries[MENU_MAX_ENTRIES] = {};
     uint8_t entryCount = 0;

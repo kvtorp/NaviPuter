@@ -167,6 +167,22 @@ bool OffsetDirectionWizard::notifyCharacter(const char c) {
 
 // ************** Guided calculations
 
+PlaceStep::PlaceStep(const char *missing, const bool origin) : MenuBase("Place"), origin(origin) {
+    heading = missing;
+}
+
+void PlaceStep::resume() {
+    const position_p place = origin ? places.origin() : places.destination();
+
+    if (place.provenance == NOT_SET) {
+        enter();
+        return;
+    }
+
+    leave();
+}
+
+
 void GuidedCalculation::enter() {
     asked = nullptr;
     askNext();

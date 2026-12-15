@@ -39,15 +39,25 @@ Page *getRootMenu() {
 
     MenuBase *origin = positions->add(new MenuBase("Origin"));
     Page *originWizard = origin->add(new OriginPointWizard());
-    origin->add(new PlaceFromFix("From last fix", true));
-    origin->add(new FindWaypoint("From waypoint", FIND_ORIGIN));
+    Page *originFromFix = origin->add(new PlaceFromFix("From last fix", true));
+    Page *originFromWaypoint = origin->add(new FindWaypoint("From waypoint", FIND_ORIGIN));
     origin->add(new DisplayOrigin());
     origin->add(new ClearOrigin());
 
     MenuBase *destination = positions->add(new MenuBase("Destination"));
     Page *destinationWizard = destination->add(new DestinationPointWizard());
-    destination->add(new PlaceFromFix("From last fix", false));
-    destination->add(new FindWaypoint("From waypoint", FIND_DESTINATION));
+    Page *destinationFromFix = destination->add(new PlaceFromFix("From last fix", false));
+    Page *destinationFromWaypoint = destination->add(new FindWaypoint("From waypoint", FIND_DESTINATION));
+
+    // When a calculation finds a place missing: the same three ways to set it, the same pages
+    PlaceStep *originStep = new PlaceStep("No origin set", true);
+    originStep->add(originWizard);
+    originStep->add(originFromFix);
+    originStep->add(originFromWaypoint);
+    PlaceStep *destinationStep = new PlaceStep("No destination set", false);
+    destinationStep->add(destinationWizard);
+    destinationStep->add(destinationFromFix);
+    destinationStep->add(destinationFromWaypoint);
     destination->add(new DisplayDestination());
     destination->add(new ClearDestination());
 
@@ -78,9 +88,9 @@ Page *getRootMenu() {
     odometer->add(new TravelToDestination());
 
     MenuBase *loxo = mainMenu->add(new MenuBase("Loxo Calcs"));
-    loxo->add(new LoxoDistanceWizard(originWizard, destinationWizard));
-    loxo->add(new LoxoDestinationWizard(originWizard, courseWizard, distanceWizard));
-    loxo->add(new CourseOffsetCalculationWizard(originWizard, destinationWizard));
+    loxo->add(new LoxoDistanceWizard(originStep, destinationStep));
+    loxo->add(new LoxoDestinationWizard(originStep, courseWizard, distanceWizard));
+    loxo->add(new CourseOffsetCalculationWizard(originStep, destinationStep));
 
     MenuBase *ortho = mainMenu->add(new MenuBase("Ortho"));
     MenuBase *almanacMenu = ortho->add(new MenuBase("Almanac"));
