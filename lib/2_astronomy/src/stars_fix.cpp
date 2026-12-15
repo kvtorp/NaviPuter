@@ -363,7 +363,14 @@ static void log_rejection(const uint32_t left, const uint32_t right, const pair_
     }
 }
 
-static void compute_all_intercepts() {
+// Counted by why, for a NO_FIX to say
+static void count_rejection(const pair_check_t &check, fix_result_t *result) {
+    result->pairsTooClose += check.outcome == pair_check_t::TOO_CLOSE ? 1 : 0;
+    result->pairsTouching += check.outcome == pair_check_t::BARELY_CROSSING ? 1 : 0;
+    result->pairsCuttingBadly += check.outcome == pair_check_t::CROSSING_BADLY ? 1 : 0;
+}
+
+static void compute_all_intercepts(fix_result_t *result) {
     for (uint32_t left = 0; left < sightCount; left++) {
         for (uint32_t right = left + 1; right < sightCount; right++) {
             Vector3D intercept;
@@ -375,6 +382,7 @@ static void compute_all_intercepts() {
 
             if (!accepted) {
                 log_rejection(left, right, check);
+                count_rejection(check, result);
                 continue;
             }
 
@@ -740,6 +748,8 @@ static bool wrap_iterate(Vector3D *estimate, fix_result_t *result) {
         const position_coords geodetic = position_at_location(next);
 
         result->iterations = iteration;
+        result->lastMovement = movement;
+        result->previousMovement = previous_movement;
 
         LOG_STATUS("Iteration %lu: intercept %u most central, median %.3f nm, 75%% %.3f nm; %lu of %lu averaged, "
                    "moved %.6f nm (%.3f m), latitude %.6f geodetic, longitude %.6f", (unsigned long) iteration,
@@ -1038,7 +1048,7 @@ static bool wrap_calculate_fix(const double shapeRatioThreshold, fix_result_t *r
         return false;
     }
 
-    compute_all_intercepts();
+    compute_all_intercepts(result);
     result->interceptCount = interceptCount;
 
     if (interceptCount == 0) {

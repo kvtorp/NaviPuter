@@ -564,6 +564,24 @@ static void test_watch(self_test_t *test) {
     }
 }
 
+// No fix, and why: one sight; the same star twice, a minute apart, too close together to cut
+static void test_no_fix(self_test_t *test) {
+    const watch_scenario_t right = { "No fix", 23, 18, 0, false, 0, false };
+    fix_result_t result;
+
+    const bool one = clear_working_files() && add_watch_sight("Capella", 12, right, 0) &&
+                     calculate_fix(DEFAULT_SHAPE_RATIO_THRESHOLD, 0, 0, &result);
+    check_true(test, "No fix: one sight, no fix", one && result.outcome == fix_result_t::NO_FIX &&
+                                                       result.sightCount == 1);
+
+    const bool two = clear_working_files() && add_watch_sight("Capella", 12, right, 0) &&
+                     add_watch_sight("Capella", 13, right, 0) &&
+                     calculate_fix(DEFAULT_SHAPE_RATIO_THRESHOLD, 0, 0, &result);
+    check_true(test, "No fix: the same star a minute apart, the pair counted as too close",
+               two && result.outcome == fix_result_t::NO_FIX && result.pairsTooClose == 1 &&
+               result.pairsTouching == 0 && result.pairsCuttingBadly == 0);
+}
+
 void test_fixes(self_test_t *test) {
     const bool switched = use_self_test_files(true);
 
@@ -575,6 +593,7 @@ void test_fixes(self_test_t *test) {
     wrap_test_fixes(test);
     test_entered_fixes(test);
     test_watch(test);
+    test_no_fix(test);
 
     use_self_test_files(false);
 }

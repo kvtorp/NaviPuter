@@ -18,10 +18,18 @@ void CalculateIntercepts::enter() {
     }
 
     moonToShow = result.shape == fix_result_t::MOON_OFF;
+    divergenceToShow = result.outcome == fix_result_t::DIVERGED;
     screen.message.show(this, resultMessage, result.position);
 }
 
 void CalculateIntercepts::resume() {
+    if (divergenceToShow) {
+        divergenceToShow = false;
+        describe_divergence(resultMessage, sizeof(resultMessage));
+        screen.message.show(this, resultMessage);
+        return;
+    }
+
     if (moonToShow) {
         moonToShow = false;
         describe_moon(result, resultMessage, sizeof(resultMessage));
@@ -64,8 +72,7 @@ void CalculateIntercepts::wrapCalculate() {
     }
 
     if (result.outcome == fix_result_t::NO_FIX) {
-        snprintf(resultMessage, sizeof(resultMessage), "%lu sights\nNo intercepts\nNo fix",
-                 (unsigned long) result.sightCount);
+        describe_no_fix(result, resultMessage, sizeof(resultMessage));
         return;
     }
 
@@ -80,7 +87,7 @@ void CalculateIntercepts::wrapCalculate() {
     const bool saved = places.recordFix(result.position, converged, result.fixTime);
 
     snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s%s%s",
-             converged ? "" : "\nFix calculated",
+             converged ? "" : "\nKept as FIX, calculated",
              saved ? "" : "\nFix NOT saved",
              result.logged ? "" : "\nResult NOT logged");
 }

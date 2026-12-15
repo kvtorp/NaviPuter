@@ -309,6 +309,15 @@ typedef struct fix_result_t {
     double runSpeed = 0;            // Knots
     double runDistance = 0;         // nm, from the earliest sight to the latest
     timepoint_t fixTime;            // Of the latest sight; set with two sights or more
+    // Why pairs gave no intercepts, for a NO_FIX to say: the bodies under 20 degrees apart, circles that only touch
+    // (intercepts under 1000 nm apart), lines of position cutting under 20 degrees. Not in the result log
+    uint32_t pairsTooClose = 0;
+    uint32_t pairsTouching = 0;
+    uint32_t pairsCuttingBadly = 0;
+    // nm, how far the estimate moved in the last iteration and the one before: of a DIVERGED, the growth that stopped
+    // it. Not in the result log
+    double lastMovement = 0;
+    double previousMovement = 0;
 } fix_result_t;
 
 

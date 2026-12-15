@@ -670,6 +670,12 @@ private:
  */
 void describe_fix(const fix_result_t &fix, char *text, size_t size);
 
+// Of a fix not converging (DIVERGED): what it means, and what to do
+void describe_divergence(char *text, size_t size);
+
+// Of no fix (NO_FIX): too few sights, or why no pair of them cut, and what to do
+void describe_no_fix(const fix_result_t &fix, char *text, size_t size);
+
 // The warning of a fix with the Moon off the stars (MOON_OFF)
 void describe_moon(const fix_result_t &fix, char *text, size_t size);
 
@@ -693,9 +699,10 @@ protected:
 
 private:
     fix_result_t result;
-    char resultMessage[128] = {};
+    char resultMessage[MESSAGE_LENGTH] = {};
     bool fixFound = false;    // The calculation gave a position, kept as FIX
     bool moonToShow = false;  // The warning of the Moon is still to be shown
+    bool divergenceToShow = false;  // What not converging means is still to be shown
 
     // Runs the calculation; leaves the outcome in resultMessage and fixFound
     void wrapCalculate();
