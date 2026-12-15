@@ -40,7 +40,6 @@ bool SkyList::notifyCharacter(const char c) {
             first = first + SKY_WINDOW < count ? first + SKY_WINDOW : first;
             break;
         default:
-            leave();
             return false;
     }
 

@@ -76,28 +76,44 @@ void Page::notifyEnter() {
 // ************** View
 
 bool View::notifyCharacter(const char c) {
-    notifyAnyKey();
+    (void) c;
     return false;
 }
 
 void View::notifyEsc() {
-    notifyAnyKey();
+    leaveView();
 }
 
 void View::notifyTab() {
-    notifyAnyKey();
 }
 
 void View::notifyDel() {
-    notifyAnyKey();
 }
 
 void View::notifyEnter() {
-    notifyAnyKey();
 }
 
-void View::notifyAnyKey() {
+void View::leaveView() {
     leave();
+}
+
+
+bool Message::notifyCharacter(const char c) {
+    (void) c;
+    leaveView();
+    return false;
+}
+
+void Message::notifyTab() {
+    leaveView();
+}
+
+void Message::notifyDel() {
+    leaveView();
+}
+
+void Message::notifyEnter() {
+    leaveView();
 }
 
 

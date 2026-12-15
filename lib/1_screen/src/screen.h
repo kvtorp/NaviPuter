@@ -60,7 +60,10 @@ protected:
 };
 
 
-// Shows something until a key is pressed: any key leaves, unless overridden
+/*
+ * Shows something until Esc: only the keys a view lists act, and the others do nothing (info/ui-consistency.md, R6),
+ * so that a key pressed by mistake does not throw the view away
+ */
 class View : public Page {
 public:
     explicit View(const char *n) : Page(n) { }
@@ -76,8 +79,8 @@ public:
     void notifyEnter() override;
 
 protected:
-    // Every key not overridden on its own: leaves
-    virtual void notifyAnyKey();
+    // Esc: leaves, and whatever the view must undo first, such as the full screen's layout
+    virtual void leaveView();
 };
 
 
@@ -120,10 +123,18 @@ private:
 // The longest message: six lines of 20 characters, and some to spare
 constexpr size_t MESSAGE_LENGTH = 192;
 
-// A message, until a key is pressed. The text is copied, so it may come from a temporary
+// A message, until a key is pressed: any key acknowledges it. The text is copied, so it may come from a temporary
 class Message : public View {
 public:
     Message() : View("Message") { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyTab() override;
+
+    void notifyDel() override;
+
+    void notifyEnter() override;
 
     void show(Page *returnTo, const char *message);
 

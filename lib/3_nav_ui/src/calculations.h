@@ -60,7 +60,7 @@ private:
 };
 
 
-// 0 passes by starboard, 1 by port; into the offset the wizard holds
+// 1 passes by port, 0 by starboard, at the keyboard's left and right ends; into the offset the wizard holds
 class OffsetDirectionWizard : public Page {
 public:
     explicit OffsetDirectionWizard(course_offset_t *offset) : Page("Offset Course"), offset(offset) { }

@@ -291,7 +291,6 @@ bool ShowPlan::notifyCharacter(const char c) {
             first = first + window < count ? first + window : first;
             break;
         default:
-            leave();
             return false;
     }
 

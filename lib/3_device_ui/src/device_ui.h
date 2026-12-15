@@ -155,8 +155,8 @@ protected:
 };
 
 /*
- * Where the log goes: 1 Serial, 2 SD (a file on the card, appended to), 3 None. Chosen and kept at once; any other
- * key leaves. SD without a card logs to the default instead: Serial in a debug build, nowhere in a release
+ * Where the log goes: 1 Serial, 2 SD (a file on the card, appended to), 3 None. Chosen and kept at once; other keys
+ * do nothing, Esc leaves. SD without a card logs to the default instead: Serial in a debug build, nowhere in a release
  */
 class LoggingChoice : public View {
 public:

@@ -133,8 +133,8 @@ void OffsetDistanceWizard::done() {
 void OffsetDirectionWizard::enter() {
     screen.clearScreen();
     screen.println("Choose side");
-    screen.println("0: Pass by Starboard");
     screen.println("1: Pass by Port");
+    screen.println("0: Pass by Starboard");
     screen.update();
 }
 

@@ -239,9 +239,9 @@ void LoggingChoice::draw() {
 
     screen.clearScreen();
     screen.printf("Logging: %s\n", log_destination_name(current));
-    screen.println("1 Serial");
-    screen.println("2 SD, appended");
-    screen.print("3 None");
+    screen.println("1: Serial");
+    screen.println("2: SD, appended");
+    screen.print("3: None");
 
     // The card chosen, and not there
     if (chosen != current) {
@@ -259,7 +259,6 @@ bool LoggingChoice::notifyCharacter(const char c) {
     const bool chosen = c >= '1' && c < '1' + LOG_DESTINATIONS;
 
     if (!chosen) {
-        leave();
         return false;
     }
 

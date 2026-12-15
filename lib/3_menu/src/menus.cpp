@@ -15,7 +15,18 @@ void Welcome::enter() {
     screen.updateFullScreen();
 }
 
-void Welcome::notifyAnyKey() {
+// Any key starts, as it is no view to read but the way in
+bool Welcome::notifyCharacter(const char c) {
+    (void) c;
+    leaveView();
+    return false;
+}
+
+void Welcome::notifyEnter() {
+    leaveView();
+}
+
+void Welcome::leaveView() {
     screen.restoreLayout();
     mainMenu->open(this);
 }

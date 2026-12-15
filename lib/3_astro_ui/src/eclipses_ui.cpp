@@ -55,7 +55,6 @@ bool EclipseList::notifyCharacter(const char c) {
             stepOn();
             break;
         default:
-            leave();
             return false;
     }
 
@@ -205,7 +204,7 @@ void EclipseView::enter() {
     LOG_STATUS("Eclipse shown, east to west, X the moon eclipsed: |%.4s(Jupiter)%.4s|", map, map + ECLIPSE_MAP_SIDE);
 }
 
-void EclipseView::notifyAnyKey() {
+void EclipseView::leaveView() {
     screen.restoreLayout();
     leave();
 }

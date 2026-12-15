@@ -84,8 +84,8 @@ private:
  * line: its states in colours, night to day, the Sun's and the Moon's risings, passages and settings drawn over it. A
  * mark under the line at one event, or at a twilight's beginning; its name and time, UTC, under it. , and / move the
  * mark, on into the day before or after past the ends; ; and . go a day back and on. 1 plans the sights at the mark's
- * time, at the origin; Enter or 0 shows its details, if it has any: a rising's or setting's azimuth, a passage's
- * sextant altitude, the Moon's phase. Esc leaves. On the details, Esc, Enter or 0 go back to the line, 1 plans. Other
+ * time, at the origin; Enter or 2 shows its details, if it has any: a rising's or setting's azimuth, a passage's
+ * sextant altitude, the Moon's phase. Esc leaves. On the details, Esc, Enter or 2 go back to the line, 1 plans. Other
  * keys do nothing
  */
 class DayAlmanacView : public View {
@@ -423,7 +423,7 @@ public:
 protected:
     void enter() override;
 
-    void notifyAnyKey() override;
+    void leaveView() override;
 };
 
 
@@ -432,7 +432,7 @@ constexpr uint8_t ECLIPSE_LINES = SCREEN_LINES - 1;
 
 /*
  * Ortho > Time > Jupiter's moons: the eclipses from the device's time on, the one to come marked. The arrow keys move
- * the mark, on to later ones and back to earlier; Enter shows the one marked; any other key leaves
+ * the mark, on to later ones and back to earlier; Enter shows the one marked; other keys nothing, Esc leaves
  */
 class EclipseList : public View {
 public:
@@ -469,14 +469,14 @@ private:
  * planets filled squares; those in the plan green. N, E, S and W inside the rings. Each body is drawn as it is
  * placed. Then one body is marked, outlined in blue, its name written upright at the right, a long one running off
  * the bottom: the arrow keys move the mark through the bodies by azimuth, ; and , back and . and / on, around at the
- * ends. Enter puts the marked body in the plan, or takes it out. Any other key goes back to the menu.
+ * ends. Enter puts the marked body in the plan, or takes it out. Other keys do nothing; Esc leaves.
  *
  * Executing (Plan > Execute, as the navigator chose in Settings): the bodies of the plan blue, observed green,
  * skipped red; the mark white, and stepping through the planned bodies alone, in the plan's order. Enter takes a
  * sight of the marked body: the limb for the Sun and the Moon, the time and the altitude, its place in the plan and
  * its planned altitude and azimuth above; X there, or here, skips it. Back here the mark moves on to the next body
  * neither observed nor skipped. A planned body below the horizon is skipped. When every one is observed or skipped,
- * the planisphere leaves done(), for Calculate; any other key leaves without
+ * the planisphere leaves done(), for Calculate; Esc leaves without
  */
 class SkyPlanisphere : public View {
 public:
@@ -486,10 +486,6 @@ public:
     bool notifyCharacter(char c) override;
 
     void notifyEnter() override;
-
-    void notifyTab() override;
-
-    void notifyDel() override;
 
     /*
      * A sunset's or sunrise's sky, from the Twilight Sky: the situation given, under the heading, the plan neither read
@@ -511,7 +507,7 @@ protected:
     void enter() override;
 
     // Back to the usual layout, and leaves
-    void notifyAnyKey() override;
+    void leaveView() override;
 
 private:
     const bool executing;
@@ -710,7 +706,7 @@ private:
 // The plot fills the whole display, with N at the top. The arrow keys step through the observations of the result:
 // the selected one's number shows in the lower left corner, and its intercepts in blue. Points off the screen are
 // arrowheads at the edge. Enter opens the selected observation, from which back and exclude return to the plot, or
-// with none selected shows the result as text. Any other key goes back to the menu.
+// with none selected shows the result as text. Other keys do nothing; Esc goes back to the menu.
 class PlotResult : public View {
 public:
     PlotResult() : View("Plot") { }
@@ -725,7 +721,7 @@ protected:
     void enter() override;
 
     // Back to the usual layout, and leaves
-    void notifyAnyKey() override;
+    void leaveView() override;
 
 private:
     static constexpr int32_t NO_OBSERVATION = -1;
@@ -861,7 +857,7 @@ protected:
 };
 
 
-// How Plan > Execute shows the plan: 1 the list, 2 the planisphere; kept at once. Any other key leaves
+// How Plan > Execute shows the plan: 1 the list, 2 the planisphere; kept at once. Other keys nothing, Esc leaves
 class PlanViewChoice : public View {
 public:
     PlanViewChoice() : View("Execute as") { }

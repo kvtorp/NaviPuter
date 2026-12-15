@@ -5,7 +5,7 @@
 
 /*
  * The health screen: what the system store holds of the device, of each medium and of every copy of the data files,
- * the navigator's, in pages of six lines. ; and . turn the pages, as in the lists; any other key leaves
+ * the navigator's, in pages of six lines. ; and . turn the pages, as in the lists; Esc leaves
  */
 
 static constexpr uint8_t COPY_PAGES_FIRST = 4;
@@ -258,7 +258,6 @@ bool HealthScreen::notifyCharacter(const char c) {
             page = page + 1 < HEALTH_PAGES ? page + 1 : page;
             break;
         default:
-            leave();
             return false;
     }
 

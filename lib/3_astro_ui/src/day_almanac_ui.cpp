@@ -148,7 +148,7 @@ bool DayAlmanacView::notifyCharacter(const char c) {
     }
 
     if (showingDetails) {
-        if (c == '0') {
+        if (c == '2') {
             showingDetails = false;
             draw();
         }
@@ -185,7 +185,7 @@ bool DayAlmanacView::notifyCharacter(const char c) {
             stepDay(1, 0);
             markAt(day.start + timeOfDay);
             break;
-        case '0':
+        case '2':
             showDetails();
             return false;
         default:
@@ -411,7 +411,7 @@ void DayAlmanacView::draw() {
     label[length > LINE_CHARACTERS ? length - 4 : length] = 0;
     screen.canvas->setCursor(0, LABEL_TOP);
     screen.print(label);
-    screen.printBottomCorners("1: Planning", has_details(marked) ? "0: Details" : "");
+    screen.printBottomCorners("1: Planning", has_details(marked) ? "2: Details" : "");
     screen.update();
 }
 

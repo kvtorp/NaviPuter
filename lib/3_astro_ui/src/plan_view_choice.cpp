@@ -13,8 +13,8 @@ void PlanViewChoice::enter() {
 void PlanViewChoice::draw() {
     screen.clearScreen();
     screen.printf("Execute as %s\n", plan_view_name(Persistence.getPlanView()));
-    screen.println("1 List");
-    screen.println("2 Planisphere");
+    screen.println("1: List");
+    screen.println("2: Planisphere");
     screen.println();
     screen.println("The list where the");
     screen.print("plan has no time");
@@ -25,7 +25,6 @@ bool PlanViewChoice::notifyCharacter(const char c) {
     const bool chosen = c >= '1' && c < '1' + PLAN_VIEWS;
 
     if (!chosen) {
-        leave();
         return false;
     }
 

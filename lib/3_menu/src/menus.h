@@ -14,7 +14,11 @@ public:
 protected:
     void enter() override;
 
-    void notifyAnyKey() override;
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+    void leaveView() override;
 
 private:
     Page *const mainMenu;

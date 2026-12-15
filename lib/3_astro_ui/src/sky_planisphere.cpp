@@ -330,7 +330,7 @@ void SkyPlanisphere::startExecuting() {
     if (entryCount == 0 || !markNextPlanned(1, true)) {
         finished = true;
         LOG_STATUS("Planisphere: no planned body to observe");
-        notifyAnyKey();
+        leaveView();
         return;
     }
 
@@ -360,7 +360,7 @@ void SkyPlanisphere::handled(const bool taken) {
     if (!markNextPlanned(1, true)) {
         finished = true;
         LOG_STATUS("Planisphere: every planned body observed or skipped");
-        notifyAnyKey();
+        leaveView();
         return;
     }
 
@@ -549,8 +549,8 @@ void SkyPlanisphere::draw() {
     screen.updateFullScreen();
 }
 
-// The arrow keys, unshifted: ; up and , left back, . down and / right on, around at the ends. Other keys leave; a
-// sunset's or sunrise's sky takes a digit for the next, and ignores the rest
+// The arrow keys, unshifted: ; up and , left back, . down and / right on, around at the ends; a sunset's or
+// sunrise's sky takes a digit for the next. Other keys do nothing
 bool SkyPlanisphere::notifyCharacter(const char c) {
     const int32_t step = c == ';' || c == ',' ? -1 : c == '.' || c == '/' ? 1 : 0;
 
@@ -571,16 +571,11 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
     // A sunset's or sunrise's sky: a digit leaves for that latitude's; other keys nothing
     if (given && c >= '1' && c <= '9') {
         choice = (uint8_t) (c - '0');
-        notifyAnyKey();
-        return false;
-    }
-
-    if (step == 0 && given) {
+        leaveView();
         return false;
     }
 
     if (step == 0) {
-        notifyAnyKey();
         return false;
     }
 
@@ -638,19 +633,7 @@ void SkyPlanisphere::notifyEnter() {
     draw();
 }
 
-void SkyPlanisphere::notifyTab() {
-    if (!given) {
-        notifyAnyKey();
-    }
-}
-
-void SkyPlanisphere::notifyDel() {
-    if (!given) {
-        notifyAnyKey();
-    }
-}
-
-void SkyPlanisphere::notifyAnyKey() {
+void SkyPlanisphere::leaveView() {
     screen.restoreLayout();
     leave();
 }

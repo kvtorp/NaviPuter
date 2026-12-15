@@ -70,7 +70,6 @@ bool PlotResult::notifyCharacter(const char c) {
             step(1);
             break;
         default:
-            notifyAnyKey();
             break;
     }
 
@@ -87,7 +86,7 @@ void PlotResult::step(const int32_t direction) {
     draw();
 }
 
-// The result as text, with its position; from there any key shows the run, and from that back to the menu
+// The result as text, with its position, a message; from there any key shows the run, and from that the menu
 void PlotResult::showText() {
     describe_fix(result.fix, text, sizeof(text));
     fixShown = true;
@@ -164,7 +163,7 @@ const char *PlotResult::wrapOpenSelected() {
     return nullptr;
 }
 
-void PlotResult::notifyAnyKey() {
+void PlotResult::leaveView() {
     screen.restoreLayout();
     leave();
 }
