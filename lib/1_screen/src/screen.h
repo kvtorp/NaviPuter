@@ -571,7 +571,14 @@ private:
 };
 
 
-// A number, typed on the wizard's own page; done() stores it, and shows the outcome or leaves
+/*
+ * A number, typed on the wizard's own page, as every typed input takes it (info/ui-consistency.md, R3): the question
+ * says the unit, and the value now is shown where there is one. Enter on an empty prompt takes the value shown, and
+ * does nothing where none is. A value on a circle is normalised, 405 degrees being 45; where that changed what was
+ * typed, the normalised value is shown instead of taken, and an empty Enter takes it. A value with ends is checked
+ * against them: one outside, or not a number, clears the prompt, and the question says why. done() stores input, and
+ * says what it stored or leaves
+ */
 class ScalarWizard : public WizardBase {
 public:
     bool takesTyping() const override { return true; }
@@ -585,12 +592,37 @@ public:
 protected:
     void enter() override;
 
-    // The question, on the cleared canvas
+    // The question and its unit, on the cleared canvas
     virtual void printQuestion() = 0;
+
+    // The value now, shown and taken by Enter on an empty prompt; false where there is none
+    virtual bool current(double *value) const;
+
+    // The circle the value goes around, such as 360 for a course; 0 for a value with ends
+    virtual double circle() const { return 0; }
+
+    // The ends of a value that has them
+    virtual double lowest() const { return 0; }
+    virtual double highest() const { return INFINITY; }
+
+    // The value as shown, with its unit
+    virtual void formatValue(char *text, size_t size, double value) const;
 
     virtual void done() = 0;
 
     double input = 0;
+
+private:
+    // A normalised value shown, for Enter to take
+    bool proposed = false;
+    double proposal = 0;
+    char proposalTyped[INPUT_MAX_LENGTH + 1] = {};
+
+    // What was wrong with the last entry, shown with the question; nullptr when nothing was
+    char problem[32] = {};
+
+    void draw();
+    void take(double value);
 };
 
 

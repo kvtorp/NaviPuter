@@ -51,6 +51,8 @@ public:
 protected:
     void printQuestion() override;
 
+    void formatValue(char *text, size_t size, double value) const override;
+
     void done() override;
 
 private:

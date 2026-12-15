@@ -113,8 +113,12 @@ void CourseOffsetCalculation::enter() {
 
 
 void OffsetDistanceWizard::printQuestion() {
-    screen.println("Enter Distance to");
-    screen.println("pass Destination by");
+    screen.println("Distance to pass");
+    screen.println("Destination by, nm");
+}
+
+void OffsetDistanceWizard::formatValue(char *text, const size_t size, const double value) const {
+    snprintf(text, size, "%.1f nm", value);
 }
 
 

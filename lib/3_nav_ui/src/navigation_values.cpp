@@ -23,56 +23,99 @@ void DestinationPointWizard::done() {
 }
 
 
-void CourseWizard::printQuestion() {
-    screen.println("Enter Course");
+// The value now: a course, distance, speed or duration that is set, provided or calculated
+static bool set_value(const scalar_p &scalar, double *value) {
+    *value = scalar.value;
+    return scalar.provenance != NOT_SET;
+}
+
+// Saves the value set, and says what it is
+static void show_set(Page *parent, const char *what, const char *text) {
+    char message[MESSAGE_LENGTH];
+    const bool saved = save_persistence();
+    snprintf(message, sizeof(message), "%s set\n%s%s", what, text, saved ? "" : "\nnot saved");
+    screen.message.show(parent, message);
 }
 
 
-void CourseWizard::done() {
-    Persistence.setCourse(input, PROVIDED);
-    save_persistence();
+void CourseWizard::printQuestion() {
+    screen.println("Course, degrees");
+}
 
-    leave();
+bool CourseWizard::current(double *value) const {
+    return set_value(Persistence.getCourse(), value);
+}
+
+void CourseWizard::formatValue(char *text, const size_t size, const double value) const {
+    snprintf(text, size, "%05.1f°", value);
+}
+
+void CourseWizard::done() {
+    char text[24];
+    Persistence.setCourse(input, PROVIDED);
+    formatValue(text, sizeof(text), input);
+    show_set(parent, "Course", text);
 }
 
 
 void DistanceWizard::printQuestion() {
-    screen.println("Enter Distance");
+    screen.println("Distance, nm");
 }
 
+bool DistanceWizard::current(double *value) const {
+    return set_value(Persistence.getDistance(), value);
+}
+
+void DistanceWizard::formatValue(char *text, const size_t size, const double value) const {
+    snprintf(text, size, "%.1f nm", value);
+}
 
 void DistanceWizard::done() {
+    char text[24];
     Persistence.setDistance(input, PROVIDED);
-    save_persistence();
-
-    leave();
+    formatValue(text, sizeof(text), input);
+    show_set(parent, "Distance", text);
 }
 
 
 void SpeedWizard::printQuestion() {
-    screen.println("Enter Speed, knots");
+    screen.println("Speed, knots");
 }
 
+bool SpeedWizard::current(double *value) const {
+    return set_value(Persistence.getSpeed(), value);
+}
+
+void SpeedWizard::formatValue(char *text, const size_t size, const double value) const {
+    snprintf(text, size, "%.1f kn", value);
+}
 
 void SpeedWizard::done() {
+    char text[24];
     Persistence.setSpeed(input, PROVIDED);
-    save_persistence();
-
-    leave();
+    formatValue(text, sizeof(text), input);
+    show_set(parent, "Speed", text);
 }
 
 
 void DurationWizard::printQuestion() {
-    screen.println("Enter Duration");
-    screen.println("hours, such as 2.5");
+    screen.println("Duration, hours");
+    screen.println("such as 2.5");
 }
 
+bool DurationWizard::current(double *value) const {
+    return set_value(Persistence.getDuration(), value);
+}
+
+void DurationWizard::formatValue(char *text, const size_t size, const double value) const {
+    snprintf(text, size, "%.2f h", value);
+}
 
 void DurationWizard::done() {
+    char text[24];
     Persistence.setDuration(input, PROVIDED);
-    save_persistence();
-
-    leave();
+    formatValue(text, sizeof(text), input);
+    show_set(parent, "Duration", text);
 }
 
 

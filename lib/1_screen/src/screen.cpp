@@ -908,18 +908,112 @@ void PointWizard::resume() {
 
 
 void ScalarWizard::enter() {
+    proposed = false;
+    problem[0] = 0;
+    draw();
+}
+
+void ScalarWizard::draw() {
+    char text[24];
+    double now = 0;
+
     screen.clearScreen();
     printQuestion();
+
+    if (current(&now)) {
+        formatValue(text, sizeof(text), now);
+        screen.printf("Now %s\n", text);
+    }
+
+    if (problem[0] != 0) {
+        screen.println(problem);
+    }
+
+    if (proposed) {
+        formatValue(text, sizeof(text), proposal);
+        screen.printf("%s is %s\n", proposalTyped, text);
+        screen.println("Enter: take it");
+    }
+
     screen.update();
 }
 
+bool ScalarWizard::current(double *value) const {
+    (void) value;
+    return false;
+}
+
+void ScalarWizard::formatValue(char *text, const size_t size, const double value) const {
+    snprintf(text, size, "%.1f", value);
+}
+
+// A value on a circle may be typed negative, as 45 degrees to port of north
 bool ScalarWizard::notifyCharacter(const char c) {
-    return (c >= '0' && c <= '9') || c == '.';
+    return (c >= '0' && c <= '9') || c == '.' || (c == '-' && circle() > 0 && keys.text()[0] == 0);
 }
 
 void ScalarWizard::notifyEnter() {
-    input = parse_number(keys.text());
+    char typed[INPUT_MAX_LENGTH + 1] = {};
+    strncpy(typed, keys.text(), INPUT_MAX_LENGTH);
     keys.clearPrompt();
 
+    double value = 0;
+
+    // An empty prompt: the value shown, the normalised one before the one now; none shown, nothing
+    if (typed[0] == 0) {
+        if (proposed) {
+            take(proposal);
+            return;
+        }
+
+        const bool shown = current(&value);
+
+        if (shown) {
+            take(value);
+        }
+
+        return;
+    }
+
+    char *end = nullptr;
+    value = strtod(typed, &end);
+    proposed = false;
+
+    if (end == typed || *end != 0) {
+        strncpy(problem, "Not a number", sizeof(problem) - 1);
+        draw();
+        return;
+    }
+
+    const double turn = circle();
+    const double normalised = turn > 0 ? fmod(fmod(value, turn) + turn, turn) : value;
+
+    if (turn == 0 && (normalised < lowest() || normalised > highest())) {
+        char low[24];
+        char high[24];
+        formatValue(low, sizeof(low), lowest());
+        formatValue(high, sizeof(high), highest());
+        snprintf(problem, sizeof(problem), isinf(highest()) ? "Not below %s" : "From %s to %s", low, high);
+        draw();
+        return;
+    }
+
+    // Normalising changed it: shown, for Enter to take
+    if (fabs(normalised - value) > 1e-9) {
+        problem[0] = 0;
+        proposed = true;
+        proposal = normalised;
+        strncpy(proposalTyped, typed, INPUT_MAX_LENGTH);
+        draw();
+        return;
+    }
+
+    take(value);
+}
+
+void ScalarWizard::take(const double value) {
+    proposed = false;
+    problem[0] = 0;
+    input = value;
     done();
 }

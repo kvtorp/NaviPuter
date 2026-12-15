@@ -836,6 +836,13 @@ public:
 protected:
     void printQuestion() override;
 
+    bool current(double *value) const override;
+
+    double lowest() const override { return 0; }
+    double highest() const override { return 20000; }
+
+    void formatValue(char *text, size_t size, double value) const override;
+
     void done() override;
 };
 
@@ -862,6 +869,13 @@ public:
 
 protected:
     void printQuestion() override;
+
+    bool current(double *value) const override;
+
+    double lowest() const override { return 1; }
+    double highest() const override { return 10; }
+
+    void formatValue(char *text, size_t size, double value) const override;
 
     void done() override;
 };

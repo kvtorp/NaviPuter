@@ -34,6 +34,12 @@ public:
 protected:
     void printQuestion() override;
 
+    bool current(double *value) const override;
+
+    double circle() const override { return 360; }
+
+    void formatValue(char *text, size_t size, double value) const override;
+
     void done() override;
 };
 
@@ -44,6 +50,10 @@ public:
 
 protected:
     void printQuestion() override;
+
+    bool current(double *value) const override;
+
+    void formatValue(char *text, size_t size, double value) const override;
 
     void done() override;
 };
@@ -57,6 +67,10 @@ public:
 protected:
     void printQuestion() override;
 
+    bool current(double *value) const override;
+
+    void formatValue(char *text, size_t size, double value) const override;
+
     void done() override;
 };
 
@@ -68,6 +82,10 @@ public:
 
 protected:
     void printQuestion() override;
+
+    bool current(double *value) const override;
+
+    void formatValue(char *text, size_t size, double value) const override;
 
     void done() override;
 };
