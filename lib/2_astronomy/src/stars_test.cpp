@@ -897,6 +897,23 @@ void test_misplaced_records(self_test_t *test) {
     wrap_test_misplaced_records(test, source);
 }
 
+// A record's position, in 64 bits: the last records a file position reaches are found, the next refused, and an index
+// whose product with the length wraps 32 bits is refused rather than taken for a small position
+void test_record_positions(self_test_t *test) {
+    typedef FileRecord<PlanetsRecord::bufferLength, PlanetsHeader::bufferLength> planet_line_t;
+    const uint64_t reach = ((uint64_t) 1 << (8 * sizeof(off_t) - 1)) - 1;
+    const uint64_t last = (reach - PlanetsHeader::bufferLength) / PlanetsRecord::bufferLength - 1;
+    off_t position = 0;
+
+    check_true(test, "record positions: the first record at the header's end",
+               planet_line_t::positionAt(0, &position) && position == (off_t) PlanetsHeader::bufferLength);
+    check_true(test, "record positions: the last record a file position reaches found",
+               planet_line_t::positionAt((uint32_t) last, &position));
+    check_true(test, "record positions: the next refused", !planet_line_t::positionAt((uint32_t) last + 1, &position));
+    check_true(test, "record positions: an index that wraps 32 bits refused",
+               !planet_line_t::positionAt(UINT32_MAX, &position));
+}
+
 
 // ************** File repair
 

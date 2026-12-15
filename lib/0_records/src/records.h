@@ -349,7 +349,7 @@ public:
         readAtFrom(fileDescriptor, index);
 
         // The other medium's copy, if it holds the record: a new file holds nothing in either
-        if (state == RecordState::Synced || !mirrorHolds(headerLength + index * bufferLength)) {
+        if (state == RecordState::Synced || !mirrorHolds(index)) {
             return;
         }
 
@@ -368,7 +368,16 @@ public:
 
 protected:
     void readAtFrom(const int fd, const uint32_t index) {
-        size_t position = headerLength + index * bufferLength;
+        off_t position = 0;
+
+        if (!positionAt(index, &position)) {
+            LOG_ERROR("ER0146", "Record %lu is past the reach of a file position", (unsigned long) index);
+            state = RecordState::Corrupt;
+            return;
+        }
+
+        // Compared, not tested for -1: a failed seek leaves the position where it was, and the next record there
+        // would pass its checksum at the wrong index
         const off_t foundPosition = lseek(fd, position, SEEK_SET);
 
         if (foundPosition != position) {
@@ -597,10 +606,28 @@ protected:
         state = ( state == RecordState::New ? RecordState::New : RecordState::Updated );
     }
 
-    off_t getFilePosition() const {
-        const size_t position = getIndex() * bufferLength + headerLength;
+public:
+    /*
+     * The byte position of the record at index, computed in 64 bits so that index * bufferLength cannot wrap. False if
+     * the record would end past what a file position reaches: off_t, signed 32 bits on the device, short of FAT's 4 GB
+     */
+    static bool positionAt(const uint32_t index, off_t *position) {
+        const uint64_t at = (uint64_t) headerLength + (uint64_t) index * bufferLength;
+        const uint64_t reach = ((uint64_t) 1 << (8 * sizeof(off_t) - 1)) - 1;
 
-        return position;
+        if (at + bufferLength > reach) {
+            return false;
+        }
+
+        *position = (off_t) at;
+        return true;
+    }
+
+
+protected:
+    // The position of this record, where its fields put it: as positionAt
+    bool filePosition(off_t *position) const {
+        return positionAt(getIndex(), position);
     }
 
     virtual uint32_t getIndex() const = 0;
@@ -628,9 +655,17 @@ protected:
         buffer[bufferLength - 2] = checksum.checkA;
         buffer[bufferLength - 1] = checksum.checkB;
 
-        const off_t foundPosition = lseek(fileDescriptor, getFilePosition(), SEEK_SET);
+        off_t position = 0;
 
-        if (foundPosition != getFilePosition()) {
+        if (!filePosition(&position)) {
+            LOG_ERROR("ER0147", "Record %lu is past the reach of a file position, not saved",
+                      (unsigned long) getIndex());
+            return;
+        }
+
+        const off_t foundPosition = lseek(fileDescriptor, position, SEEK_SET);
+
+        if (foundPosition != position) {
             LOG_ERROR("ER0119", "File seek error");
             return;
         }
@@ -662,9 +697,12 @@ protected:
         state = RecordState::Synced;
     }
 
-    // Whether there is a mirror, holding the bytes of a record at position
-    bool mirrorHolds(const size_t position) const {
-        return mirrorDescriptor >= 0 && lseek(mirrorDescriptor, 0, SEEK_END) >= (off_t) (position + bufferLength);
+    // Whether there is a mirror, holding the bytes of the record at index
+    bool mirrorHolds(const uint32_t index) const {
+        off_t position = 0;
+
+        return mirrorDescriptor >= 0 && positionAt(index, &position) &&
+               lseek(mirrorDescriptor, 0, SEEK_END) >= position + (off_t) bufferLength;
     }
 
     void writeMirror(const bool flush) {
@@ -672,7 +710,8 @@ protected:
             return;
         }
 
-        const bool found = lseek(mirrorDescriptor, getFilePosition(), SEEK_SET) == getFilePosition();
+        off_t position = 0;
+        const bool found = filePosition(&position) && lseek(mirrorDescriptor, position, SEEK_SET) == position;
         const bool written = found && write(mirrorDescriptor, buffer, bufferLength) == (ssize_t) bufferLength;
         const bool synced = written && (!flush || fsync(mirrorDescriptor) == 0);
 
