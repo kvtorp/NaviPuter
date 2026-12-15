@@ -210,8 +210,22 @@ public:
     // What is being typed, at the bottom of the display
     void drawPrompt(const char *typed);
 
+    /*
+     * Night mode, for eyes adapted to the dark: everything shown in red, by its brightness, and the backlight dimmed.
+     * Done as the canvas goes to the display, so that every screen, image and antialiased glyph follows without
+     * colours of its own; the screens keep drawing in their day colours. Lays the display out again
+     */
+    void setNight(bool on);
+    bool isNight() const { return night; }
+
 private:
     void drawFrame();
+
+    bool night = false;
+    uint8_t dayBrightness = 0;
+
+    // Rows of the canvas from the top left, shown at x, y on the display: in red by their brightness, at night
+    void push(int32_t x, int32_t y, int32_t width, int32_t height);
 
     // The layout the display shows: with the prompt or without; none after the whole display was used, or at the start
     bool prompted = true;

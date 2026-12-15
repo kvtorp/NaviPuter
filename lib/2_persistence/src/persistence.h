@@ -73,6 +73,7 @@ public:
  * Shape ratio threshold 8 bytes, CEP75 / CEP50 above which a fix has a heavy tail
  * Logging destination 1 byte, log_destination_t
  * Plan view 1 byte, plan_view_t
+ * Night mode 1 byte, 1 for night (Screen::setNight)
  *
  * Checksum 2 bytes
  *
@@ -82,7 +83,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<71, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<72, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -219,6 +220,14 @@ public:
     }
     void setPlanView(const plan_view_t view) {
         updateByte(68, view);
+    }
+
+    // The screen in red for dark-adapted eyes; anything but 1 is day
+    bool getNight() const {
+        return getByte(69) == 1;
+    }
+    void setNight(const bool night) {
+        updateByte(69, night ? 1 : 0);
     }
 
 

@@ -21,6 +21,7 @@
 #include <system_store.h>
 #include <file_check.h>
 #include <device_ui.h>
+#include <device_ui.h>
 
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39
@@ -171,6 +172,8 @@ void setup() {
 
     LOG_STATUS("Starting init");
     setup_persistence();
+    // The screen as the navigator left it: red at night
+    apply_night_mode();
     // The log where the navigator chose, from here on; until here, the default
     apply_log_destination();
     log_start_reason();

@@ -172,6 +172,26 @@ private:
 };
 
 /*
+ * Day or night for the screen: 1 Day, 2 Night, red and dimmed for eyes adapted to the dark (Screen::setNight). Chosen
+ * and kept at once; other keys do nothing, Esc leaves. A plain place in the Device menu until the menu redesign
+ */
+class NightChoice : public View {
+public:
+    NightChoice() : View("Night mode") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    void draw();
+};
+
+// The screen as the navigator last chose it, day or night: at the start
+void apply_night_mode();
+
+/*
  * The years of the planets, and of the eclipses of Jupiter's moons, kept in the flash, the copy that survives losing the
  * card: shows the flash's span and the
  * card's, asks for the first year and the last, within the card's, checks that the flash has room for them, and after

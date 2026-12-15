@@ -23,6 +23,11 @@ static constexpr int32_t FRAME_TOP = PROMPT_TOP - 3;
 // Its colour: a subdued red, RGB 165, 45, 45 in RGB565
 static constexpr uint16_t FRAME_COLOUR = ((165 & 0xF8) << 8) | ((45 & 0xFC) << 3) | (45 >> 3);
 
+// Night mode: the backlight out of 255; by day it is as M5Unified starts it
+static constexpr uint8_t NIGHT_BRIGHTNESS = 24;
+// The text drawn on the display itself, the prompt: white by day, full red at night
+static constexpr uint16_t NIGHT_TEXT_COLOUR = 0xF800;
+
 static constexpr int32_t CANVAS_LEFT = 2;
 static constexpr int32_t CANVAS_TOP = 2;
 static constexpr int32_t CANVAS_WIDTH = DISPLAY_WIDTH - 2 * CANVAS_LEFT;
@@ -198,6 +203,7 @@ void Message::enter() {
 void Screen::init(M5Canvas *c) {
     M5Cardputer.Display.setRotation(1);
     M5Cardputer.Display.setTextSize(1);
+    dayBrightness = M5Cardputer.Display.getBrightness();
 
     /*
      * The font is antialiased: each pixel of a glyph is blended with the background. The background is given, black,
@@ -347,9 +353,7 @@ int32_t Screen::canvasHeight() const {
 // Only the canvas of the layout: the rest of the canvas is not used in it
 void Screen::update() {
     logShown();
-    M5Cardputer.Display.setClipRect(CANVAS_LEFT, CANVAS_TOP, CANVAS_WIDTH, canvasHeight());
-    canvas->pushSprite(CANVAS_LEFT, CANVAS_TOP);
-    M5Cardputer.Display.clearClipRect();
+    push(CANVAS_LEFT, CANVAS_TOP, CANVAS_WIDTH, canvasHeight());
 }
 
 void Screen::clearFullScreen() {
@@ -363,7 +367,57 @@ void Screen::clearFullScreen() {
 
 void Screen::updateFullScreen() {
     logShown();
-    canvas->pushSprite(0, 0);
+    push(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+}
+
+/*
+ * By day the canvas as it is. At night each pixel red, as bright as the pixel's luma (ITU-R BT.601 weights): white
+ * text full red, the colours of a chart told apart by their brightness. Row by row through a buffer, so that the
+ * canvas keeps its day colours: converting it in place would convert again what a page draws on top of it
+ */
+void Screen::push(const int32_t x, const int32_t y, const int32_t width, const int32_t height) {
+    if (!night) {
+        M5Cardputer.Display.setClipRect(x, y, width, height);
+        canvas->pushSprite(x, y);
+        M5Cardputer.Display.clearClipRect();
+        return;
+    }
+
+    // The canvas holds RGB565 with its bytes swapped, as the display takes it
+    const auto *pixels = (const uint16_t *) canvas->getBuffer();
+
+    if (pixels == nullptr) {
+        return;
+    }
+
+    static uint16_t row[DISPLAY_WIDTH];
+    M5Cardputer.Display.startWrite();
+
+    for (int32_t line = 0; line < height; line++) {
+        const uint16_t *from = pixels + line * DISPLAY_WIDTH;
+
+        for (int32_t column = 0; column < width; column++) {
+            const uint16_t swapped = from[column];
+            const uint16_t pixel = (uint16_t) ((swapped >> 8) | (swapped << 8));
+            const uint32_t red = ((pixel >> 11) & 0x1F) << 3;
+            const uint32_t green = ((pixel >> 5) & 0x3F) << 2;
+            const uint32_t blue = (pixel & 0x1F) << 3;
+            const uint32_t luma = (77 * red + 150 * green + 29 * blue) >> 8;
+            const uint16_t shown = (uint16_t) ((luma >> 3) << 11);
+            row[column] = (uint16_t) ((shown >> 8) | (shown << 8));
+        }
+
+        M5Cardputer.Display.pushImage(x, y + line, width, 1, (const lgfx::swap565_t *) row);
+    }
+
+    M5Cardputer.Display.endWrite();
+}
+
+void Screen::setNight(const bool on) {
+    night = on;
+    M5Cardputer.Display.setBrightness(night ? NIGHT_BRIGHTNESS : dayBrightness);
+    M5Cardputer.Display.setTextColor(night ? NIGHT_TEXT_COLOUR : TFT_WHITE, TFT_BLACK);
+    laidOut = false;
 }
 
 void Screen::restoreLayout() {

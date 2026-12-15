@@ -137,6 +137,8 @@ Page *getRootMenu() {
     maintenance->add(new LoggingChoice());
     maintenance->add(new FlashSpanWizard());
     maintenance->add(new CompactWaypoints());
+    // A plain place until the menu redesign
+    device->add(new NightChoice());
 
     return new Welcome(mainMenu);
 }
