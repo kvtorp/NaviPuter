@@ -1,37 +1,20 @@
 #include "stars_ui.h"
 
 
-void LimbInput::printQuestion() {
-    if (context[0] != '\0') {
-        screen.println(context);
-    }
+static const char *const LIMB_CHOICES[] = { "Lower", "Center", "Upper" };
+static const limb_t LIMBS[] = { LIMB_LOWER, LIMB_CENTER, LIMB_UPPER };
 
-    screen.println("Observed limb");
-    screen.println("1: Lower");
-    screen.println("2: Center");
-    screen.println("3: Upper");
+LimbInput::LimbInput() {
+    question = "Observed limb";
+    choices = LIMB_CHOICES;
+    count = 3;
 }
 
+// The limb is set before the choice leaves, for the wizard reads it as it resumes
 bool LimbInput::notifyCharacter(const char c) {
-    if (skipKey(c)) {
-        return false;
+    if (c >= '1' && c <= '3') {
+        limb = LIMBS[c - '1'];
     }
 
-    switch (c) {
-        case '1':
-            limb = LIMB_LOWER;
-            break;
-        case '2':
-            limb = LIMB_CENTER;
-            break;
-        case '3':
-            limb = LIMB_UPPER;
-            break;
-        default:
-            return false;
-    }
-
-    accept();
-
-    return false;
+    return ChoiceInput::notifyCharacter(c);
 }

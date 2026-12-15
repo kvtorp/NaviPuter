@@ -151,6 +151,40 @@ static void wrap_test_waypoints(self_test_t *test, WaypointFile &file) {
     const bool reopened = file.begin();
     check_true(test, "waypoints: opened again, the same count and the next number kept",
                reopened && file.count() == 2 && file.add(&a) && a.number == 6);
+
+    // A place: its own number at the top of the range, the sequence going on as if it were not there
+    waypoint_t origin = make_waypoint("ORIGIN", 39.5690, 2.6500);
+    waypoint_t after = make_waypoint("Cala Figuera", 39.3330, 3.1700);
+    const bool placeAdded = file.add(&origin, WAYPOINT_ORIGIN_NUMBER) && file.add(&after);
+    check_true(test, "waypoints: a place numbered as a place, the sequence going on past it",
+               placeAdded && origin.number == WAYPOINT_ORIGIN_NUMBER && is_place_number(origin.number) &&
+               after.number == 7 && !is_place_number(after.number));
+
+    // A merge from another device's file: its waypoints come, its places do not
+    if (!card_mounted()) {
+        return;
+    }
+
+    static constexpr working_path_t OTHER = { "/sd/navi/test/other_waypoints.bin",
+                                              "/sd/navi/test/other_waypoints.bin" };
+    WaypointFile otherFile(OTHER, false);
+    unlink(working_path(OTHER));
+    waypoint_t otherOrigin = make_waypoint("ORIGIN", 41.3800, 2.1800);
+    waypoint_t otherHarbour = make_waypoint("Port Vell", 41.3750, 2.1830);
+    otherHarbour.creator = { OTHER_DEVICE, 9, 1 };
+    otherHarbour.version = 1;
+    const bool otherMade = otherFile.begin() && otherFile.add(&otherOrigin, WAYPOINT_ORIGIN_NUMBER) &&
+                           otherFile.adopt(&otherHarbour, false);
+    otherFile.end();
+
+    const uint32_t countBefore = file.count();
+    uint32_t added = 0;
+    uint32_t updated = 0;
+    const bool merged = otherMade && otherFile.begin() && merge_waypoints(otherFile, file, &added, &updated);
+    otherFile.end();
+    check_true(test, "waypoints: merged from another device, its waypoint added, its place left out",
+               merged && added == 1 && updated == 0 && file.count() == countBefore + 1);
+    unlink(working_path(OTHER));
 }
 
 void test_waypoints(self_test_t *test) {

@@ -870,6 +870,10 @@ void GuardedAction::resume() {
 
 
 void ChoiceInput::printQuestion() {
+    if (context[0] != '\0') {
+        screen.println(context);
+    }
+
     screen.println(question);
 
     for (uint32_t n = 0; n < count; n++) {
@@ -878,6 +882,10 @@ void ChoiceInput::printQuestion() {
 }
 
 bool ChoiceInput::notifyCharacter(const char c) {
+    if (skipKey(c)) {
+        return false;
+    }
+
     if (c < '1' || c >= '1' + (char) count) {
         return false;
     }
@@ -887,10 +895,6 @@ bool ChoiceInput::notifyCharacter(const char c) {
     return false;
 }
 
-void ChoiceInput::notifyEnter() {
-    chosen = 0;
-    accept();
-}
 
 
 bool NameInput::notifyCharacter(const char c) {

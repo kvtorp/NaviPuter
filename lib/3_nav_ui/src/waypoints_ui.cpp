@@ -6,8 +6,23 @@
 #include <geodesy.h>
 #include <string.h>
 
-// The lines of a message: a waypoint's number, then its name
+// A waypoint as it is shown: WP<number> and its name; a place by its name alone
+static void label(char *text, const size_t size, const waypoint_t &waypoint) {
+    if (is_place_number(waypoint.number)) {
+        snprintf(text, size, "%s", waypoint.name.buffer);
+        return;
+    }
+
+    snprintf(text, size, "WP%lu %s", (unsigned long) waypoint.number, waypoint.name.buffer);
+}
+
+// The lines of a message: a waypoint's number, then its name; a place's name alone
 static void describe(char *text, const size_t size, const char *heading, const waypoint_t &waypoint) {
+    if (is_place_number(waypoint.number)) {
+        snprintf(text, size, "%s\n%s", heading, waypoint.name.buffer);
+        return;
+    }
+
     snprintf(text, size, "%s WP%lu\n%s", heading, (unsigned long) waypoint.number, waypoint.name.buffer);
 }
 
@@ -38,6 +53,7 @@ void FindWaypoint::enter() {
 
 void FindWaypoint::drawChoices() {
     waypoint_t waypoint;
+    char text[48];
 
     screen.clearScreen();
 
@@ -51,7 +67,8 @@ void FindWaypoint::drawChoices() {
         const char *end = n + 1 < found.count ? "\n" : "";
 
         if (read) {
-            screen.printf("WP%lu %s%s", (unsigned long) waypoint.number, waypoint.name.buffer, end);
+            label(text, sizeof(text), waypoint);
+            screen.printf("%s%s", text, end);
         } else {
             screen.printf("? not readable%s", end);
         }
@@ -65,7 +82,9 @@ void FindWaypoint::drawChosen() {
     format_position(positionText, sizeof(positionText), chosen.position);
 
     screen.clearScreen();
-    screen.printf("WP%lu %s\n%s\n", (unsigned long) chosen.number, chosen.name.buffer, positionText);
+    char text[48];
+    label(text, sizeof(text), chosen);
+    screen.printf("%s\n%s\n", text, positionText);
     screen.println("1: Origin");
     screen.println("2: Destination");
     screen.print("3: Delete");
@@ -174,7 +193,8 @@ void FindWaypoint::act(const char c) {
     if (state == SHOWING && c == '3') {
         state = CONFIRMING;
         screen.clearScreen();
-        screen.printf("Delete WP%lu\n%s?\n", (unsigned long) chosen.number, chosen.name.buffer);
+        label(text, sizeof(text), chosen);
+        screen.printf("Delete\n%s?\n", text);
         screen.printBottomCorners("1: Keep", "0: Delete");
         screen.update();
         return;

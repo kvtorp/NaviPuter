@@ -101,7 +101,7 @@ private:
     bool initialised = false;   // The index has its path: nothing is changed before
 
     bool indexWaypoint(const waypoint_t &waypoint, bool add);
-    bool addAsIs(waypoint_t *waypoint);
+    bool addAsIs(waypoint_t *waypoint, uint32_t placeNumber = 0);
 };
 
 extern WaypointLibrary waypointLibrary;

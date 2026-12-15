@@ -528,14 +528,15 @@ protected:
 
 
 /*
- * One of a few choices, each on its line with its number: the number chooses, Enter the first. The question and the
- * choices are set before opening
+ * One of a few choices, each on its line with its number: the number chooses, and nothing else does, Enter included
+ * (info/ui-consistency.md, R4); the common choice goes under 1. The question and the choices are set before opening
  */
 class ChoiceInput : public InputBase {
 public:
     bool notifyCharacter(char c) override;
 
-    void notifyEnter() override;
+    // Set before opening: lines shown above the question, such as the body; empty for none
+    const char *context = "";
 
     const char *question = "";
     const char *const *choices = nullptr;

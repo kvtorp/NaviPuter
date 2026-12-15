@@ -29,6 +29,21 @@ constexpr bool same_identity(const waypoint_identity_t &a, const waypoint_identi
     return a.device == b.device && a.boot == b.boot && a.sequence == b.sequence;
 }
 
+/*
+ * The places, ORIGIN, DESTINATION and FIX, are this device's state rather than waypoints of the library: numbered at
+ * the top of the range, beyond any file the sequence could fill, shown by name alone, not found by WP<number>, and
+ * never merged into another device's file (info/ui-consistency.md, R8). The block below them is kept for places to
+ * come
+ */
+constexpr uint32_t WAYPOINT_PLACES_FIRST = 0xFFFFFF00;
+constexpr uint32_t WAYPOINT_DESTINATION_NUMBER = 0xFFFFFFFD;
+constexpr uint32_t WAYPOINT_ORIGIN_NUMBER = 0xFFFFFFFE;
+constexpr uint32_t WAYPOINT_FIX_NUMBER = 0xFFFFFFFF;
+
+constexpr bool is_place_number(const uint32_t number) {
+    return number >= WAYPOINT_PLACES_FIRST;
+}
+
 typedef struct waypoint_t {
     uint32_t slot = 0;              // Its place in its file; moved by compaction
     uint32_t number = 0;            // Shown as WP<number>; given once in its file

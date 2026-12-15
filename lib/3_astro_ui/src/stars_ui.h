@@ -203,18 +203,14 @@ protected:
 };
 
 
-// Menu style limb chooser: 1 lower, 2 center, 3 upper
-class LimbInput : public InputBase {
+// The observed limb, a choice: 1 lower, 2 center, 3 upper
+class LimbInput : public ChoiceInput {
 public:
+    LimbInput();
+
     bool notifyCharacter(char c) override;
 
     limb_t limb = LIMB_CENTER;
-
-    // Set before opening: lines shown above the question, such as the body; empty for none
-    const char *context = "";
-
-protected:
-    void printQuestion() override;
 };
 
 

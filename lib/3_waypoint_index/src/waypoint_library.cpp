@@ -82,7 +82,10 @@ bool WaypointIndexFile::addAll() {
             add(waypoint.name, slot);
         }
 
-        add(waypoint_number_key(waypoint.number), slot);
+        // A place is found by its name alone
+        if (!is_place_number(waypoint.number)) {
+            add(waypoint_number_key(waypoint.number), slot);
+        }
     }
 
     return whole;
@@ -195,9 +198,12 @@ bool WaypointLibrary::indexWaypoint(const waypoint_t &waypoint, const bool add) 
         index.remove(waypoint.name);
     }
 
-    if (add) {
+    // A place is found by its name alone
+    if (add && !is_place_number(waypoint.number)) {
         index.add(waypoint_number_key(waypoint.number), waypoint.slot);
-    } else {
+    }
+
+    if (!add && !is_place_number(waypoint.number)) {
         index.remove(waypoint_number_key(waypoint.number));
     }
 
@@ -217,8 +223,8 @@ bool WaypointLibrary::add(waypoint_t *waypoint) {
     return addAsIs(waypoint);
 }
 
-bool WaypointLibrary::addAsIs(waypoint_t *waypoint) {
-    const bool added = initialised && file.begin() && file.add(waypoint);
+bool WaypointLibrary::addAsIs(waypoint_t *waypoint, const uint32_t placeNumber) {
+    const bool added = initialised && file.begin() && file.add(waypoint, placeNumber);
     file.end();
 
     return added && indexWaypoint(*waypoint, true);
@@ -252,6 +258,19 @@ bool WaypointLibrary::setReserved(const char *name, const position_coords &posit
     waypoint.position = position;
     waypoint.provenance = provenance;
 
+    // A place has its number; one from before the numbers, or a dated fix, the sequence's
+    const uint32_t placeNumber = strcmp(name, "ORIGIN") == 0 ? WAYPOINT_ORIGIN_NUMBER :
+                                 strcmp(name, "DESTINATION") == 0 ? WAYPOINT_DESTINATION_NUMBER :
+                                 strcmp(name, "FIX") == 0 ? WAYPOINT_FIX_NUMBER : 0;
+    const bool renumbered = present && placeNumber != 0 && waypoint.number != placeNumber;
+
+    // A place kept under a number of the sequence, from before: made again under its own
+    if (renumbered) {
+        LOG_STATUS("Waypoints: %s, WP%lu, renumbered as a place", name, (unsigned long) waypoint.number);
+        const bool removed = remove(waypoint.slot);
+        return removed && addAsIs(&waypoint, placeNumber);
+    }
+
     // Its position changes, not its name: the index stays as it is
     if (present) {
         const bool changed = file.begin() && file.change(&waypoint);
@@ -259,7 +278,7 @@ bool WaypointLibrary::setReserved(const char *name, const position_coords &posit
         return changed;
     }
 
-    return addAsIs(&waypoint);
+    return addAsIs(&waypoint, placeNumber);
 }
 
 bool WaypointLibrary::removeReserved(const char *name) {

@@ -183,20 +183,21 @@ bool WaypointFile::freeSlot(uint32_t *slot) {
     return true;
 }
 
-bool WaypointFile::add(waypoint_t *waypoint) {
+bool WaypointFile::add(waypoint_t *waypoint, const uint32_t placeNumber) {
     if (!open) {
         return false;
     }
 
     const write_mark_t mark = current_write_mark();
 
+    const bool place = is_place_number(placeNumber);
     freeSlot(&waypoint->slot);
-    waypoint->number = header.getNextNumber();
+    waypoint->number = place ? placeNumber : header.getNextNumber();
     waypoint->deleted = false;
     waypoint->creator = { mark.device, mark.boot, madeThisBoot++ };
     waypoint->version = 1;
     waypoint->changed = mark;
-    header.setNextNumber(waypoint->number + 1);
+    header.setNextNumber(place ? header.getNextNumber() : waypoint->number + 1);
 
     // The line first, then the header that counts it
     const bool written = saveRecord(*waypoint) && saveHeader();
@@ -435,8 +436,9 @@ static bool wrap_merge(WaypointFile &from, WaypointFile &into, merge_entry_t *ta
     for (uint32_t slot = 0; slot < from.slotCount(); slot++) {
         const bool read = from.get(slot, &incoming);
 
-        // A deleted one there deletes nothing here; one that cannot be read is left out, logged where it was read
-        if (!read || incoming.deleted) {
+        // A deleted one there deletes nothing here; one that cannot be read is left out, logged where it was read. The
+        // places there are that device's, not this one's
+        if (!read || incoming.deleted || is_place_number(incoming.number)) {
             continue;
         }
 

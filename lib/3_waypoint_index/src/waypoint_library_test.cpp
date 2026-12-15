@@ -96,6 +96,13 @@ static void test_places(self_test_t *test, WaypointLibrary &library) {
     check_true(test, "places: the origin found as a waypoint, ORIGIN", finds(library, "origin", 0) || 
                library.lookup(typed("origin")).count > 0);
 
+    file_string originName = {};
+    strncpy(originName.buffer, "ORIGIN", FILE_STRING_LENGTH);
+    const bool originFound = library.findName(originName, &found);
+    check_true(test, "places: ORIGIN numbered as a place, and not found by that number",
+               originFound && found.number == WAYPOINT_ORIGIN_NUMBER &&
+               library.lookup(typed("wp4294967294")).count == 0);
+
     waypoint_t named = make_waypoint("Origin", 1, 1);
     check_true(test, "places: a waypoint the navigator names Origin made unique, not the place",
                library.add(&named) && strcmp(named.name.buffer, "Origin-2") == 0 &&

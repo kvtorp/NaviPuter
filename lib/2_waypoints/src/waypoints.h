@@ -54,7 +54,8 @@ public:
      * Adds a waypoint made here: its name and position, and its provenance, are taken from waypoint; its slot, number,
      * creator, version and last change are given here, and written back into waypoint
      */
-    bool add(waypoint_t *waypoint);
+    // A place's number given, the place's; else the next in the sequence
+    bool add(waypoint_t *waypoint, uint32_t placeNumber = 0);
 
     // Changes the waypoint in waypoint's slot to waypoint's name, position and provenance: its version raised
     bool change(waypoint_t *waypoint);
