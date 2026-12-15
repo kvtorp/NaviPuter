@@ -405,6 +405,7 @@ private:
     bool decimal = false;       // Typed as decimal degrees
     bool proposed = false;      // A normalised value shown, for Enter to take
     double proposal = 0;
+    char proposalTyped[INPUT_MAX_LENGTH + 1] = {};   // What was typed, shown above the value it makes
     const char *problem = nullptr;
 
     const char *pattern() const;

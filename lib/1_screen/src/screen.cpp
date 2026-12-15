@@ -622,8 +622,10 @@ void CoordinateInput::printQuestion() {
     screen.println(wide ? "ddd'mm.m'E, or d.ddd" : "dd'mm.m'N, or d.ddd");
 
     if (proposed) {
+        // As the date shows it: what was typed, then what it is
         format_coordinate(text, sizeof(text), proposal, positive, negative, wide);
-        screen.printf("is %s\n", text);
+        screen.printf("%s is\n", proposalTyped);
+        screen.printf("%s\n", text);
         screen.println("Enter: take it");
         return;
     }
@@ -867,6 +869,7 @@ void CoordinateInput::finish(const char *text) {
     }
 
     if (changed) {
+        strncpy(proposalTyped, text, sizeof(proposalTyped) - 1);
         proposed = true;
         proposal = value;
         problem = nullptr;
