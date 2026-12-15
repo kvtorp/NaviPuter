@@ -37,7 +37,7 @@ protected:
     void enter() override;
 
 private:
-    TripleInput dateInput{"Enter date", "yyyy-mm-dd"};
+    DateInput dateInput{"UTC date"};
 };
 
 
@@ -51,7 +51,7 @@ protected:
     void enter() override;
 
 private:
-    TimeInput timeInput{"Enter UTC time"};
+    TimeInput timeInput{"UTC time"};
 };
 
 

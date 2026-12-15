@@ -14,6 +14,22 @@ void OriginPointWizard::done() {
 }
 
 
+// The origin, typed against: a new one is mostly near it
+static bool origin_reference(position_coords *position) {
+    const position_p origin = places.origin();
+    *position = origin.position;
+    return origin.provenance != NOT_SET;
+}
+
+bool OriginPointWizard::reference(position_coords *position) const {
+    return origin_reference(position);
+}
+
+bool DestinationPointWizard::reference(position_coords *position) const {
+    return origin_reference(position);
+}
+
+
 // Destination
 void DestinationPointWizard::done() {
     const position_coords destination = position_at_lat_lon(latitudeInput.degrees, longitudeInput.degrees);

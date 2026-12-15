@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <M5Cardputer.h>
 #include "navi_font.h"
+#include <calendar.h>
 
 
 /*
@@ -579,50 +580,314 @@ bool InputBase::skipKey(const char c) {
 }
 
 
-bool CoordinateInput::notifyCharacter(const char c) {
-    const char upper = (char) toupper(c);
+// ************** Coordinates
 
-    if (upper == positive || upper == negative) {
-        // Written in upper case, the way the hemisphere is shown
-        keys.append(upper);
-        return false;
-    }
-
-    return (c >= '0' && c <= '9') || c == '-' || c == '\'' || c == '.';
+// A latitude or longitude as shown, 39°33.6' N, rounded to the tenth of a minute
+static void format_coordinate(char *text, const size_t size, const double value, const char positive,
+                              const char negative, const bool wide) {
+    const long tenths = lround(fabs(value) * 600);
+    snprintf(text, size, wide ? "%03ld°%02ld.%ld' %c" : "%02ld°%02ld.%ld' %c", tenths / 600, tenths / 10 % 60,
+             tenths % 10, value < 0 ? negative : positive);
 }
 
-void CoordinateInput::notifyEnter() {
-    const bool parsed = parse_coordinate(keys.text(), &degrees);
+const char *CoordinateInput::pattern() const {
+    return wide ? "ddd'dd.d'H" : "dd'dd.d'H";
+}
 
-    if (!parsed) {
-        // Not an angle: as for Esc, nothing is set
-        cancel();
-        return;
-    }
+// The reference in the pattern, for / to copy from
+void CoordinateInput::formatReference(char *text, const size_t size) const {
+    const long tenths = lround(fabs(reference) * 600);
+    snprintf(text, size, wide ? "%03ld'%02ld.%ld'%c" : "%02ld'%02ld.%ld'%c", tenths / 600 % 1000, tenths / 10 % 60,
+             tenths % 10, reference < 0 ? negative : positive);
+}
 
-    accept();
+void CoordinateInput::enter() {
+    decimal = false;
+    proposed = false;
+    problem = nullptr;
+
+    InputBase::enter();
 }
 
 void CoordinateInput::printQuestion() {
+    char text[24];
+
     screen.println(question);
-}
 
+    if (hasReference) {
+        format_coordinate(text, sizeof(text), reference, positive, negative, wide);
+        screen.printf("Origin %s\n", text);
+    }
 
-bool TripleInput::notifyCharacter(const char c) {
-    return (c >= '0' && c <= '9') || c == '-';
-}
+    screen.println(wide ? "ddd'mm.m'E, or d.ddd" : "dd'mm.m'N, or d.ddd");
 
-void TripleInput::notifyEnter() {
-    const bool parsed = parse_triple(keys.text(), &first, &second, &third);
-
-    if (!parsed) {
-        // Not three numbers: as for Esc, nothing is set
-        cancel();
+    if (proposed) {
+        format_coordinate(text, sizeof(text), proposal, positive, negative, wide);
+        screen.printf("is %s\n", text);
+        screen.println("Enter: take it");
         return;
     }
 
+    if (hasReference) {
+        screen.println("▶ repeats a digit");
+    }
+
+    if (problem != nullptr) {
+        screen.println(problem);
+    }
+}
+
+// Every key is put in here, not by the keyboard
+bool CoordinateInput::notifyCharacter(const char c) {
+    const char *typed = keys.text();
+    const size_t length = strlen(typed);
+    const char upper = (char) toupper(c);
+    const bool letter = upper == positive || upper == negative;
+    const bool digit = c >= '0' && c <= '9';
+    const size_t degreeDigits = wide ? 3 : 2;
+
+    // Typing again: the value shown goes
+    if (proposed) {
+        proposed = false;
+        draw();
+    }
+
+    // Decimal degrees: a - first, or a . in the degrees, or in place of the ' put in after them
+    if (!decimal && length == degreeDigits + 1 && c == '.') {
+        char swapped[INPUT_MAX_LENGTH + 1] = {};
+        memcpy(swapped, typed, degreeDigits);
+        swapped[degreeDigits] = '.';
+        keys.setText(swapped);
+        decimal = true;
+        return false;
+    }
+
+    if (!decimal && ((c == '-' && length == 0) || (c == '.' && length > 0 && length <= degreeDigits))) {
+        decimal = true;
+        keys.append(c);
+        return false;
+    }
+
+    if (decimal) {
+        if ((digit || (c == '.' && strchr(typed, '.') == nullptr)) && length < INPUT_MAX_LENGTH) {
+            keys.append(c);
+        }
+
+        if (letter) {
+            keys.append(upper);
+            finish(keys.text());
+        }
+
+        return false;
+    }
+
+    const char *shape = pattern();
+
+    // A separator missing, as after the decimal point was taken back: put in first
+    if (length < strlen(shape) && shape[length] != 'd' && shape[length] != 'H') {
+        afterTyped();
+        return notifyCharacter(c);
+    }
+
+    if (length >= strlen(shape)) {
+        return false;
+    }
+
+    char referenceText[16] = {};
+    formatReference(referenceText, sizeof(referenceText));
+    const bool repeated = c == '/' && hasReference;
+
+    // The hemisphere: its letter, or the reference's
+    if (shape[length] == 'H') {
+        if (letter || repeated) {
+            keys.append(letter ? upper : referenceText[length]);
+            finish(keys.text());
+        }
+
+        return false;
+    }
+
+    // The field the next digit goes in, and the separator after it
+    size_t start = length;
+
+    while (start > 0 && shape[start - 1] == 'd') {
+        start--;
+    }
+
+    size_t end = length;
+
+    while (shape[end] == 'd') {
+        end++;
+    }
+
+    const bool closedEarly = c == shape[end] && (c == '\'' || c == '.') && length > start;
+
+    if (closedEarly) {
+        // The digits typed are the whole field: zeros before them
+        char padded[INPUT_MAX_LENGTH + 1] = {};
+        const size_t zeros = end - length;
+        memcpy(padded, typed, start);
+        memset(padded + start, '0', zeros);
+        memcpy(padded + start + zeros, typed + start, length - start);
+        keys.setText(padded);
+    }
+
+    if (digit) {
+        keys.append(c);
+    }
+
+    if (repeated) {
+        keys.append(referenceText[length]);
+    }
+
+    if (closedEarly || digit || repeated) {
+        afterTyped();
+    }
+
+    return false;
+}
+
+// After a field's last digit, its separator
+void CoordinateInput::afterTyped() {
+    const char *shape = pattern();
+    size_t length = strlen(keys.text());
+
+    while (shape[length] != '\0' && shape[length] != 'd' && shape[length] != 'H') {
+        keys.append(shape[length]);
+        length++;
+    }
+}
+
+// The keyboard takes back the last character after this: a separator goes here, so that its digit goes with it; the
+// character that made it decimal, and it is degrees and minutes again
+void CoordinateInput::notifyDel() {
+    const char *typed = keys.text();
+    const size_t length = strlen(typed);
+
+    if (length == 0) {
+        return;
+    }
+
+    if (decimal) {
+        const char last = typed[length - 1];
+        decimal = !(last == '-' || (last == '.' && typed[0] != '-'));
+        return;
+    }
+
+    const char *shape = pattern();
+
+    if (shape[length - 1] == 'd' || shape[length - 1] == 'H') {
+        return;
+    }
+
+    char shorter[INPUT_MAX_LENGTH + 1] = {};
+    memcpy(shorter, typed, length - 1);
+    keys.setText(shorter);
+}
+
+// The rest from the reference; on an empty prompt, the normalised value shown, else the reference, else nothing
+void CoordinateInput::notifyEnter() {
+    const char *typed = keys.text();
+    const size_t length = strlen(typed);
+    const size_t full = strlen(pattern());
+
+    if (length == 0) {
+        if (proposed) {
+            take(proposal);
+        } else if (hasReference) {
+            take(reference);
+        }
+
+        return;
+    }
+
+    if (decimal || length >= full) {
+        finish(typed);
+        return;
+    }
+
+    if (!hasReference) {
+        problem = "Not all typed";
+        draw();
+        return;
+    }
+
+    char referenceText[16] = {};
+    formatReference(referenceText, sizeof(referenceText));
+    char completed[INPUT_MAX_LENGTH + 1] = {};
+    memcpy(completed, typed, length);
+    strncpy(completed + length, referenceText + length, INPUT_MAX_LENGTH - length);
+    keys.setText(completed);
+    finish(keys.text());
+}
+
+// The value: past 60 minutes, or 180 degrees of longitude, shown for Enter to take; past 90 of latitude, asked again
+void CoordinateInput::finish(const char *text) {
+    double value = 0;
+    bool changed = false;
+
+    if (decimal) {
+        char *end = nullptr;
+        value = strtod(text, &end);
+        const char hemisphere = end != nullptr ? *end : 0;
+        const bool read = end != text && (hemisphere == 0 || hemisphere == positive || hemisphere == negative);
+
+        if (!read) {
+            problem = "Not a number";
+            keys.clearPrompt();
+            decimal = false;
+            draw();
+            return;
+        }
+
+        value = hemisphere == negative ? -fabs(value) : value;
+    } else {
+        const size_t degreeDigits = wide ? 3 : 2;
+        const long whole = strtol(text, nullptr, 10);
+        const long minutes = (text[degreeDigits + 1] - '0') * 10 + (text[degreeDigits + 2] - '0');
+        const long tenth = text[degreeDigits + 4] - '0';
+        const char hemisphere = text[degreeDigits + 6];
+
+        changed = minutes >= 60;
+        value = (whole + (minutes + tenth / 10.0) / 60) * (hemisphere == negative ? -1 : 1);
+    }
+
+    if (!wide && fabs(value) > 90) {
+        problem = "Not a latitude, 0-90";
+        keys.clearPrompt();
+        decimal = false;
+        draw();
+        return;
+    }
+
+    if (wide && (value > 180 || value <= -180)) {
+        value = fmod(fmod(value + 180, 360) + 360, 360) - 180;
+        value = value == -180 ? 180 : value;
+        changed = true;
+    }
+
+    if (changed) {
+        proposed = true;
+        proposal = value;
+        problem = nullptr;
+        decimal = false;
+        keys.clearPrompt();
+        draw();
+        return;
+    }
+
+    take(value);
+}
+
+void CoordinateInput::take(const double value) {
+    degrees = value;
+    decimal = false;
+    proposed = false;
+    problem = nullptr;
+    keys.clearPrompt();
     accept();
 }
+
 
 // ************** Fields
 
@@ -630,6 +895,7 @@ static constexpr size_t FIELDS_TEXT_LENGTH = 16;
 
 void FieldsInput::enter() {
     invalid = false;
+    proposed = false;
 
     InputBase::enter();
 }
@@ -641,6 +907,12 @@ void FieldsInput::printQuestion() {
 
     screen.println(question);
     printReference();
+
+    if (proposed) {
+        printProposal(proposalTyped);
+        return;
+    }
+
     screen.println("▶ repeats a digit");
 
     if (invalid) {
@@ -652,6 +924,12 @@ void FieldsInput::printQuestion() {
 bool FieldsInput::notifyCharacter(const char c) {
     if (skipKey(c)) {
         return false;
+    }
+
+    // Typing again: the value shown goes
+    if (proposed) {
+        proposed = false;
+        draw();
     }
 
     const char *typed = keys.text();
@@ -723,8 +1001,14 @@ void FieldsInput::digitTyped() {
     finish();
 }
 
-// The rest from the reference
+// The rest from the reference; on an empty prompt, the normalised value shown, else the whole reference
 void FieldsInput::notifyEnter() {
+    if (proposed && keys.text()[0] == '\0') {
+        proposed = false;
+        accept();
+        return;
+    }
+
     char referenceText[FIELDS_TEXT_LENGTH + 1] = {};
     formatReference(referenceText, sizeof(referenceText));
 
@@ -755,9 +1039,21 @@ void FieldsInput::finish() {
         fields[field] = fields[field] * 10 + (typed[n] - '0');
     }
 
+    const bool changed = normalise();
+
     if (!valid()) {
         LOG_ERROR("ER0610", "Not valid: %s", typed);
         invalid = true;
+        keys.clearPrompt();
+        draw();
+        return;
+    }
+
+    // Carried: shown, for Enter to take
+    if (changed) {
+        invalid = false;
+        proposed = true;
+        strncpy(proposalTyped, typed, sizeof(proposalTyped) - 1);
         keys.clearPrompt();
         draw();
         return;
@@ -786,15 +1082,38 @@ void TimeInput::formatReference(char *text, const size_t size) const {
              (unsigned long) (reference.minute % 100), (unsigned long) (reference.second % 100));
 }
 
+void TimeInput::enter() {
+    daysCarried = 0;
+    FieldsInput::enter();
+}
+
 void TimeInput::printReference() const {
     screen.printf("%s: %02lu:%02lu:%02lu\n", referenceLabel, (unsigned long) reference.hour,
                   (unsigned long) reference.minute, (unsigned long) reference.second);
-    screen.printf("Date: %04lu-%02lu-%02lu\n", (unsigned long) reference.year, (unsigned long) reference.month,
-                  (unsigned long) reference.day);
+    screen.printf("Date: %04lu-%02lu-%02lu %s\n", (unsigned long) reference.year, (unsigned long) reference.month,
+                  (unsigned long) reference.day, weekday_name(reference.year, reference.month, reference.day));
 }
 
 bool TimeInput::valid() const {
     return hour() <= 23 && minute() <= 59 && second() <= 59;
+}
+
+// Seconds into minutes into hours into days
+bool TimeInput::normalise() {
+    const uint32_t total = (fields[0] * 60 + fields[1]) * 60 + fields[2];
+    const bool changed = fields[0] > 23 || fields[1] > 59 || fields[2] > 59;
+
+    daysCarried = total / 86400;
+    fields[0] = total % 86400 / 3600;
+    fields[1] = total % 3600 / 60;
+    fields[2] = total % 60;
+    return changed;
+}
+
+void TimeInput::printProposal(const char *typed) const {
+    screen.printf("%s is %02lu:%02lu:%02lu\n", typed, (unsigned long) fields[0], (unsigned long) fields[1],
+                  (unsigned long) fields[2]);
+    screen.printf(daysCarried == 0 ? "Enter: take it\n" : "Enter: take it, +%lu d\n", (unsigned long) daysCarried);
 }
 
 
@@ -804,21 +1123,25 @@ void DateInput::formatReference(char *text, const size_t size) const {
 }
 
 void DateInput::printReference() const {
-    screen.printf("%s: %04lu-%02lu-%02lu\n", referenceLabel, (unsigned long) reference.year,
-                  (unsigned long) reference.month, (unsigned long) reference.day);
+    screen.printf("%s: %04lu-%02lu-%02lu %s\n", referenceLabel, (unsigned long) reference.year,
+                  (unsigned long) reference.month, (unsigned long) reference.day,
+                  weekday_name(reference.year, reference.month, reference.day));
 }
 
-// The days of the month, February with the Gregorian leap years
-static uint32_t days_in_month(const uint32_t year, const uint32_t month) {
-    static const uint8_t DAYS[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-    const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-
-    return month == 2 && leap ? 29 : DAYS[month - 1];
-}
-
+// Normalised, a date in the calendar: the years the device's data can reach
 bool DateInput::valid() const {
-    return year() >= 1900 && year() <= 2199 && month() >= 1 && month() <= 12 && day() >= 1 &&
-           day() <= days_in_month(year(), month());
+    return year() >= 1900 && year() <= 2199;
+}
+
+bool DateInput::normalise() {
+    return normalise_date(&fields[0], &fields[1], &fields[2]);
+}
+
+void DateInput::printProposal(const char *typed) const {
+    screen.printf("%s is\n", typed);
+    screen.printf("%04lu-%02lu-%02lu %s\n", (unsigned long) fields[0], (unsigned long) fields[1],
+                  (unsigned long) fields[2], weekday_name(fields[0], fields[1], fields[2]));
+    screen.println("Enter: take it");
 }
 
 
@@ -918,17 +1241,25 @@ void NameInput::printQuestion() {
     screen.printf("Up to %u characters", (unsigned) FILE_STRING_LENGTH);
 }
 
-void TripleInput::printQuestion() {
-    screen.println(question);
-    screen.println(format);
-}
 
 
 // ************** Wizards
 
 void PointWizard::enter() {
+    position_coords position = {};
+    const bool known = reference(&position);
+    latitudeInput.hasReference = known;
+    latitudeInput.reference = position.latitude;
+    longitudeInput.hasReference = known;
+    longitudeInput.reference = position.longitude;
+
     state = LATITUDE;
     latitudeInput.open(this);
+}
+
+bool PointWizard::reference(position_coords *position) const {
+    (void) position;
+    return false;
 }
 
 void PointWizard::resume() {

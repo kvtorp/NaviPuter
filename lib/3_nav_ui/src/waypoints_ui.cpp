@@ -238,7 +238,14 @@ void PlaceFromFix::enter() {
 
 // ************** New
 
+// Typed against the origin, as a position is everywhere
 void NewWaypoint::enter() {
+    const position_p origin = places.origin();
+    latitudeInput.hasReference = origin.provenance != NOT_SET;
+    latitudeInput.reference = origin.position.latitude;
+    longitudeInput.hasReference = origin.provenance != NOT_SET;
+    longitudeInput.reference = origin.position.longitude;
+
     state = NAME;
     nameInput.open(this);
 }

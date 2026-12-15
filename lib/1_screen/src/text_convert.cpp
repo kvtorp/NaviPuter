@@ -227,29 +227,6 @@ double parse_number(const char *text) {
 }
 
 
-bool parse_triple(const char *text, uint32_t *first, uint32_t *second, uint32_t *third) {
-    // The matcher wants a text it may write to
-    char work[INPUT_MAX_LENGTH + 1] = {};
-    strncpy(work, text, INPUT_MAX_LENGTH);
-
-    MatchState ms;
-    ms.Target(work, strlen(work));
-
-    //  12-34-56
-    const char matchResult = ms.Match("^(%d+)%-(%d+)%-(%d+)$");
-
-    if (matchResult <= 0) {
-        return false;
-    }
-
-    *first = get_integer(ms.capture[0].init, ms.capture[0].len);
-    *second = get_integer(ms.capture[1].init, ms.capture[1].len);
-    *third = get_integer(ms.capture[2].init, ms.capture[2].len);
-
-    return true;
-}
-
-
 // Degrees, minutes and tenths of a minute, rounded to the tenth
 static void split_angle(double angle, int *degrees, int *minutes, int *tenths) {
     *degrees = angle;

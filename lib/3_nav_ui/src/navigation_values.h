@@ -15,6 +15,8 @@ public:
 
 protected:
     void done() override;
+
+    bool reference(position_coords *position) const override;
 };
 
 
@@ -24,6 +26,8 @@ public:
 
 protected:
     void done() override;
+
+    bool reference(position_coords *position) const override;
 };
 
 

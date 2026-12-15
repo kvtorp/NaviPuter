@@ -1,4 +1,5 @@
 #include "stars_ui.h"
+#include <calendar.h>
 #include <angles.h>
 #include <device_clock.h>
 #include <ephemeris_files.h>
@@ -140,6 +141,10 @@ void PlanWizard::resume() {
             situation.time.hour = timeInput.hour();
             situation.time.minute = timeInput.minute();
             situation.time.second = timeInput.second();
+
+            // Past midnight, as 25:10: the days after
+            situation.time.day += timeInput.days();
+            normalise_date(&situation.time.year, &situation.time.month, &situation.time.day);
             askPlace();
             return;
 

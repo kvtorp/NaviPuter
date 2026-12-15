@@ -1,4 +1,5 @@
 #include "stars_ui.h"
+#include <calendar.h>
 #include <astro_logging.h>
 #include <device_clock.h>
 #include <ephemeris_files.h>
@@ -106,8 +107,13 @@ void ObservationWizard::resume() {
 // The time on the device clock, on the next date past midnight UTC; the date shown with it, so that is seen
 void ObservationWizard::askAltitude() {
     bool nextDay = false;
-    const timepoint_t sightTime = time_of_day_after(get_now(), timeInput.hour(), timeInput.minute(), timeInput.second(),
-                                                    &nextDay);
+    timepoint_t sightTime = time_of_day_after(get_now(), timeInput.hour(), timeInput.minute(), timeInput.second(),
+                                              &nextDay);
+
+    // Past midnight, as 25:10: the days after
+    sightTime.day += timeInput.days();
+    nextDay = nextDay || timeInput.days() > 0;
+    normalise_date(&sightTime.year, &sightTime.month, &sightTime.day);
     set_now(sightTime);
 
     if (nextDay) {

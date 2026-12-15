@@ -2,8 +2,10 @@
 #include "self_test.h"
 #include "angles.h"
 #include "vector.h"
+#include "calendar.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 // The angle between two directions, radians: atan2 keeps its precision at small angles
 static double angle_between(const Vector3D &a, const Vector3D &b) {
@@ -110,8 +112,42 @@ static void test_vectors(self_test_t *test) {
                1e-15, " rad");
 }
 
+// A date typed past its month's end carried on; the weekday of a date
+static void test_calendar(self_test_t *test) {
+    static const struct {
+        uint32_t year, month, day;
+        uint32_t toYear, toMonth, toDay;
+        const char *weekday;
+    } dates[] = {
+        { 2028, 2, 36, 2028, 3, 7, "Tue" },     // Ten days after 2028-02-26, a leap year
+        { 2028, 3, 0, 2028, 2, 29, "Tue" },     // Day 0, the last of the month before
+        { 2026, 13, 1, 2027, 1, 1, "Fri" },     // Month 13, January of the next year
+        { 2026, 12, 15, 2026, 12, 15, "Tue" },  // A date as it is
+        { 2100, 2, 29, 2100, 3, 1, "Mon" },     // 2100 is no leap year
+        { 2000, 2, 29, 2000, 2, 29, "Tue" },    // 2000 is
+    };
+
+    for (const auto &date : dates) {
+        uint32_t year = date.year;
+        uint32_t month = date.month;
+        uint32_t day = date.day;
+        const bool changed = normalise_date(&year, &month, &day);
+        const bool expectChange = date.year != date.toYear || date.month != date.toMonth || date.day != date.toDay;
+        char name[64];
+        snprintf(name, sizeof(name), "calendar: %04lu-%02lu-%02lu is %04lu-%02lu-%02lu %s", (unsigned long) date.year,
+                 (unsigned long) date.month, (unsigned long) date.day, (unsigned long) date.toYear,
+                 (unsigned long) date.toMonth, (unsigned long) date.toDay, date.weekday);
+        check_true(test, name, changed == expectChange && year == date.toYear && month == date.toMonth &&
+                               day == date.toDay && strcmp(weekday_name(year, month, day), date.weekday) == 0);
+    }
+
+    check_true(test, "calendar: February has 29 days in 2028, 28 in 2026",
+               days_in_month(2028, 2) == 29 && days_in_month(2026, 2) == 28 && days_in_month(2026, 12) == 31);
+}
+
 void test_foundation(self_test_t *test) {
     test_angle_text(test);
     test_right_ascension_declination(test);
     test_vectors(test);
+    test_calendar(test);
 }

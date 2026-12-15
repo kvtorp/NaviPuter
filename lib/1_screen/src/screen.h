@@ -304,8 +304,6 @@ bool parse_altitude(const char *text, double *degrees);
 // A number as far as it reads as one; 0 if it does not
 double parse_number(const char *text);
 
-// Three whole numbers separated by -, such as a date or a time: 2026-11-30, 14-05-00
-bool parse_triple(const char *text, uint32_t *first, uint32_t *second, uint32_t *third);
 
 // A position as two lines, dd'mm.m N and ddd'mm.m E, without a newline at the end
 void format_position(char *text, size_t size, const position_coords &position);
@@ -363,29 +361,57 @@ protected:
 };
 
 
-// A latitude or a longitude, as parse_coordinate reads it; not a coordinate leaves without. The hemisphere letters
-// are taken in either case, and entered in upper case
+/*
+ * A latitude or a longitude (info/ui-consistency.md, R3), typed as the time is: degrees, minutes and tenths, and the
+ * hemisphere, dd'mm.m'H, against a reference shown above, the origin. Each digit typed, or / (the right arrow, shown
+ * as a triangle) for the reference's in that place, its hemisphere letter too; ' closes the degrees early, . the
+ * minutes. Enter takes the rest from the reference, all of it on an empty prompt; without a reference, an empty Enter
+ * does nothing. A . typed in the degrees, or a - first, makes it decimal degrees instead, as many sources give them:
+ * -33.86 or 33.86S south, 151.2 east. Minutes past 60 carry, a longitude past 180 goes around: the value is shown, for
+ * Enter on the empty prompt to take. A latitude past 90 clears the prompt, and the question says so
+ */
 class CoordinateInput : public InputBase {
 public:
     bool takesTyping() const override { return true; }
 
-    // positive and negative: the hemisphere letters, N and S or E and W
+    // positive and negative: the hemisphere letters, N and S or E and W; the latitude's 2 digits of degrees, the
+    // longitude's 3
     CoordinateInput(const char *question, char positive, char negative)
-        : question(question), positive(positive), negative(negative) { }
+        : question(question), positive(positive), negative(negative), wide(positive == 'E') { }
 
     bool notifyCharacter(char c) override;
 
+    void notifyDel() override;
+
     void notifyEnter() override;
+
+    // Set before opening: the reference, the origin's latitude or longitude, if there is one
+    bool hasReference = false;
+    double reference = 0;
 
     double degrees = 0;
 
 protected:
+    void enter() override;
+
     void printQuestion() override;
 
 private:
     const char *const question;
     const char positive;
     const char negative;
+    const bool wide;
+
+    bool decimal = false;       // Typed as decimal degrees
+    bool proposed = false;      // A normalised value shown, for Enter to take
+    double proposal = 0;
+    const char *problem = nullptr;
+
+    const char *pattern() const;
+    void formatReference(char *text, size_t size) const;
+    void afterTyped();
+    void finish(const char *text);
+    void take(double value);
 };
 
 
@@ -410,38 +436,14 @@ private:
 };
 
 
-// Three whole numbers, as parse_triple reads them, such as a date or a time; not three numbers leaves without
-class TripleInput : public InputBase {
-public:
-    bool takesTyping() const override { return true; }
-
-    // format: a second line telling how to write it
-    TripleInput(const char *question, const char *format) : question(question), format(format) { }
-
-    bool notifyCharacter(char c) override;
-
-    void notifyEnter() override;
-
-    uint32_t first = 0;
-    uint32_t second = 0;
-    uint32_t third = 0;
-
-protected:
-    void printQuestion() override;
-
-private:
-    const char *const question;
-    const char *const format;
-};
-
-
 /*
  * Digits in fields with separators between, such as a time hh:mm:ss or a date yyyy-mm-dd, typed against a reference
  * shown above: each digit typed, or / (the right arrow, shown as a triangle) for the reference's digit in that place,
  * so that a value close to the reference takes few keys. The separators are put in after a field's last digit; - or :
  * before it takes the digits typed as the whole field, 7 as 07. Del takes back a separator with the digit before it.
- * Enter takes the rest from the reference, all of it on an empty prompt. The last digit gives the value; one that is
- * not valid clears the prompt, and the question says so
+ * Enter takes the rest from the reference, all of it on an empty prompt. The last digit gives the value. A value that
+ * carries, as 12:75 or 2028-02-36, is normalised (info/ui-consistency.md, R3): shown, for Enter on the empty prompt to
+ * take; one out of its range clears the prompt, and the question says so
  */
 class FieldsInput : public InputBase {
 public:
@@ -459,8 +461,8 @@ public:
     // Set before opening: the value shown, and copied from by /
     timepoint_t reference;
 
-    // Set before opening: what the reference is called on the screen, such as Last or Now
-    const char *referenceLabel = "Last";
+    // Set before opening: what the reference is called on the screen: Now, the device's clock, unless another
+    const char *referenceLabel = "Now";
 
     // Set before opening: lines shown above the question, such as the body the time is for; empty for none
     const char *context = "";
@@ -483,6 +485,12 @@ protected:
     virtual bool valid() const = 0;
     virtual const char *invalidText() const = 0;
 
+    // Carries the fields into their ranges, as 12:75 to 13:15; true if that changed them
+    virtual bool normalise() { return false; }
+
+    // The normalised value shown, for Enter to take, after what was typed
+    virtual void printProposal(const char *typed) const = 0;
+
 private:
     const char *const question;
     const char *const pattern;
@@ -490,11 +498,15 @@ private:
     // Set when the last entry was not valid, and the question says so
     bool invalid = false;
 
+    // Set when the last entry was normalised, and is shown for Enter to take
+    bool proposed = false;
+    char proposalTyped[24] = {};
+
     void digitTyped();
     void finish();
 };
 
-// A time of day, hh:mm:ss, against a reference time shown with its date
+// A time of day, hh:mm:ss, against a reference time shown with its date. Past 23:59:59 it carries into days after
 class TimeInput : public FieldsInput {
 public:
     explicit TimeInput(const char *question) : FieldsInput(question, "dd:dd:dd") { }
@@ -503,11 +515,20 @@ public:
     uint32_t minute() const { return fields[1]; }
     uint32_t second() const { return fields[2]; }
 
+    // The days carried, 25:10 being 01:10 a day after
+    uint32_t days() const { return daysCarried; }
+
 protected:
+    void enter() override;
     void formatReference(char *text, size_t size) const override;
     void printReference() const override;
     bool valid() const override;
     const char *invalidText() const override { return "Not a time of day"; }
+    bool normalise() override;
+    void printProposal(const char *typed) const override;
+
+private:
+    uint32_t daysCarried = 0;
 };
 
 // A date, yyyy-mm-dd, against a reference date
@@ -523,7 +544,9 @@ protected:
     void formatReference(char *text, size_t size) const override;
     void printReference() const override;
     bool valid() const override;
-    const char *invalidText() const override { return "Not a date"; }
+    const char *invalidText() const override { return "Not a date 1900-2199"; }
+    bool normalise() override;
+    void printProposal(const char *typed) const override;
 };
 
 
@@ -623,8 +646,11 @@ protected:
 
     virtual void done() = 0;
 
-    CoordinateInput latitudeInput{"Enter Latitude", 'N', 'S'};
-    CoordinateInput longitudeInput{"Enter Longitude", 'E', 'W'};
+    // The position typed against, the origin, if there is one
+    virtual bool reference(position_coords *position) const;
+
+    CoordinateInput latitudeInput{"Latitude", 'N', 'S'};
+    CoordinateInput longitudeInput{"Longitude", 'E', 'W'};
 
 private:
     enum {

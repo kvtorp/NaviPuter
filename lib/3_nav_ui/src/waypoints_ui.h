@@ -93,8 +93,8 @@ protected:
 
 private:
     NameInput nameInput{"Waypoint name"};
-    CoordinateInput latitudeInput{"Enter Latitude", 'N', 'S'};
-    CoordinateInput longitudeInput{"Enter Longitude", 'E', 'W'};
+    CoordinateInput latitudeInput{"Latitude", 'N', 'S'};
+    CoordinateInput longitudeInput{"Longitude", 'E', 'W'};
 
     enum {
         NAME,
