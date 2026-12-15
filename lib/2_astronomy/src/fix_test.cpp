@@ -8,6 +8,7 @@
 #include <records.h>
 #include <persistence.h>
 #include <geodesy.h>
+#include <angles.h>
 #include <vector.h>
 #include <logging.h>
 
@@ -158,6 +159,45 @@ static bool read_last_result(result_entry_t *entry) {
     return fetched;
 }
 
+/*
+ * The result log's reduction of each sight, as the navigator checks it by hand from the Plot: Hc from its GHA and
+ * declination at the fix, with the geodetic latitude, which with the residual must meet its Ho. Stationary only: with a
+ * run the circle's centre is the ground position moved on, not the GHA's
+ */
+static void check_hand_reduction(self_test_t *test, const char *scenario, const result_entry_t &logged) {
+    char name[128];
+    ResultLog &resultLog = resultLogs[result_log_history()];
+    const bool opened = resultLog.begin();
+    const double latitude = deg2rad(logged.fix.position.latitude);
+    const double longitude = deg2rad(logged.fix.position.longitude);
+    double worst = 0;
+    uint32_t checked = 0;
+
+    for (uint32_t i = 0; opened && i < logged.observationCount; i++) {
+        result_observation_t sight;
+
+        if (!resultLog.observations.get(logged.firstObservation + i, &sight)) {
+            continue;
+        }
+
+        const double hourAngle = sight.greenwichHourAngle + longitude;
+        const double computed = asin(sin(latitude) * sin(sight.declination) +
+                                     cos(latitude) * cos(sight.declination) * cos(hourAngle));
+        const double off = fabs(rad2deg(sight.observedAltitude - computed) * 60 - sight.residual);
+        worst = off > worst ? off : worst;
+        checked++;
+    }
+
+    if (opened) {
+        resultLog.end();
+    }
+
+    snprintf(name, sizeof(name), "%s: every sight of the result log read back", scenario);
+    check_true(test, name, opened && checked == logged.observationCount && checked > 0);
+    snprintf(name, sizeof(name), "%s: Hc by hand from GHA and Dec, plus the residual, meets Ho", scenario);
+    check_at_most(test, name, worst, 0.1, "'");
+}
+
 // Where the observer was at a sight: back from the fix along the rhumb line of the run
 static bool observer_at(const scenario_t &scenario, const position_coords &fix, const double hoursBeforeFix,
                         position_coords *observer) {
@@ -243,6 +283,7 @@ static void run_scenario(self_test_t *test, const scenario_t &scenario) {
     check_true(test, name, result.fixTime.hour == last.hour && result.fixTime.minute == last.minute);
 
     if (scenario.speed == 0) {
+        check_hand_reduction(test, scenario.name, logged);
         return;
     }
 

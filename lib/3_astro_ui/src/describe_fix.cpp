@@ -1,4 +1,5 @@
 #include "stars_ui.h"
+#include <angles.h>
 
 
 void describe_fix(const fix_result_t &fix, char *text, const size_t size) {
@@ -31,8 +32,10 @@ void describe_run(const fix_result_t &fix, char *text, const size_t size) {
     }
 
     const timepoint_t &time = fix.fixTime;
-    snprintf(text, size, "Running fix, for\n%04lu-%02lu-%02lu %02lu:%02lu:%02lu\nCourse %.1f°\nSpeed %.1f kn\n"
+    char course[24];
+    format_bearing(course, sizeof(course), fix.runCourse);
+    snprintf(text, size, "Running fix, for\n%04lu-%02lu-%02lu %02lu:%02lu:%02lu\nCourse %s\nSpeed %.1f kn\n"
              "Run %.1f nm", (unsigned long) time.year, (unsigned long) time.month, (unsigned long) time.day,
-             (unsigned long) time.hour, (unsigned long) time.minute, (unsigned long) time.second, fix.runCourse,
+             (unsigned long) time.hour, (unsigned long) time.minute, (unsigned long) time.second, course,
              fix.runSpeed, fix.runDistance);
 }

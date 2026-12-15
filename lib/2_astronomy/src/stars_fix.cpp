@@ -1138,7 +1138,8 @@ static result_observation_t describe_observation(const uint32_t number, observat
     const Vector3D &ofDate = almanac.step10.directionOfDate;
     const Vector3D &ground = almanac.step11.groundLocation;
 
-    entry.observedAltitude = observation->step6.geocentricAltitude;
+    // The navigator's Ho, which a hand reduction from the GHA and declination at the fix meets
+    entry.observedAltitude = observation->step5.bodyCenterAltitude;
     entry.azimuth = almanac.step0.trueAzimuth;
     entry.rightAscension = wrap_angle(atan2(ofDate.y, ofDate.x));
     entry.declination = atan2(ofDate.z, sqrt(ofDate.x * ofDate.x + ofDate.y * ofDate.y));

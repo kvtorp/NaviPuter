@@ -81,6 +81,6 @@ void CalculateIntercepts::wrapCalculate() {
 
     snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s%s%s",
              converged ? "" : "\nFix calculated",
-             saved ? "" : "\nFix not saved",
-             result.logged ? "" : "\nResult not logged");
+             saved ? "" : "\nFix NOT saved",
+             result.logged ? "" : "\nResult NOT logged");
 }

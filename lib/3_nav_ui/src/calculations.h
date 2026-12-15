@@ -9,12 +9,58 @@
 #include <navigation.h>
 
 
+/*
+ * A guided calculation: asks for each value still missing, by the page that sets it, then calculates. A step left
+ * without its value, by Esc or an entry that is not valid, abandons the calculation. The result shows until a key is
+ * pressed, then back where the calculation was opened
+ */
+class GuidedCalculation : public WizardBase {
+public:
+    explicit GuidedCalculation(const char *n) : WizardBase(n) { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+    // The page that asks for the first value still missing; nullptr when none is
+    virtual Page *missingStep() = 0;
+
+    virtual Page *calculation() = 0;
+
+private:
+    // The step opened last
+    Page *asked = nullptr;
+
+    void askNext();
+};
+
+
 class LoxoDistanceCalculation : public CalculationBase {
 public:
     LoxoDistanceCalculation() : CalculationBase("Distance Ori/Dest") { }
 
 protected:
     void enter() override;
+};
+
+
+// The course and distance from the origin to the destination; asks for either if missing
+class LoxoDistanceWizard : public GuidedCalculation {
+public:
+    // The wizards that set the origin and the destination, the ones of the menu
+    LoxoDistanceWizard(Page *originWizard, Page *destinationWizard)
+        : GuidedCalculation("Distance Ori/Dest"), originWizard(originWizard), destinationWizard(destinationWizard) { }
+
+protected:
+    Page *missingStep() override;
+
+    Page *calculation() override { return &result; }
+
+private:
+    Page *const originWizard;
+    Page *const destinationWizard;
+    LoxoDistanceCalculation result;
 };
 
 
@@ -27,7 +73,27 @@ protected:
 };
 
 
-// The course offset, a guided calculation: asks for what is missing, then calculates
+// The destination from the origin, the course and the distance; asks for what is missing. Speed and duration stand in
+// for the distance when both are set
+class LoxoDestinationWizard : public GuidedCalculation {
+public:
+    // The wizards of the menu
+    LoxoDestinationWizard(Page *originWizard, Page *courseWizard, Page *distanceWizard)
+        : GuidedCalculation("Destin. Ori/Crs"), originWizard(originWizard), courseWizard(courseWizard),
+          distanceWizard(distanceWizard) { }
+
+protected:
+    Page *missingStep() override;
+
+    Page *calculation() override { return &result; }
+
+private:
+    Page *const originWizard;
+    Page *const courseWizard;
+    Page *const distanceWizard;
+    LoxoDestinationCalculation result;
+};
+
 
 // The calculation for the offset the wizard holds
 class CourseOffsetCalculation : public CalculationBase {
@@ -76,34 +142,23 @@ private:
 
 
 /*
- * Asks for each value still missing: origin, destination, the distance to pass the destination by, and the side.
- * Then calculates. A step left without its value, by Esc or an entry that is not valid, abandons the calculation.
- * The distance and side are asked afresh each time, the origin and destination only if they are not set.
+ * The course offset: origin and destination if they are not set, then the distance to pass the destination by and the
+ * side, asked afresh each time
  */
-class CourseOffsetCalculationWizard : public WizardBase {
+class CourseOffsetCalculationWizard : public GuidedCalculation {
 public:
     // The wizards that set the origin and the destination, the ones of the menu
     CourseOffsetCalculationWizard(Page *originWizard, Page *destinationWizard)
-        : WizardBase("Calculate Offset"), originWizard(originWizard), destinationWizard(destinationWizard) { }
-
-    void resume() override;
+        : GuidedCalculation("Calculate Offset"), originWizard(originWizard), destinationWizard(destinationWizard) { }
 
 protected:
     void enter() override;
 
+    Page *missingStep() override;
+
+    Page *calculation() override { return &result; }
+
 private:
-    enum step_t {
-        NO_STEP,
-        ORIGIN,
-        DESTINATION,
-        OFFSET_DISTANCE,
-        OFFSET_DIRECTION,
-        CALCULATION
-    };
-
-    // The step opened last
-    step_t asked = NO_STEP;
-
     Page *const originWizard;
     Page *const destinationWizard;
 
@@ -112,11 +167,7 @@ private:
 
     OffsetDistanceWizard distanceWizard{&offset};
     OffsetDirectionWizard directionWizard{&offset};
-    CourseOffsetCalculation calculation{&offset};
-
-    step_t missingStep() const;
-
-    void askNext();
+    CourseOffsetCalculation result{&offset};
 };
 
 #endif //NAVIPUTER_CALCULATIONS_H

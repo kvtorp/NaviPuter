@@ -19,7 +19,7 @@ const char *ExcludeObservationDetail::wrapExclude() {
 
     if (!stored) {
         LOG_ERROR("ER0529", "Observation %lu could not be saved as excluded", (unsigned long) (number + 1));
-        return "Could not exclude\nobservation";
+        return "Observation\nNOT excluded";
     }
 
     LOG_STATUS("Observation %lu excluded", (unsigned long) (number + 1));

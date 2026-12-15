@@ -48,6 +48,32 @@ static void test_angle_text(self_test_t *test) {
         snprintf(name, sizeof(name), "format_hms(%.11g)", hms.hours);
         check_text(test, name, text, hms.text);
     }
+
+    struct {
+        double degrees;
+        const char *dm;
+        const char *bearing;
+    } constexpr DM[] = {
+        { -8.2016388888889, "-8°12.1'", "351.8°" },
+        { 23.4375, "23°26.3'", "023.4°" },        // A half tenth rounds up
+        { 10.99999, "11°00.0'", "011.0°" },       // The rounding carries into the minutes and the degrees
+        { -0.0001, "0°00.0'", "000.0°" },         // Rounded to zero: no minus sign
+        { 359.96, "359°57.6'", "000.0°" },        // Rounded before it is wrapped
+        { 405, "405°00.0'", "045.0°" },
+        { NAN, "undefined", "undefined" },
+    };
+
+    for (const auto &dm : DM) {
+        format_dm(text, sizeof(text), dm.degrees);
+        snprintf(name, sizeof(name), "format_dm(%.11g)", dm.degrees);
+        check_text(test, name, text, dm.dm);
+        format_bearing(text, sizeof(text), dm.degrees);
+        snprintf(name, sizeof(name), "format_bearing(%.11g)", dm.degrees);
+        check_text(test, name, text, dm.bearing);
+    }
+
+    format_hm(text, sizeof(text), 5.2423);
+    check_text(test, "format_hm(5.2423)", text, "5h 14.5m");
 }
 
 static void test_right_ascension_declination(self_test_t *test) {

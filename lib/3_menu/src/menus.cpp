@@ -52,7 +52,7 @@ Page *getRootMenu() {
     destination->add(new ClearDestination());
 
     MenuBase *course = positions->add(new MenuBase("Course/Speed"));
-    course->add(new CourseWizard());
+    Page *courseWizard = course->add(new CourseWizard());
     course->add(new DisplayCourse());
     course->add(new ClearCourse());
     course->add(new SpeedWizard());
@@ -60,7 +60,7 @@ Page *getRootMenu() {
     course->add(new ClearSpeed());
 
     MenuBase *distance = positions->add(new MenuBase("Distance"));
-    distance->add(new DistanceWizard());
+    Page *distanceWizard = distance->add(new DistanceWizard());
     distance->add(new DisplayDistance());
     distance->add(new ClearDistance());
 
@@ -78,8 +78,8 @@ Page *getRootMenu() {
     odometer->add(new TravelToDestination());
 
     MenuBase *loxo = mainMenu->add(new MenuBase("Loxo Calcs"));
-    loxo->add(new LoxoDistanceCalculation());
-    loxo->add(new LoxoDestinationCalculation());
+    loxo->add(new LoxoDistanceWizard(originWizard, destinationWizard));
+    loxo->add(new LoxoDestinationWizard(originWizard, courseWizard, distanceWizard));
     loxo->add(new CourseOffsetCalculationWizard(originWizard, destinationWizard));
 
     MenuBase *ortho = mainMenu->add(new MenuBase("Ortho"));

@@ -710,6 +710,31 @@ private:
 // the selected one's number shows in the lower left corner, and its intercepts in blue. Points off the screen are
 // arrowheads at the edge. Enter opens the selected observation, from which back and exclude return to the plot, or
 // with none selected shows the result as text. Other keys do nothing; Esc goes back to the menu.
+/*
+ * The sight selected on the Plot as the calculation reduced it at the fix, from the result log, for checking by hand:
+ * the GHA and declination, the observed altitude, the azimuth, and the residual. 1 opens the observation as it is in
+ * the list now, where it can be excluded
+ */
+class SightReductionView : public View {
+public:
+    SightReductionView() : View("Reduction") { }
+
+    // Not copied: it must stay in place while shown
+    void setSight(const result_observation_t *shown);
+
+    bool notifyCharacter(char c) override;
+
+    // Left by 1: the plot opens the observation
+    bool observationWanted = false;
+
+protected:
+    void enter() override;
+
+private:
+    const result_observation_t *sight = nullptr;
+};
+
+
 class PlotResult : public View {
 public:
     PlotResult() : View("Plot") { }
@@ -741,6 +766,7 @@ private:
     // Kept here rather than on the stack, it holds a full almanac. The one shown by detail
     observation_t observation;
     ExcludeObservationDetail detail;
+    SightReductionView reduction;
 
     void draw();
     // Returns a message if there is nothing to plot, or it could not be read

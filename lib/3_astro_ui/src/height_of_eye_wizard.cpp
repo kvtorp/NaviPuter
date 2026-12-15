@@ -25,6 +25,6 @@ void HeightOfEyeWizard::done() {
     LOG_STATUS("Height of eye set to %.2f m", input);
 
     const bool saved = save_persistence();
-    snprintf(message, sizeof(message), "Height of eye set\n%.1f m%s", input, saved ? "" : "\nnot saved");
+    snprintf(message, sizeof(message), "Height of eye set\n%.1f m%s", input, saved ? "" : "\nNOT saved");
     screen.message.show(parent, message);
 }

@@ -75,7 +75,7 @@ void ExecutePlan::resume() {
 
     if (deleteInput.goAhead && !clear_observation_lists()) {
         LOG_ERROR("ER0545", "Observations could not be cleared before the plan");
-        screen.message.show(parent, "Could not clear\nobservations");
+        screen.message.show(parent, "Observations\nNOT cleared");
         return;
     }
 

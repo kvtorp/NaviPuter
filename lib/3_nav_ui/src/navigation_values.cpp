@@ -3,6 +3,7 @@
 #include <persistence.h>
 #include <places.h>
 #include <geodesy.h>
+#include <angles.h>
 
 
 // Origin
@@ -10,7 +11,7 @@ void OriginPointWizard::done() {
     const position_coords origin = position_at_lat_lon(latitudeInput.degrees, longitudeInput.degrees);
     const bool saved = places.setOrigin(origin, PROVIDED);
 
-    screen.message.show(parent, saved ? "Origin set" : "Origin set\nnot saved", origin);
+    screen.message.show(parent, saved ? "Origin set" : "Origin set\nNOT saved", origin);
 }
 
 
@@ -35,7 +36,7 @@ void DestinationPointWizard::done() {
     const position_coords destination = position_at_lat_lon(latitudeInput.degrees, longitudeInput.degrees);
     const bool saved = places.setDestination(destination, PROVIDED);
 
-    screen.message.show(parent, saved ? "Destination set" : "Destination set\nnot saved", destination);
+    screen.message.show(parent, saved ? "Destination set" : "Destination set\nNOT saved", destination);
 }
 
 
@@ -49,7 +50,7 @@ static bool set_value(const scalar_p &scalar, double *value) {
 static void show_set(Page *parent, const char *what, const char *text) {
     char message[MESSAGE_LENGTH];
     const bool saved = save_persistence();
-    snprintf(message, sizeof(message), "%s set\n%s%s", what, text, saved ? "" : "\nnot saved");
+    snprintf(message, sizeof(message), "%s set\n%s%s", what, text, saved ? "" : "\nNOT saved");
     screen.message.show(parent, message);
 }
 
@@ -63,7 +64,7 @@ bool CourseWizard::current(double *value) const {
 }
 
 void CourseWizard::formatValue(char *text, const size_t size, const double value) const {
-    snprintf(text, size, "%05.1f°", value);
+    format_bearing(text, size, value);
 }
 
 void CourseWizard::done() {
@@ -155,19 +156,26 @@ static void show_position(Page *parent, const position_p &place, const char *pro
 
 
 // Shows a scalar and its unit with its provenance, or that there is none. The unit is written as it follows the
-// number: " nm" with a space, "°" without
+// number: " nm" with a space; a null unit makes it a bearing, 045.0°, as a compass reads it
 static void show_scalar(Page *parent, const scalar_p &scalar, const char *unit, const char *provided,
                         const char *calculated, const char *none) {
+    char value[24];
     char text[MESSAGE_LENGTH];
+
+    if (unit == nullptr) {
+        format_bearing(value, sizeof(value), scalar.value);
+    } else {
+        snprintf(value, sizeof(value), "%.1f%s", scalar.value, unit);
+    }
 
     switch (scalar.provenance) {
         case PROVIDED:
-            snprintf(text, sizeof(text), "%s\n%.1f%s", provided, scalar.value, unit);
+            snprintf(text, sizeof(text), "%s\n%s", provided, value);
             screen.message.show(parent, text);
             break;
 
         case CALCULATED:
-            snprintf(text, sizeof(text), "%s\n%.1f%s", calculated, scalar.value, unit);
+            snprintf(text, sizeof(text), "%s\n%s", calculated, value);
             screen.message.show(parent, text);
             break;
 
@@ -217,7 +225,7 @@ static void show_cleared(Page *parent, const char *cleared, const char *notSaved
 
 
 void DisplayOrigin::enter() {
-    show_position(parent, places.origin(), "Origin", "Calculated Origin", "No Origin");
+    show_position(parent, places.origin(), "Origin", "Calculated origin", "No origin");
 }
 
 
@@ -227,12 +235,12 @@ bool ClearOrigin::ask(char *text, const size_t size) {
 
 void ClearOrigin::act() {
     const bool cleared = places.clearOrigin();
-    screen.message.show(parent, cleared ? "Origin cleared" : "Origin\nnot cleared");
+    screen.message.show(parent, cleared ? "Origin cleared" : "Origin\nNOT cleared");
 }
 
 
 void DisplayDestination::enter() {
-    show_position(parent, places.destination(), "Destination", "Calculated Destination", "No Destination");
+    show_position(parent, places.destination(), "Destination", "Calculated destination", "No destination");
 }
 
 
@@ -242,12 +250,12 @@ bool ClearDestination::ask(char *text, const size_t size) {
 
 void ClearDestination::act() {
     const bool cleared = places.clearDestination();
-    screen.message.show(parent, cleared ? "Destination cleared" : "Destination\nnot cleared");
+    screen.message.show(parent, cleared ? "Destination cleared" : "Destination\nNOT cleared");
 }
 
 
 void DisplayCourse::enter() {
-    show_scalar(parent, Persistence.getCourse(), "°", "Course", "Calculated Course", "No Course");
+    show_scalar(parent, Persistence.getCourse(), nullptr, "Course", "Calculated course", "No course");
 }
 
 
@@ -257,12 +265,12 @@ bool ClearCourse::ask(char *text, const size_t size) {
 
 void ClearCourse::act() {
     Persistence.clearCourse();
-    show_cleared(parent, "Course cleared", "Course cleared\nnot saved");
+    show_cleared(parent, "Course cleared", "Course cleared\nNOT saved");
 }
 
 
 void DisplayDistance::enter() {
-    show_scalar(parent, Persistence.getDistance(), " nm", "Distance", "Calculated Distance", "No Distance");
+    show_scalar(parent, Persistence.getDistance(), " nm", "Distance", "Calculated distance", "No distance");
 }
 
 
@@ -272,12 +280,12 @@ bool ClearDistance::ask(char *text, const size_t size) {
 
 void ClearDistance::act() {
     Persistence.clearDistance();
-    show_cleared(parent, "Distance cleared", "Distance cleared\nnot saved");
+    show_cleared(parent, "Distance cleared", "Distance cleared\nNOT saved");
 }
 
 
 void DisplaySpeed::enter() {
-    show_scalar(parent, Persistence.getSpeed(), " kn", "Speed", "Calculated Speed", "No Speed");
+    show_scalar(parent, Persistence.getSpeed(), " kn", "Speed", "Calculated speed", "No speed");
 }
 
 
@@ -287,12 +295,12 @@ bool ClearSpeed::ask(char *text, const size_t size) {
 
 void ClearSpeed::act() {
     Persistence.clearSpeed();
-    show_cleared(parent, "Speed cleared", "Speed cleared\nnot saved");
+    show_cleared(parent, "Speed cleared", "Speed cleared\nNOT saved");
 }
 
 
 void DisplayDuration::enter() {
-    show_scalar(parent, Persistence.getDuration(), " h", "Duration", "Calculated Duration", "No Duration");
+    show_scalar(parent, Persistence.getDuration(), " h", "Duration", "Calculated duration", "No duration");
 }
 
 
@@ -302,7 +310,7 @@ bool ClearDuration::ask(char *text, const size_t size) {
 
 void ClearDuration::act() {
     Persistence.clearDuration();
-    show_cleared(parent, "Duration cleared", "Duration cleared\nnot saved");
+    show_cleared(parent, "Duration cleared", "Duration cleared\nNOT saved");
 }
 
 
@@ -322,7 +330,7 @@ bool ClearOdometer::ask(char *text, const size_t size) {
 
 void ClearOdometer::act() {
     Persistence.setOdometer(0);
-    show_cleared(parent, "Odometer cleared", "Odometer cleared\nnot saved");
+    show_cleared(parent, "Odometer cleared", "Odometer cleared\nNOT saved");
 }
 
 
@@ -332,8 +340,8 @@ void TravelToDestination::enter() {
     char text[MESSAGE_LENGTH];
 
     if (!travel.travelled) {
-        snprintf(text, sizeof(text), "Nothing travelled%s%s", travel.originMissing ? "\nNo Origin set" : "",
-                 travel.destinationMissing ? "\nNo Destination set" : "");
+        snprintf(text, sizeof(text), "Nothing travelled%s%s", travel.originMissing ? "\nNo origin set" : "",
+                 travel.destinationMissing ? "\nNo destination set" : "");
         screen.message.show(parent, text);
         return;
     }
@@ -341,7 +349,7 @@ void TravelToDestination::enter() {
     // The destination reached is the origin now, and no longer a destination
     const bool moved = places.setOrigin(destination.position, destination.provenance) && places.clearDestination();
 
-    snprintf(text, sizeof(text), "Leg %.1f nm\nOdometer %.1f nm\n%s", travel.leg, travel.odometer,
-             travel.saved && moved ? "Origin now" : "Not saved, origin");
+    snprintf(text, sizeof(text), "Leg %.1f nm\nOdometer %.1f nm\nOrigin now%s", travel.leg, travel.odometer,
+             travel.saved && moved ? "" : "\nNOT saved");
     screen.message.show(parent, text, destination.position);
 }

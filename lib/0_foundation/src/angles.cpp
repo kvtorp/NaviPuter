@@ -66,3 +66,54 @@ void format_dms(char *text, const size_t size, const double degrees) {
 
     snprintf(text, size, "%s%ld° %02ld' %02ld.%02ld\"", sign, units, minutes, seconds, hundredths);
 }
+
+// The sign, the whole units and the minutes to a tenth, rounded so that it carries into the minutes and the units
+static void split_tenths(const double angle, const char **sign, long *units, long *minutes, long *tenths) {
+    const long total = lround(fabs(angle) * 600);
+
+    *sign = angle < 0 && total != 0 ? "-" : "";
+    *units = total / 600;
+    *minutes = total / 10 % 60;
+    *tenths = total % 10;
+}
+
+void format_dm(char *text, const size_t size, const double degrees) {
+    if (!isfinite(degrees)) {
+        snprintf(text, size, "undefined");
+        return;
+    }
+
+    const char *sign = "";
+    long units = 0;
+    long minutes = 0;
+    long tenths = 0;
+    split_tenths(degrees, &sign, &units, &minutes, &tenths);
+
+    snprintf(text, size, "%s%ld°%02ld.%ld'", sign, units, minutes, tenths);
+}
+
+void format_hm(char *text, const size_t size, const double hours) {
+    if (!isfinite(hours)) {
+        snprintf(text, size, "undefined");
+        return;
+    }
+
+    const char *sign = "";
+    long units = 0;
+    long minutes = 0;
+    long tenths = 0;
+    split_tenths(hours, &sign, &units, &minutes, &tenths);
+
+    snprintf(text, size, "%s%ldh %02ld.%ldm", sign, units, minutes, tenths);
+}
+
+// Rounded before it is wrapped, so that 359.96 shows as 000.0
+void format_bearing(char *text, const size_t size, const double degrees) {
+    if (!isfinite(degrees)) {
+        snprintf(text, size, "undefined");
+        return;
+    }
+
+    const double tenths = fmod(fmod(round(degrees * 10), 3600) + 3600, 3600);
+    snprintf(text, size, "%05.1f°", tenths / 10);
+}

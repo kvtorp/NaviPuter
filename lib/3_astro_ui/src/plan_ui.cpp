@@ -256,7 +256,7 @@ void PlanWizard::addBody() {
 
     if (!saved) {
         LOG_ERROR("ER0544", "Body %u could not be added to the plan", (unsigned) bodyInput.body);
-        screen.message.show(parent, "Body could not be\nadded to the plan");
+        screen.message.show(parent, "Body NOT added\nto the plan");
         return;
     }
 

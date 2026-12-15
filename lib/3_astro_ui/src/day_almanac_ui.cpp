@@ -404,15 +404,16 @@ void DayAlmanacView::draw() {
 }
 
 
-// The sextant altitude at a meridian passage, in degrees and minutes, or below the horizon
+// The sextant altitude at a meridian passage, as the sextant is set: d°mm.m'; or below the horizon
 static void format_altitude(char *text, const size_t size, const day_event_t &event) {
     if (isnan(event.altitude)) {
         snprintf(text, size, "Below the horizon");
         return;
     }
 
-    const long minutes = lround(rad2deg(event.altitude) * 60);
-    snprintf(text, size, "Hs %s%ld°%02ld'", minutes < 0 ? "-" : "", labs(minutes) / 60, labs(minutes) % 60);
+    char angle[24];
+    format_dm(angle, sizeof(angle), rad2deg(event.altitude));
+    snprintf(text, size, "Hs %s", angle);
 }
 
 /*

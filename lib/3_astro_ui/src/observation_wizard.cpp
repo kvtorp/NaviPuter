@@ -1,5 +1,6 @@
 #include "stars_ui.h"
 #include <calendar.h>
+#include <angles.h>
 #include <astro_logging.h>
 #include <device_clock.h>
 #include <ephemeris_files.h>
@@ -158,7 +159,7 @@ bool ObservationWizard::wrapProcess() {
 
     if (observation.state != observation_t::COMPLETE) {
         LOG_ERROR("ER0504", "Sight reduction failed");
-        snprintf(resultMessage, sizeof(resultMessage), "Sight reduction failed\nNot saved");
+        snprintf(resultMessage, sizeof(resultMessage), "Sight NOT reduced\nNOT saved");
         return false;
     }
 
@@ -170,15 +171,18 @@ bool ObservationWizard::wrapProcess() {
 
     if (!added) {
         LOG_ERROR("ER0505", "Observation could not be saved");
-        snprintf(resultMessage, sizeof(resultMessage), "Sight reduced, but\ncould not be saved");
+        snprintf(resultMessage, sizeof(resultMessage), "Sight reduced\nNOT saved");
         return false;
     }
 
+    // As the sextant reads it, however it was typed
     const timepoint_t sightTime = get_now();
+    char altitudeText[24];
+    format_dm(altitudeText, sizeof(altitudeText), rad2deg(altitudeInput.altitude));
     snprintf(savedText, sizeof(savedText), "Saved %lu\n%s\n%04lu-%02lu-%02lu %02lu:%02lu:%02lu\nAltitude %s\n\n"
              "Next body, or Esc", (unsigned long) number + 1, bodyText, (unsigned long) sightTime.year,
              (unsigned long) sightTime.month, (unsigned long) sightTime.day, (unsigned long) sightTime.hour,
-             (unsigned long) sightTime.minute, (unsigned long) sightTime.second, altitudeInput.typed);
+             (unsigned long) sightTime.minute, (unsigned long) sightTime.second, altitudeText);
     LOG_STATUS("Observation %lu saved: %s", (unsigned long) number + 1, bodyText);
     return true;
 }

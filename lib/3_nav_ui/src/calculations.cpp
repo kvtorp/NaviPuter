@@ -1,6 +1,7 @@
 #include "calculations.h"
 #include <persistence.h>
 #include <places.h>
+#include <angles.h>
 
 
 // The values a calculation could not do without, a line each
@@ -13,7 +14,7 @@ static void print_missing(const bool missing, const char *line) {
 
 static void print_not_saved(const bool saved) {
     if (!saved) {
-        screen.println("Not saved");
+        screen.println("NOT saved");
     }
 }
 
@@ -31,15 +32,17 @@ void LoxoDistanceCalculation::enter() {
 
     const course_distance_t result = calculate_course_distance(places.origin(), places.destination());
 
-    print_missing(result.originMissing, "No Origin set");
-    print_missing(result.destinationMissing, "No Destination set");
+    print_missing(result.originMissing, "No origin set");
+    print_missing(result.destinationMissing, "No destination set");
 
     if (!result.calculated) {
         screen.update();
         return;
     }
 
-    screen.printf("Course: %.1f°\n", result.course);
+    char bearing[24];
+    format_bearing(bearing, sizeof(bearing), result.course);
+    screen.printf("Course: %s\n", bearing);
     screen.printf("Distance: %.1f nm\n", result.distance);
 
     if (result.durationCalculated) {
@@ -61,9 +64,9 @@ void LoxoDestinationCalculation::enter() {
 
     const destination_t result = calculate_destination(places.origin());
 
-    print_missing(result.originMissing, "No Origin set");
-    print_missing(result.courseMissing, "No Course set");
-    print_missing(result.distanceMissing, "No Distance set");
+    print_missing(result.originMissing, "No origin set");
+    print_missing(result.courseMissing, "No course set");
+    print_missing(result.distanceMissing, "No distance set");
     print_missing(result.poleReached, "Course reaches pole");
 
     if (!result.calculated) {
@@ -86,8 +89,8 @@ void CourseOffsetCalculation::enter() {
     const course_offset_result_t result = calculate_course_offset(*offset, places.origin(), places.destination());
     const bool cleared = !result.destinationPassed || places.clearDestination();
 
-    print_missing(result.toDestination.originMissing, "No Origin set");
-    print_missing(result.toDestination.destinationMissing, "No Destination set");
+    print_missing(result.toDestination.originMissing, "No origin set");
+    print_missing(result.toDestination.destinationMissing, "No destination set");
 
     if (!result.toDestination.calculated) {
         screen.update();
@@ -96,7 +99,7 @@ void CourseOffsetCalculation::enter() {
 
     if (result.within) {
         screen.println("ALREADY WITHIN");
-        screen.printf("%.1f nm of Destination\n", offset->distance.value);
+        screen.printf("%.1f nm of destination\n", offset->distance.value);
         screen.printf("Distance %.1f nm\n", result.toDestination.distance);
         screen.println("No course set");
         print_not_saved(result.saved);
@@ -104,9 +107,13 @@ void CourseOffsetCalculation::enter() {
         return;
     }
 
-    screen.printf("Base course: %.1f°\n", result.toDestination.course);
+    char base[24];
+    char course[24];
+    format_bearing(base, sizeof(base), result.toDestination.course);
+    format_bearing(course, sizeof(course), result.course);
+    screen.printf("Base course: %s\n", base);
     screen.printf("Course offset: %.1f°\n", result.offset);
-    screen.printf("New course: %.1f°\n", result.course);
+    screen.printf("New course: %s\n", course);
     print_not_saved(result.saved && cleared);
     screen.update();
 }
@@ -114,7 +121,7 @@ void CourseOffsetCalculation::enter() {
 
 void OffsetDistanceWizard::printQuestion() {
     screen.println("Distance to pass");
-    screen.println("Destination by, nm");
+    screen.println("destination by, nm");
 }
 
 void OffsetDistanceWizard::formatValue(char *text, const size_t size, const double value) const {
@@ -158,76 +165,101 @@ bool OffsetDirectionWizard::notifyCharacter(const char c) {
 }
 
 
-void CourseOffsetCalculationWizard::enter() {
-    // The offset only shapes one course
-    offset = course_offset_t{};
-    asked = NO_STEP;
+// ************** Guided calculations
 
+void GuidedCalculation::enter() {
+    asked = nullptr;
     askNext();
 }
 
 
-void CourseOffsetCalculationWizard::resume() {
+void GuidedCalculation::resume() {
     askNext();
 }
 
 
-// The first value still missing, or the calculation when none is
-CourseOffsetCalculationWizard::step_t CourseOffsetCalculationWizard::missingStep() const {
-    if (places.origin().provenance == NOT_SET) {
-        return ORIGIN;
-    }
-
-    if (places.destination().provenance == NOT_SET) {
-        return DESTINATION;
-    }
-
-    if (offset.distance.provenance == NOT_SET) {
-        return OFFSET_DISTANCE;
-    }
-
-    if (offset.direction.provenance == NOT_SET) {
-        return OFFSET_DIRECTION;
-    }
-
-    return CALCULATION;
-}
-
-
-void CourseOffsetCalculationWizard::askNext() {
-    const step_t step = missingStep();
+void GuidedCalculation::askNext() {
+    Page *step = missingStep();
 
     // The step just asked for came back without its value: Esc, or not a valid entry
-    if (step == asked) {
+    if (step != nullptr && step == asked) {
         leave();
         return;
     }
 
     asked = step;
 
-    switch (step) {
-        case ORIGIN:
-            originWizard->open(this);
-            break;
-
-        case DESTINATION:
-            destinationWizard->open(this);
-            break;
-
-        case OFFSET_DISTANCE:
-            distanceWizard.open(this);
-            break;
-
-        case OFFSET_DIRECTION:
-            directionWizard.open(this);
-            break;
-
-        case CALCULATION:
-            // The result shows until a key is pressed, then back where the wizard was opened
-            calculation.open(parent);
-            break;
-
-        case NO_STEP:
-            break;
+    if (step == nullptr) {
+        calculation()->open(parent);
+        return;
     }
+
+    step->open(this);
+}
+
+
+Page *LoxoDistanceWizard::missingStep() {
+    if (places.origin().provenance == NOT_SET) {
+        return originWizard;
+    }
+
+    if (places.destination().provenance == NOT_SET) {
+        return destinationWizard;
+    }
+
+    return nullptr;
+}
+
+
+// As calculate_destination has them
+Page *LoxoDestinationWizard::missingStep() {
+    const scalar_p distance = Persistence.getDistance();
+    const scalar_p speed = Persistence.getSpeed();
+    const scalar_p duration = Persistence.getDuration();
+    const bool distanceSet = distance.provenance != NOT_SET && distance.value != 0;
+    const bool speedSet = speed.provenance != NOT_SET && speed.value != 0;
+    const bool durationSet = duration.provenance != NOT_SET && duration.value != 0;
+
+    if (places.origin().provenance == NOT_SET) {
+        return originWizard;
+    }
+
+    if (Persistence.getCourse().provenance == NOT_SET) {
+        return courseWizard;
+    }
+
+    if (!distanceSet && !(speedSet && durationSet)) {
+        return distanceWizard;
+    }
+
+    return nullptr;
+}
+
+
+void CourseOffsetCalculationWizard::enter() {
+    // The offset only shapes one course
+    offset = course_offset_t{};
+
+    GuidedCalculation::enter();
+}
+
+
+Page *CourseOffsetCalculationWizard::missingStep() {
+    if (places.origin().provenance == NOT_SET) {
+        return originWizard;
+    }
+
+    if (places.destination().provenance == NOT_SET) {
+        return destinationWizard;
+    }
+
+    if (offset.distance.provenance == NOT_SET) {
+        return &distanceWizard;
+    }
+
+    if (offset.direction.provenance == NOT_SET) {
+        return &directionWizard;
+    }
+
+    return nullptr;
 }

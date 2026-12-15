@@ -109,7 +109,7 @@ private:
  */
 class SavePositionWaypoint : public WizardBase {
 public:
-    // fromFix: the last fix of the result log; else the origin
+    // fromFix: the last fix, FIX; else the origin
     SavePositionWaypoint(const char *n, const bool fromFix) : WizardBase(n), fromFix(fromFix) { }
 
     void resume() override;
@@ -120,6 +120,7 @@ protected:
 private:
     const bool fromFix;
     position_coords position = {};
+    bool calculated = false;
     NameInput nameInput{"Waypoint name"};
 };
 

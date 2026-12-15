@@ -40,9 +40,9 @@ typedef struct result_observation_t {
     int8_t limb = LIMB_CENTER;
     double indexCompensation = 0;   // Radians
     double heightOfEye = 0;         // Meters
-    double observedAltitude = 0;    // Radians, geocentric: dip, refraction, limb and parallax applied
+    double observedAltitude = 0;    // Radians, Ho: above the geodetic horizon, index, dip, refraction and limb applied
     double azimuth = 0;             // Radians, true, from the fix
-    double rightAscension = 0;      // Radians, apparent, of date
+    double rightAscension = 0;      // Radians, apparent, of date, topocentric: seen from the fix, parallax in
     double declination = 0;         // Radians, apparent, of date
     double greenwichHourAngle = 0;  // Radians
     double residual = 0;            // nm, observed minus computed altitude at the fix: positive is towards the body

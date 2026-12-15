@@ -21,5 +21,5 @@ bool ClearObservations::ask(char *text, const size_t size) {
 void ClearObservations::act() {
     const bool cleared = clear_observation_lists();
 
-    screen.message.show(parent, cleared ? "Observations cleared" : "Could not clear\nobservations");
+    screen.message.show(parent, cleared ? "Observations cleared" : "Observations\nNOT cleared");
 }

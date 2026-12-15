@@ -27,6 +27,6 @@ void ShapeRatioWizard::done() {
     LOG_STATUS("Shape ratio threshold set to %.3f", input);
 
     const bool saved = save_persistence();
-    snprintf(message, sizeof(message), "Shape ratio set\n%.2f%s", input, saved ? "" : "\nnot saved");
+    snprintf(message, sizeof(message), "Shape ratio set\n%.2f%s", input, saved ? "" : "\nNOT saved");
     screen.message.show(parent, message);
 }

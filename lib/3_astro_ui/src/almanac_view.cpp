@@ -23,7 +23,8 @@ void AlmanacView::enter() {
     screen.update();
 }
 
-// The name, the right ascension and declination of date, and, with the origin known, where to find the body from it
+// The name, the GHA, declination and right ascension of date, and, with the origin known, where to find the body from
+// it. Angles as the instrument takes them: the sextant and the chart d°mm.m', the compass a tenth of a degree
 void AlmanacView::computeBody() {
     almanac_t almanac;
 
@@ -51,15 +52,22 @@ void AlmanacView::computeBody() {
     double degrees = 0;
     right_ascension_declination(almanac.step10.directionOfDate, &hours, &degrees);
 
-    char rightAscension[24];
+    // The Greenwich hour angle: westward from Greenwich to the body's ground point
+    const Vector3D &ground = almanac.step11.groundLocation;
+    const double greenwich = rad2deg(-atan2(ground.y, ground.x));
+
+    char hourAngle[24];
     char declination[24];
-    format_hms(rightAscension, sizeof(rightAscension), hours);
-    format_dms(declination, sizeof(declination), degrees);
+    char rightAscension[24];
+    format_dm(hourAngle, sizeof(hourAngle), greenwich < 0 ? greenwich + 360 : greenwich);
+    format_dm(declination, sizeof(declination), fabs(degrees));
+    format_hm(rightAscension, sizeof(rightAscension), hours);
 
     screen.println(starNames.getName(body).buffer);
-    screen.printf("RA  %s\n", rightAscension);
+    screen.printf("GHA %s\n", hourAngle);
+    screen.printf("Dec %s %c\n", declination, degrees < 0 ? 'S' : 'N');
     // The last line of the screen ends without a newline, which would scroll it
-    screen.printf("Dec %s", declination);
+    screen.printf("RA  %s", rightAscension);
 
     const position_p origin = places.origin();
 
@@ -85,17 +93,13 @@ void AlmanacView::computeBody() {
         return;
     }
 
-    // As a course, to a tenth of a degree, as a compass reads it. Rounded before it is kept in [0, 360), so that 359.96
-    // shows as 0.0. Undefined at a pole
-    char azimuth[24] = "undefined";
+    // As a compass reads it; undefined at a pole
+    char azimuth[24];
+    format_bearing(azimuth, sizeof(azimuth), rad2deg(horizon.azimuth));
 
-    if (!isnan(horizon.azimuth)) {
-        snprintf(azimuth, sizeof(azimuth), "%.1f°", fmod(round(rad2deg(horizon.azimuth) * 10), 3600) / 10);
-    }
-
-    // The sextant altitude: what the eye sees above the sea horizon, at the height of eye
+    // The sextant altitude: what the eye sees above the sea horizon, at the height of eye, to set the sextant to
     char altitude[24];
-    format_dms(altitude, sizeof(altitude), rad2deg(horizon.sextantAltitude));
+    format_dm(altitude, sizeof(altitude), rad2deg(horizon.sextantAltitude));
 
     screen.printf("\nAz  %s\n", azimuth);
     screen.printf("Alt %s", altitude);

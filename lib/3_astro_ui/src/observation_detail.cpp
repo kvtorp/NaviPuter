@@ -5,12 +5,11 @@
 #include <observation_files.h>
 
 
-// Prints an angle in degrees as d°mm.m', rounded to a tenth of a minute
+// Prints an angle in degrees as d°mm.m', rounded to a tenth of a minute, as the sextant reads it
 static void print_angle(const char *label, const double degrees) {
-    const long tenths = lround(fabs(degrees) * 600.0);
-
-    screen.printf("%s%s%ld°%02ld.%ld'\n", label, degrees < 0 ? "-" : "", tenths / 600, (tenths / 10) % 60,
-                          tenths % 10);
+    char text[24];
+    format_dm(text, sizeof(text), degrees);
+    screen.printf("%s%s\n", label, text);
 }
 
 void ObservationDetail::setObservation(const uint32_t n, const observation_t *shown) {
@@ -34,7 +33,9 @@ void ObservationDetail::enter() {
     const bool azimuthKnown = (location.x != 0 || location.y != 0 || location.z != 0) && !isnan(azimuth);
 
     if (azimuthKnown) {
-        print_angle("Azimuth  ", rad2deg(azimuth));
+        char bearing[24];
+        format_bearing(bearing, sizeof(bearing), rad2deg(azimuth));
+        screen.printf("Azimuth  %s\n", bearing);
     } else {
         screen.println("Azimuth unknown");
     }
@@ -98,7 +99,7 @@ const char *ObservationDetail::wrapRemove() {
 
     if (!deleted) {
         LOG_ERROR("ER0518", "Observation %lu could not be deleted", (unsigned long) (number + 1));
-        return "Could not delete\nobservation";
+        return "Observation\nNOT deleted";
     }
 
     // Intercepts refer to observations by number, which a delete shifts: they go, and come back on Calculate
@@ -106,7 +107,7 @@ const char *ObservationDetail::wrapRemove() {
 
     if (!cleared) {
         LOG_ERROR("ER0520", "Intercepts could not be cleared after a delete");
-        return "Observation deleted\nIntercepts not cleared";
+        return "Observation deleted\nIntercepts NOT cleared";
     }
 
     LOG_STATUS("Observation %lu deleted", (unsigned long) (number + 1));

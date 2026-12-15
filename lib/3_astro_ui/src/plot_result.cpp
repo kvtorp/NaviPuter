@@ -1,5 +1,7 @@
 #include "stars_ui.h"
 #include <algorithm>
+#include <angles.h>
+#include <ephemeris_files.h>
 #include <geodesy.h>
 #include <logging.h>
 #include <observation_files.h>
@@ -90,6 +92,12 @@ void PlotResult::showText() {
 }
 
 void PlotResult::resume() {
+    if (reduction.observationWanted) {
+        reduction.observationWanted = false;
+        openSelected();
+        return;
+    }
+
     if (!fixShown) {
         enter();
         return;
@@ -106,7 +114,64 @@ void PlotResult::notifyEnter() {
         return;
     }
 
-    openSelected();
+    // The sight as it was reduced; back comes back to the plot, with the selection kept
+    keepSelection = true;
+    screen.restoreLayout();
+    reduction.setSight(&selectedObservation);
+    reduction.open(this);
+}
+
+
+// ************** The sight's reduction
+
+void SightReductionView::setSight(const result_observation_t *shown) {
+    sight = shown;
+}
+
+// The angles as the sextant and the chart take them, the azimuth as it is plotted
+void SightReductionView::enter() {
+    observationWanted = false;
+    screen.clearScreen();
+
+    const timepoint_t &time = sight->time;
+    screen.printf("%s %02lu:%02lu:%02lu\n", starNames.getName(sight->body).buffer, (unsigned long) time.hour,
+                  (unsigned long) time.minute, (unsigned long) time.second);
+
+    // An observation that was not reduced at the fix has all zero
+    if (sight->observedAltitude == 0) {
+        screen.println("Not reduced at the fix");
+        screen.printBottomCorners("1: Observation", "");
+        screen.update();
+        return;
+    }
+
+    char text[24];
+    const double greenwich = rad2deg(sight->greenwichHourAngle);
+    const double declination = rad2deg(sight->declination);
+
+    format_dm(text, sizeof(text), greenwich);
+    screen.printf("GHA %s\n", text);
+    format_dm(text, sizeof(text), fabs(declination));
+    screen.printf("Dec %s %c\n", text, declination < 0 ? 'S' : 'N');
+    format_dm(text, sizeof(text), rad2deg(sight->observedAltitude));
+    screen.printf("Ho  %s\n", text);
+    format_bearing(text, sizeof(text), rad2deg(sight->azimuth));
+    screen.printf("Zn  %s\n", text);
+    // In nm, which are minutes of arc: positive is towards the body; none when it rounds to nothing
+    const bool none = fabs(sight->residual) < 0.05;
+    screen.printf("Res %.1f' %s\n", fabs(sight->residual), none ? "" : sight->residual < 0 ? "away" : "towards");
+    screen.printBottomCorners("1: Observation", "");
+    screen.update();
+}
+
+bool SightReductionView::notifyCharacter(const char c) {
+    if (c == '1') {
+        observationWanted = true;
+        leave();
+        return false;
+    }
+
+    return View::notifyCharacter(c);
 }
 
 // The selected observation as it is in the list now; back and delete come back to the plot, with the selection kept
@@ -139,7 +204,7 @@ const char *PlotResult::wrapOpenSelected() {
 
     if (!fetched) {
         LOG_ERROR("ER0528", "Observation %lu could not be read for showing from the plot", (unsigned long) (number + 1));
-        return "Observation could\nnot be read";
+        return "Observation\nNOT readable";
     }
 
     const timepoint_t &listed = observation.step0.timepoint;
@@ -172,7 +237,7 @@ const char *PlotResult::wrapPlot() {
 
     if (!opened) {
         LOG_ERROR("ER0524", "Result log could not be opened for plotting");
-        return "Result log\nnot available";
+        return "Result log\nNOT available";
     }
 
     const uint32_t count = resultLog.results.getCount();
@@ -187,7 +252,7 @@ const char *PlotResult::wrapPlot() {
     if (!fetched) {
         LOG_ERROR("ER0525", "Last result could not be read for plotting");
         resultLog.end();
-        return "Last result\ncould not be read";
+        return "Last result\nNOT readable";
     }
 
     if (result.fix.outcome == fix_result_t::NO_FIX || result.fix.outcome == fix_result_t::RUN_TOO_LONG) {
@@ -302,7 +367,7 @@ const char *PlotResult::drawIntercepts(const int32_t centreX, const int32_t cent
 
         if (!fetched) {
             LOG_ERROR("ER0526", "Intercept %lu of the result could not be read for plotting", (unsigned long) i);
-            return "Intercepts could\nnot be read";
+            return "Intercepts\nNOT readable";
         }
 
         // The result log holds every observation of the list, in order, so the selection is a list number
@@ -372,7 +437,7 @@ const char *PlotResult::readSelected() {
 
     if (!fetched) {
         LOG_ERROR("ER0527", "Observation %ld of the result could not be read for plotting", (long) (selected + 1));
-        return "Observation could\nnot be read";
+        return "Observation\nNOT readable";
     }
 
     return nullptr;

@@ -2,7 +2,6 @@
 #include <waypoint_library.h>
 #include <persistence.h>
 #include <places.h>
-#include <result_log.h>
 #include <geodesy.h>
 #include <string.h>
 
@@ -26,7 +25,8 @@ static void describe(char *text, const size_t size, const char *heading, const w
     snprintf(text, size, "%s WP%lu\n%s", heading, (unsigned long) waypoint.number, waypoint.name.buffer);
 }
 
-// A waypoint added, and what became of it on the screen; its name may have been given a suffix
+// A waypoint added, and what became of it on the screen; its name may have been given a suffix. A calculated one says
+// so, as the places do
 static void add_and_show(Page *parent, waypoint_t *waypoint) {
     char text[MESSAGE_LENGTH];
     const bool added = waypointLibrary.add(waypoint);
@@ -37,6 +37,7 @@ static void add_and_show(Page *parent, waypoint_t *waypoint) {
     }
 
     describe(text, sizeof(text), "Saved", *waypoint);
+    strncat(text, waypoint->provenance == WAYPOINT_CALCULATED ? "\ncalculated" : "", sizeof(text) - strlen(text) - 1);
     screen.message.show(parent, text, waypoint->position);
 }
 
@@ -179,7 +180,7 @@ void FindWaypoint::act(const char c) {
 
     if (state == CONFIRMING && c == '0') {
         const bool removed = waypointLibrary.remove(chosen.slot);
-        describe(text, sizeof(text), removed ? "Deleted" : "Not deleted", chosen);
+        describe(text, sizeof(text), removed ? "Deleted" : "NOT deleted", chosen);
         screen.message.show(parent, text);
         return;
     }
@@ -212,7 +213,7 @@ void FindWaypoint::setPlace(const bool origin) {
     const bool saved = origin ? places.setOrigin(chosen.position, PROVIDED, chosen.provenance)
                               : places.setDestination(chosen.position, PROVIDED, chosen.provenance);
     describe(text, sizeof(text), origin ? "Origin:" : "Destination:", chosen);
-    strncat(text, saved ? "" : "\nnot saved", sizeof(text) - strlen(text) - 1);
+    strncat(text, saved ? "" : "\nNOT saved", sizeof(text) - strlen(text) - 1);
     screen.message.show(parent, text, chosen.position);
 }
 
@@ -231,7 +232,7 @@ void PlaceFromFix::enter() {
                               : places.setDestination(fix.position, fix.provenance, WAYPOINT_FROM_FIX);
     char text[MESSAGE_LENGTH];
     snprintf(text, sizeof(text), "%s the fix%s%s", origin ? "Origin:" : "Destination:",
-             fix.provenance == CALCULATED ? "\ncalculated" : "", saved ? "" : "\nnot saved");
+             fix.provenance == CALCULATED ? "\ncalculated" : "", saved ? "" : "\nNOT saved");
     screen.message.show(parent, text, fix.position);
 }
 
@@ -291,32 +292,17 @@ void NewWaypoint::resume() {
 
 // ************** Save the fix, the origin
 
-// The position of the last fix of the result log; false if there is none, or it did not converge
-static bool last_fix(position_coords *position) {
-    result_entry_t entry;
-    ResultLog &log = last_result_log();
-    const bool opened = log.begin();
-    const uint32_t count = opened ? log.results.getCount() : 0;
-    const bool read = count > 0 && log.results.get(count - 1, &entry);
-
-    if (opened) {
-        log.end();
-    }
-
-    *position = entry.fix.position;
-    return read && entry.fix.outcome == fix_result_t::CONVERGED;
-}
-
+// The fix is FIX, as From last fix has it: calculated where the calculation did not converge
 void SavePositionWaypoint::enter() {
-    const position_p origin = places.origin();
-    const bool known = fromFix ? last_fix(&position) : origin.provenance != NOT_SET;
+    const position_p place = fromFix ? places.fix() : places.origin();
 
-    if (!known) {
+    if (place.provenance == NOT_SET) {
         screen.message.show(parent, fromFix ? "No fix to save\nCalculate first" : "No origin to save");
         return;
     }
 
-    position = fromFix ? position : origin.position;
+    position = place.position;
+    calculated = place.provenance == CALCULATED;
     nameInput.open(this);
 }
 
@@ -329,7 +315,7 @@ void SavePositionWaypoint::resume() {
     waypoint_t waypoint;
     waypoint.name = nameInput.name;
     waypoint.position = position;
-    waypoint.provenance = fromFix ? WAYPOINT_FROM_FIX : WAYPOINT_FROM_ORIGIN;
+    waypoint.provenance = calculated ? WAYPOINT_CALCULATED : fromFix ? WAYPOINT_FROM_FIX : WAYPOINT_FROM_ORIGIN;
     add_and_show(parent, &waypoint);
 }
 
