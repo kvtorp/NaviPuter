@@ -137,9 +137,8 @@ void DayAlmanacView::showDetails() {
 }
 
 /*
- * , and / move the mark; past the first stop into the day before, at its last event, past the last into the day after,
- * at its first: the midnight between is one, the same in both. ; and . go a day back and on, the mark at the same time
- * of day. Other keys do nothing
+ * The arrows move the mark, an event at a time, stopping at the day's ends, its midnights. - and = go a day back and
+ * on, the mark at the same time of day, as PgUp and PgDn. Other keys do nothing
  */
 bool DayAlmanacView::notifyCharacter(const char c) {
     if (c == '1') {
@@ -158,41 +157,30 @@ bool DayAlmanacView::notifyCharacter(const char c) {
 
     const double timeOfDay = stopCount > 0 ? entries[stops[stop]].julianDate - day.start : 0;
 
-    switch (c) {
-        case ',':
-            if (stop > 0) {
-                stop--;
-                break;
-            }
+    // The arrows: an event back or on, within the day, stopping at its ends
+    const int32_t step = arrow_step(c);
 
-            stepDay(-1, day.end);
-            stop = stopCount > 1 ? (uint8_t) (stopCount - 2) : 0;
-            break;
-        case '/':
-            if (stop + 1 < stopCount) {
-                stop++;
-                break;
-            }
-
-            stepDay(1, day.start);
-            stop = stopCount > 1 ? 1 : 0;
-            break;
-        case ';':
-            stepDay(-1, 0);
-            markAt(day.start + timeOfDay);
-            break;
-        case '.':
-            stepDay(1, 0);
-            markAt(day.start + timeOfDay);
-            break;
-        case '2':
-            showDetails();
-            return false;
-        default:
-            return false;
+    if (step != 0) {
+        const int32_t moved = (int32_t) stop + step;
+        stop = (uint8_t) (moved < 0 ? 0 : moved >= (int32_t) stopCount ? (stopCount > 0 ? stopCount - 1 : 0) : moved);
+        draw();
+        return false;
     }
 
-    draw();
+    // - and =: a day back or on, the mark at the same time of day
+    const int32_t days = page_step(c);
+
+    if (days != 0) {
+        stepDay((int8_t) days, 0);
+        markAt(day.start + timeOfDay);
+        draw();
+        return false;
+    }
+
+    if (c == '2') {
+        showDetails();
+    }
+
     return false;
 }
 

@@ -104,7 +104,7 @@ protected:
     void enter() override;
 
 private:
-    uint8_t page = 0;
+    uint32_t page = 0;
 
     void draw();
 };

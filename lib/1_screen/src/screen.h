@@ -310,6 +310,22 @@ bool parse_triple(const char *text, uint32_t *first, uint32_t *second, uint32_t 
 // A position as two lines, dd'mm.m N and ddd'mm.m E, without a newline at the end
 void format_position(char *text, size_t size, const position_coords &position);
 
+// The arrow keys, unshifted, and the page keys: up or back -1, down or on 1, else 0
+int32_t arrow_step(char c);
+int32_t page_step(char c);
+
+/*
+ * The keys that move a window over a list (info/ui-consistency.md, R7): the arrows a line, - and = a page, as PgUp
+ * and PgDn, stopping at the ends. first is the index at the window's top. Returns whether the key was one of them
+ */
+bool scroll_list(char c, uint32_t *first, uint32_t window, uint32_t count);
+
+/*
+ * The same for a view of pages, where a page is the only step: the arrows and - and = alike, stopping at the ends.
+ * Returns whether the key was one of them
+ */
+bool turn_page(char c, uint32_t *page, uint32_t pages);
+
 
 /*
  * An input: asks for one value, then leaves, set telling whether it was given. Esc leaves without. An input made

@@ -14,22 +14,15 @@ void ListObservations::enter() {
 bool ListObservations::notifyCharacter(const char c) {
     const uint32_t count = observationList.getObservationCount();
 
-    switch (c) {
-        case ';':
-            first = first >= LIST_WINDOW ? first - LIST_WINDOW : 0;
-            break;
-        case '.':
-            first = first + LIST_WINDOW < count ? first + LIST_WINDOW : first;
-            break;
-        default:
-            // A line number opens that observation
-            if (c >= '1' && c < '1' + (char) LIST_WINDOW) {
-                open(first + (c - '1'));
-            }
-            return false;
+    if (scroll_list(c, &first, LIST_WINDOW, count)) {
+        draw();
+        return false;
     }
 
-    draw();
+    // A line number opens that observation
+    if (c >= '1' && c < '1' + (char) LIST_WINDOW) {
+        open(first + (c - '1'));
+    }
 
     return false;
 }

@@ -43,22 +43,23 @@ void EclipseList::resume() {
     draw();
 }
 
-// The arrow keys, unshifted: ; up and , left to the one before, . down and / right to the one after
+// The arrow keys, unshifted, to the eclipse before or after; - and = a screen of them. Where the calendar ends, they
+// stop
 bool EclipseList::notifyCharacter(const char c) {
-    switch (c) {
-        case ';':
-        case ',':
-            stepBack();
-            break;
-        case '.':
-        case '/':
-            stepOn();
-            break;
-        default:
-            return false;
+    const int32_t step = arrow_step(c) + page_step(c) * ECLIPSE_LINES;
+
+    for (int32_t n = 0; n < step; n++) {
+        stepOn();
     }
 
-    draw();
+    for (int32_t n = 0; n > step; n--) {
+        stepBack();
+    }
+
+    if (step != 0) {
+        draw();
+    }
+
     return false;
 }
 

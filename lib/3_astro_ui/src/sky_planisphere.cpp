@@ -62,8 +62,8 @@ static sky_frame_t frame;
  * The zoom: a slice of the sky filling the display. Eight slices of 90 degrees of azimuth, from the zenith to the
  * horizon, centred on north, north-east, east and on around, each overlapping its neighbours by half; and a ninth,
  * the cap within the 45 degree circle. North stays up, as in the whole view: held against the night sky, a display
- * that turned with the zoom or the mark would disorient the navigator. q shows the slice the marked body is most
- * central in, and follows the mark; q again, the whole sky
+ * that turned with the zoom or the mark would disorient the navigator. q zooms in to the slice the marked body is
+ * most central in, and follows the mark; w zooms out to the whole sky
  */
 static constexpr uint8_t SLICE_CAP = 8;
 static constexpr int32_t NAME_STRIP = 22;           // Pixels at the right kept for the marked body's name
@@ -549,14 +549,51 @@ void SkyPlanisphere::draw() {
     screen.updateFullScreen();
 }
 
-// The arrow keys, unshifted: ; up and , left back, . down and / right on, around at the ends; a sunset's or
-// sunrise's sky takes a digit for the next. Other keys do nothing
-bool SkyPlanisphere::notifyCharacter(const char c) {
-    const int32_t step = c == ';' || c == ',' ? -1 : c == '.' || c == '/' ? 1 : 0;
+/*
+ * The body nearest the mark in an arrow's direction on the screen, as the Twilight Sky walks its figures: the distance
+ * along the direction, and twice that aside from it; only those planned while executing. count where there is none:
+ * the mark stays, at the edge
+ */
+static uint32_t body_towards(const planned_body_t *bodies, const uint32_t count, const uint32_t from,
+                             const int32_t across, const int32_t down, const bool plannedOnly) {
+    int32_t fromX = 0;
+    int32_t fromY = 0;
+    body_point(bodies[from], &fromX, &fromY);
+    uint32_t best = count;
+    int32_t bestScore = INT32_MAX;
 
-    // q zooms to the marked body's slice, and back to the whole sky
-    if (c == 'q' || c == 'Q') {
-        zoomed = !zoomed;
+    for (uint32_t n = 0; n < count; n++) {
+        int32_t x = 0;
+        int32_t y = 0;
+        body_point(bodies[n], &x, &y);
+        const int32_t dx = x - fromX;
+        const int32_t dy = y - fromY;
+        const int32_t along = dx * across + dy * down;
+        const int32_t aside = abs(dx * down) + abs(dy * across);
+        const int32_t score = along + 2 * aside;
+        const bool candidate = n != from && along > 0 && (!plannedOnly || planned[bodies[n].body]);
+
+        if (candidate && score < bestScore) {
+            best = n;
+            bestScore = score;
+        }
+    }
+
+    return best;
+}
+
+/*
+ * The arrow keys, unshifted, move the mark across the screen: ; up, . down, , left, / right, to the nearest body that
+ * way, and no further at the edge. Executing, among the planned bodies only, and - and = step through them in the
+ * plan's order, as the plan's pages. q zooms in to the marked body's slice, w out to the whole sky. A sunset's or
+ * sunrise's sky takes a digit for the next. Other keys do nothing
+ */
+bool SkyPlanisphere::notifyCharacter(const char c) {
+    const int32_t across = c == ',' ? -1 : c == '/' ? 1 : 0;
+    const int32_t down = c == ';' ? -1 : c == '.' ? 1 : 0;
+
+    if (c == 'q' || c == 'Q' || c == 'w' || c == 'W') {
+        zoomed = c == 'q' || c == 'Q';
         LOG_STATUS("Planisphere: %s", zoomed ? "a slice" : "the whole sky");
         draw();
         return false;
@@ -575,23 +612,52 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
         return false;
     }
 
-    if (step == 0) {
+    if (executing && page_step(c) != 0) {
+        markInPlanOrder(page_step(c));
+        return false;
+    }
+
+    const uint32_t from = executing ? sky_index_of(entryBody[markedEntry], count) : marked;
+
+    if ((across == 0 && down == 0) || from >= count) {
+        return false;
+    }
+
+    const uint32_t next = body_towards(skyBodies, count, from, across, down, executing);
+
+    if (next == count) {
         return false;
     }
 
     if (executing) {
-        markNextPlanned(step, false);
-        draw();
-        return false;
+        markEntryOf(skyBodies[next].body);
+    } else {
+        marked = next;
     }
 
-    if (count == 0) {
-        return false;
-    }
-
-    marked = (marked + count + step) % count;
     draw();
     return false;
+}
+
+// The next planned body above the horizon in the plan's order, back or on, stopping at the plan's ends
+void SkyPlanisphere::markInPlanOrder(const int32_t step) {
+    for (int32_t e = (int32_t) markedEntry + step; e >= 0 && e < (int32_t) entryCount; e += step) {
+        if (sky_index_of(entryBody[e], count) < count) {
+            markedEntry = (uint32_t) e;
+            draw();
+            return;
+        }
+    }
+}
+
+// The plan's entry for a body, the first if it is planned twice
+void SkyPlanisphere::markEntryOf(const uint8_t body) {
+    for (uint32_t e = 0; e < entryCount; e++) {
+        if (entryBody[e] == body) {
+            markedEntry = e;
+            return;
+        }
+    }
 }
 
 // Executing, a sight of the marked body; else the marked body into the plan, or out of it, and what the plan then

@@ -952,6 +952,41 @@ void PointWizard::resume() {
 }
 
 
+int32_t arrow_step(const char c) {
+    return c == ';' || c == ',' ? -1 : c == '.' || c == '/' ? 1 : 0;
+}
+
+int32_t page_step(const char c) {
+    return c == '-' ? -1 : c == '=' ? 1 : 0;
+}
+
+bool scroll_list(const char c, uint32_t *first, const uint32_t window, const uint32_t count) {
+    const int32_t line = arrow_step(c);
+    const int32_t page = page_step(c);
+    const uint32_t last = count > window ? count - window : 0;
+
+    if (line == 0 && page == 0) {
+        return false;
+    }
+
+    const int64_t moved = (int64_t) *first + line + page * (int64_t) window;
+    *first = moved < 0 ? 0 : moved > last ? last : (uint32_t) moved;
+    return true;
+}
+
+bool turn_page(const char c, uint32_t *page, const uint32_t pages) {
+    const int32_t step = arrow_step(c) + page_step(c);
+
+    if (arrow_step(c) == 0 && page_step(c) == 0) {
+        return false;
+    }
+
+    const int64_t moved = (int64_t) *page + step;
+    *page = moved < 0 ? 0 : moved >= pages ? (pages > 0 ? pages - 1 : 0) : (uint32_t) moved;
+    return true;
+}
+
+
 void ScalarWizard::enter() {
     proposed = false;
     problem[0] = 0;

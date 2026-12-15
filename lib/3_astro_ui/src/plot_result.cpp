@@ -58,29 +58,23 @@ void PlotResult::draw() {
     screen.updateFullScreen();
 }
 
-// The arrow keys, unshifted: ; up and , left step back, . down and / right step forward
+// The arrow keys, unshifted: ; up and , left step back, . down and / right step forward. No pages: - and = nothing
 bool PlotResult::notifyCharacter(const char c) {
-    switch (c) {
-        case ';':
-        case ',':
-            step(-1);
-            break;
-        case '.':
-        case '/':
-            step(1);
-            break;
-        default:
-            break;
+    const int32_t direction = arrow_step(c);
+
+    if (direction != 0) {
+        step(direction);
     }
 
     return false;
 }
 
-// Through no observation, then each observation of the result in turn, and around
+// No observation first, then each observation of the result in turn, stopping at the ends
 void PlotResult::step(const int32_t direction) {
-    const int32_t states = (int32_t) result.observationCount + 1;
+    const int32_t last = (int32_t) result.observationCount;
     const int32_t current = selected == NO_OBSERVATION ? 0 : selected + 1;
-    const int32_t next = (current + direction + states) % states;
+    const int32_t moved = current + direction;
+    const int32_t next = moved < 0 ? 0 : moved > last ? last : moved;
 
     selected = next == 0 ? NO_OBSERVATION : next - 1;
     draw();

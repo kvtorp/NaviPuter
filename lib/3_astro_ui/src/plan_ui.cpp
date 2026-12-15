@@ -283,18 +283,10 @@ bool ShowPlan::notifyCharacter(const char c) {
     const uint32_t window = opened && observationPlan.situation().known ? 4 : 5;
     observationPlan.end();
 
-    switch (c) {
-        case ';':
-            first = first >= window ? first - window : 0;
-            break;
-        case '.':
-            first = first + window < count ? first + window : first;
-            break;
-        default:
-            return false;
+    if (scroll_list(c, &first, window, count)) {
+        draw();
     }
 
-    draw();
     return false;
 }
 

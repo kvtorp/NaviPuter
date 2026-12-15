@@ -82,8 +82,8 @@ private:
 /*
  * Ortho > Almanac > Day: the day at the origin that holds the device's time, midnight to midnight by the Sun, as a
  * line: its states in colours, night to day, the Sun's and the Moon's risings, passages and settings drawn over it. A
- * mark under the line at one event, or at a twilight's beginning; its name and time, UTC, under it. , and / move the
- * mark, on into the day before or after past the ends; ; and . go a day back and on. 1 plans the sights at the mark's
+ * mark under the line at one event, or at a twilight's beginning; its name and time, UTC, under it. The arrows move
+ * the mark, stopping at the day's ends; - and = go a day back and on. 1 plans the sights at the mark's
  * time, at the origin; Enter or 2 shows its details, if it has any: a rising's or setting's azimuth, a passage's
  * sextant altitude, the Moon's phase. Esc leaves. On the details, Esc, Enter or 2 go back to the line, 1 plans. Other
  * keys do nothing
@@ -372,7 +372,7 @@ bool situation_here_and_now(plan_situation_t *situation);
 double whole_azimuth(double azimuth);
 
 // Ortho > Plan > Show: the plan, its time and place above, then each body with its altitude and azimuth in whole
-// degrees; ; and . turn the page
+// degrees; the arrows scroll a line, - and = a page
 class ShowPlan : public View {
 public:
     ShowPlan() : View("Show") { }
@@ -390,7 +390,8 @@ private:
 };
 
 // Ortho > Plan > Sky: the bodies above the horizon at the plan's time and place, by azimuth, with their sextant
-// altitude and azimuth in whole degrees; ; and . turn the page. The first of the ways to show the sky
+// altitude and azimuth in whole degrees; the arrows scroll a line, - and = a page. The first of the ways to show the
+// sky
 class SkyList : public View {
 public:
     SkyList() : View("Sky") { }
@@ -432,7 +433,8 @@ constexpr uint8_t ECLIPSE_LINES = SCREEN_LINES - 1;
 
 /*
  * Ortho > Time > Jupiter's moons: the eclipses from the device's time on, the one to come marked. The arrow keys move
- * the mark, on to later ones and back to earlier; Enter shows the one marked; other keys nothing, Esc leaves
+ * the mark, on to later ones and back to earlier, - and = a screen of them; Enter shows the one marked; other keys
+ * nothing, Esc leaves
  */
 class EclipseList : public View {
 public:
@@ -468,13 +470,14 @@ private:
  * to 5 degrees, grey circles at 0 and 45; stars white crosses, the Sun a filled circle, the Moon an empty one, the
  * planets filled squares; those in the plan green. N, E, S and W inside the rings. Each body is drawn as it is
  * placed. Then one body is marked, outlined in blue, its name written upright at the right, a long one running off
- * the bottom: the arrow keys move the mark through the bodies by azimuth, ; and , back and . and / on, around at the
- * ends. Enter puts the marked body in the plan, or takes it out. Other keys do nothing; Esc leaves.
+ * the bottom: the arrow keys move the mark across the screen to the nearest body that way, stopping at the edge; q
+ * zooms in to the marked body's slice, w out. Enter puts the marked body in the plan, or takes it out. Other keys do
+ * nothing; Esc leaves.
  *
  * Executing (Plan > Execute, as the navigator chose in Settings): the bodies of the plan blue, observed green,
- * skipped red; the mark white, and stepping through the planned bodies alone, in the plan's order. Enter takes a
- * sight of the marked body: the limb for the Sun and the Moon, the time and the altitude, its place in the plan and
- * its planned altitude and azimuth above; X there, or here, skips it. Back here the mark moves on to the next body
+ * skipped red; the mark white, the arrows moving it among the planned bodies alone, and - and = through them in the
+ * plan's order. Enter takes a sight of the marked body: the limb for the Sun and the Moon, the time and the altitude,
+ * its place in the plan and its planned altitude and azimuth above; X there, or here, skips it. Back here the mark moves on to the next body
  * neither observed nor skipped. A planned body below the horizon is skipped. When every one is observed or skipped,
  * the planisphere leaves done(), for Calculate; Esc leaves without
  */
@@ -559,6 +562,10 @@ private:
     // only one wanting a sight if waiting. False if there is none
     bool markNextPlanned(int32_t step, bool waiting);
 
+    // Executing: the mark back or on in the plan's order, and on a body's entry
+    void markInPlanOrder(int32_t step);
+    void markEntryOf(uint8_t body);
+
     // Executing: the marked body skipped, or taken, and the mark on to the next waiting; when none is left, done
     void handled(bool taken);
 
@@ -633,7 +640,7 @@ private:
 
 
 // Lists stored observations by body name, a window of LIST_WINDOW at a time, numbered 1 to LIST_WINDOW on screen.
-// ; moves the window up, . moves it down, a number opens that observation. Observations are read from SD as they are
+// The arrows scroll a line, - and = a page, a number opens that observation. Observations are read from SD as they are
 // shown, never all at once. The window stays where it was when coming back to the list.
 class ListObservations : public View {
 public:

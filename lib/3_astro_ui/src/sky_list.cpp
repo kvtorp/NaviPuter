@@ -32,18 +32,10 @@ void SkyList::enter() {
 }
 
 bool SkyList::notifyCharacter(const char c) {
-    switch (c) {
-        case ';':
-            first = first >= SKY_WINDOW ? first - SKY_WINDOW : 0;
-            break;
-        case '.':
-            first = first + SKY_WINDOW < count ? first + SKY_WINDOW : first;
-            break;
-        default:
-            return false;
+    if (scroll_list(c, &first, SKY_WINDOW, count)) {
+        draw();
     }
 
-    draw();
     return false;
 }
 
