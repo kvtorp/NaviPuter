@@ -873,13 +873,18 @@ static bool routesToTidy = false;
 // Route-only waypoints no route names, found by the last check
 static bool routeOnlyUnused = false;
 
-// The route-only waypoints of the main files no route names; false if they could not be looked through
+/*
+ * The route-only waypoints of the main files no route names; false if they could not be looked through. Without a
+ * route file every one is unused: a route that comes back in a merge brings its waypoints with it (the user,
+ * 2026-12-16). A route file that is there but cannot be opened names no waypoint, so nothing is found
+ */
 static bool find_unused_route_only(uint32_t **slots, uint32_t *count) {
     RouteFile routes = RouteFile(MAIN_ROUTES);
     *slots = nullptr;
     *count = 0;
 
-    const bool opened = routes.begin() && mainWaypoints.begin();
+    const bool routesPresent = own_file_exists(routes.path());
+    const bool opened = (!routesPresent || routes.begin()) && mainWaypoints.begin();
     const bool looked = opened && unused_route_only(routes, mainWaypoints, slots, count);
     routes.end();
     mainWaypoints.end();
@@ -921,6 +926,17 @@ static int check_route_lists() {
                   (unsigned long) walk.freeable, walk.freeMiscounted ? ", the free slots miscounted" : "");
     }
 
+    return walk.broken > 0 || routesToTidy ? 1 : 0;
+}
+
+// The route-only waypoints no route names, with a route file or without: counts 1 if there are any
+static int check_unused_route_only() {
+    routeOnlyUnused = false;
+
+    if (!own_file_exists(working_path(MAIN_WAYPOINTS))) {
+        return 0;
+    }
+
     uint32_t *unused = nullptr;
     uint32_t unusedCount = 0;
     const bool looked = find_unused_route_only(&unused, &unusedCount);
@@ -932,11 +948,12 @@ static int check_route_lists() {
                   (unsigned long) unusedCount);
     }
 
-    return walk.broken > 0 || routesToTidy || routeOnlyUnused || !looked ? 1 : 0;
+    return routeOnlyUnused || !looked ? 1 : 0;
 }
 
 int check_own_copies() {
-    return check_single_copies() + check_history() + check_high_loss() + check_route_lists();
+    return check_single_copies() + check_history() + check_high_loss() + check_route_lists() +
+           check_unused_route_only();
 }
 
 bool own_copies_marked() {

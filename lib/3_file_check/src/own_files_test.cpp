@@ -839,6 +839,25 @@ static void test_routes_merged(self_test_t *test) {
 
     test_route_lists(test);
 
+    // No route file at all: every route-only waypoint unused, deleted by the file repair; no route file made
+    test_note(test, "a route-only waypoint left with no route file on purpose: the ER1325 line is expected");
+    unlink_own_file(routesPath);
+    waypoint_t lone = test_waypoint("Lone-1", 39.2000, 2.4000);
+    lone.routeOnly = true;
+    const bool loneAdded = mainWaypoints.begin() && mainWaypoints.add(&lone);
+    mainWaypoints.end();
+    check_near(test, "route lists: no route file, a route-only waypoint found by the file check",
+               loneAdded ? check_own_copies() : -1, 1, 0, " files");
+    int repaired = 0;
+    int failed = 0;
+    int lost = 0;
+    repair_own_copies(&repaired, &failed, &lost);
+    waypoint_t loneNow;
+    const bool loneRead = mainWaypoints.begin() && mainWaypoints.get(lone.slot, &loneNow);
+    mainWaypoints.end();
+    check_true(test, "route lists: no route file, the route-only waypoint deleted by the file repair, no route file "
+               "made", repaired == 1 && failed == 0 && loneRead && loneNow.deleted && !own_file_exists(routesPath));
+
     unlink_own_file(waypointsPath);
     unlink_own_file(routesPath);
 }
