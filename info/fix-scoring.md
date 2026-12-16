@@ -405,8 +405,11 @@ or, of two or more, how many pairs were under 20° apart, had circles that only 
 bodies wide apart in azimuth cut well (the counts are in `fix_result_t`, not in the result log). DIVERGED shows
 "NOT converging", the last two movements of the estimate, the sights used, and "Last estimate, NOT a fix" above the
 position, then a page saying the sights disagree, and to look at Observations > Plot and retake or exclude the odd
-ones; then the run, as before. The last estimate is still kept as FIX, marked calculated, and as a dated waypoint:
-**[open]** whether a position that did not converge should be kept as FIX at all.
+ones; then the run, as before.
+**[built]** 2026-12-16, decided by the user: the last estimate is kept as FIX only if the navigator says so. A 1/0
+question follows the page ("Keep the estimate as FIX anyway? It is NOT a fix", 1 No, 0 Keep): when it is the only
+position there is, the navigator may want it anyway. Kept, it is marked calculated and gets a dated waypoint, as a
+fix does; not kept, FIX stays as it was. The estimate is in the result log and on the Plot either way.
 
 ## Logging
 

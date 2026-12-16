@@ -19,14 +19,33 @@ void CalculateIntercepts::enter() {
 
     moonToShow = result.shape == fix_result_t::MOON_OFF;
     divergenceToShow = result.outcome == fix_result_t::DIVERGED;
+    keepToAsk = divergenceToShow;
+    asking = false;
     screen.message.show(this, resultMessage, result.position);
 }
 
 void CalculateIntercepts::resume() {
+    if (asking) {
+        asking = false;
+        keepEstimate();
+        return;
+    }
+
     if (divergenceToShow) {
         divergenceToShow = false;
         describe_divergence(resultMessage, sizeof(resultMessage));
         screen.message.show(this, resultMessage);
+        return;
+    }
+
+    // The estimate is NOT a fix, but when it is the only position there is, the navigator may want it anyway
+    if (keepToAsk) {
+        keepToAsk = false;
+        asking = true;
+        keepQuestion.question = "Keep the estimate\nas FIX anyway?\nIt is NOT a fix";
+        keepQuestion.keepLabel = "No";
+        keepQuestion.goLabel = "Keep";
+        keepQuestion.open(this);
         return;
     }
 
@@ -39,6 +58,23 @@ void CalculateIntercepts::resume() {
 
     describe_run(result, resultMessage, sizeof(resultMessage));
     screen.message.show(parent, resultMessage);
+}
+
+void CalculateIntercepts::keepEstimate() {
+    if (!keepQuestion.set || !keepQuestion.goAhead) {
+        screen.message.show(this, "Not kept: FIX is as\nit was");
+        return;
+    }
+
+    const bool saved = places.recordFix(result.position, false, result.fixTime);
+
+    if (!saved) {
+        LOG_ERROR("ER0556", "The diverged estimate could not be kept as FIX");
+        screen.message.show(this, "Estimate NOT saved\nas FIX");
+        return;
+    }
+
+    screen.message.show(this, "Kept as FIX,\ncalculated");
 }
 
 
@@ -82,12 +118,11 @@ void CalculateIntercepts::wrapCalculate() {
 
     // A converged fix is taken as provided: it takes precedence over any calculated value. FIX is set to it, and a
     // waypoint of its time set, for reference (places.h). The origin stays as it is: the navigator makes the fix the
-    // origin, from Find
+    // origin, from Find. An estimate not converging is kept only if the navigator says so (keepEstimate)
     const bool converged = result.outcome == fix_result_t::CONVERGED;
-    const bool saved = places.recordFix(result.position, converged, result.fixTime);
+    const bool saved = !converged || places.recordFix(result.position, true, result.fixTime);
 
-    snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s%s%s",
-             converged ? "" : "\nKept as FIX, calculated",
+    snprintf(resultMessage + length, sizeof(resultMessage) - length, "%s%s",
              saved ? "" : "\nFix NOT saved",
              result.logged ? "" : "\nResult NOT logged");
 }

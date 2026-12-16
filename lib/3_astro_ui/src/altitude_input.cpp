@@ -32,6 +32,12 @@ bool AltitudeInput::notifyCharacter(const char c) {
 }
 
 void AltitudeInput::notifyEnter() {
+    // No value shown, so an empty Enter does nothing (ui-consistency.md, point 4): an Enter after a time that took
+    // itself lands here
+    if (keys.text()[0] == '\0') {
+        return;
+    }
+
     double degrees = 0;
 
     const bool parsed = parse_altitude(keys.text(), &degrees);

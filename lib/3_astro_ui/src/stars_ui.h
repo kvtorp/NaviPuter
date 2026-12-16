@@ -690,8 +690,9 @@ class CalculateIntercepts : public CalculationBase {
 public:
     CalculateIntercepts() : CalculationBase("Calculate") { }
 
-    // Only the result with a fix returns here: the warning of the Moon off the stars, if it is, then the run, as Plot
-    // shows it, and from that the menu
+    // Only the result with a fix returns here. A fix not converging: what that means, then whether to keep the
+    // estimate as FIX anyway. Then the warning of the Moon off the stars, if it is, then the run, as Plot shows it,
+    // and from that the menu
     void resume() override;
 
 protected:
@@ -703,6 +704,12 @@ private:
     bool fixFound = false;    // The calculation gave a position, kept as FIX
     bool moonToShow = false;  // The warning of the Moon is still to be shown
     bool divergenceToShow = false;  // What not converging means is still to be shown
+    bool keepToAsk = false;   // Whether to keep a diverged estimate as FIX is still to be asked
+    bool asking = false;      // Back from that question
+    YesNoInput keepQuestion;
+
+    // After the question: the estimate kept as FIX if 0 answered it, and what became of it shown
+    void keepEstimate();
 
     // Runs the calculation; leaves the outcome in resultMessage and fixFound
     void wrapCalculate();
