@@ -487,9 +487,9 @@ public:
     void notifyEnter() override;
 
     /*
-     * A sunset's or sunrise's sky, from the Twilight Sky: the situation given, under the heading, the plan neither read
-     * nor touched; the arrows and q as always, Enter, Tab and Del nothing, Esc back. A digit 1 to 9 leaves with it
-     * chosen, for the next one to be shown
+     * A sunset's or sunrise's sky, from the Twilight Sky: the situation given, under the heading; the arrows and q as
+     * always, Enter the marked body into a bodies-only plan or out of it, Tab and Del nothing, Esc back. A digit 1 to 9
+     * leaves with it chosen, for the next one to be shown
      */
     void openGiven(Page *returnTo, const plan_situation_t &situation, const char *heading);
 
@@ -538,8 +538,28 @@ private:
 
     Sight sight;
 
-    // Which bodies are in the plan, read from it; executing, also their order
+    // A sunset's or sunrise's sky: a plan for a time and place, with bodies, replaced by a bodies-only plan only if 0
+    // answers the question; the body Enter was pressed on then put in it
+    YesNoInput replaceInput;
+    char replaceText[96] = {};
+    bool replaceAsked = false;
+    uint8_t replaceBody = 0;
+
+    /*
+     * Which bodies are in the plan, read from it; executing, also their order. The plan's situation becomes the one
+     * drawn, but for a sunset's or sunrise's sky, which keeps its own and shows a bodies-only plan only
+     */
     void readPlanned();
+
+    // The body into the plan, or out of it, and what the plan then holds read back and shown
+    void togglePlanned(uint8_t body);
+
+    // A sunset's or sunrise's sky: Enter puts the body in a bodies-only plan, or takes it out; one made if there is
+    // none, or only an empty one for a time and place; one for a time and place with bodies replaced after a question
+    void toggleBodiesOnly(uint8_t body);
+
+    // A new plan without a time and place, replacing the old; false, logged, if it could not be made
+    static bool makeBodiesOnlyPlan();
 
     // The situation to draw: a sunset's or sunrise's as given, else the plan's, one made if there is none. False, said
     // on a message, if there is none

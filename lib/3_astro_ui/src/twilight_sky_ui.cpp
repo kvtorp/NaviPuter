@@ -36,8 +36,10 @@ static constexpr uint16_t OUTLINE_COLOUR = TFT_DARKGREY;
 static constexpr uint16_t ZENITH_COLOUR = 0x2945;   // A dark grey: the zeniths' line, a background
 static constexpr uint16_t ASTERISM_COLOUR = 0x7C76;  // A blue grey, (120, 140, 180): the figures carry the chart
 static constexpr uint16_t BODY_COLOUR = TFT_WHITE;
+static constexpr uint16_t PLANNED_COLOUR = TFT_GREEN;     // In a bodies-only plan, as on the planisphere
 static constexpr uint16_t MOON_COLOUR = TFT_LIGHTGREY;
 static constexpr int32_t MARK = 1;                  // A star: a small cross, its brightness enough to find it
+static constexpr int32_t PLANNED_MARK = 2;          // A star in the plan stands out by its size as well
 
 static constexpr int8_t LATITUDE_TICKS[] = { -60, -30, 0, 30, 60 };
 
@@ -45,11 +47,31 @@ static constexpr int8_t LATITUDE_TICKS[] = { -60, -30, 0, 30, 60 };
 // The chart drawn: the morning's, at sunrise, or the evening's, at sunset
 static bool rising = false;
 
+// The bodies of a bodies-only plan, made on the sunsets' and sunrises' planispheres; none for a plan for a time and
+// place, which is not of this chart. Read as the chart is opened and on the way back from a planisphere
+static bool planned[256] = {};
+
+static void read_planned() {
+    memset(planned, 0, sizeof(planned));
+    const bool opened = observationPlan.begin();
+    const bool bodiesOnly = opened && !observationPlan.situation().known;
+    const uint32_t bodies = bodiesOnly ? observationPlan.count() : 0;
+    planned_body_t body;
+
+    for (uint32_t n = 0; n < bodies; n++) {
+        const bool read = observationPlan.get(n, &body);
+        planned[body.body] = planned[body.body] || read;
+    }
+
+    observationPlan.end();
+}
+
 // The sunset of the device's date: the more useful of the two, watched as it comes, the stars after
 void TwilightSky::enter() {
     const timepoint_t now = get_now();
     julianDay = julian_day_number(now.year, now.month, now.day);
     sunrise = false;
+    read_planned();
     compute();
     draw();
 }
@@ -409,6 +431,7 @@ void TwilightSky::openPlanisphere(const uint8_t digit) {
 
 // Back from a sunset's or a sunrise's sky: on to the next if a digit was pressed there, else the chart as it was
 void TwilightSky::resume() {
+    read_planned();
     const uint8_t digit = horizonPlanisphere.chosen();
 
     if (digit != 0) {
@@ -442,7 +465,8 @@ static void draw_moon_path() {
     }
 }
 
-// A star as a cross, a planet as a filled square, as on the planisphere; nothing if off the chart
+// A star as a cross, a planet as a filled square, as on the planisphere, a planned one green, a star larger; nothing if
+// off the chart
 static void draw_body(const sky_body_place_t &place) {
     chart_part_t part = BLOCK;
     int32_t x = 0;
@@ -452,13 +476,16 @@ static void draw_body(const sky_body_place_t &place) {
         return;
     }
 
+    const uint16_t colour = planned[place.body] ? PLANNED_COLOUR : BODY_COLOUR;
+    const int32_t arm = planned[place.body] ? PLANNED_MARK : MARK;
+
     if (IS_STAR(place.body)) {
-        screen.canvas->drawFastHLine(x - MARK, y, 2 * MARK + 1, BODY_COLOUR);
-        screen.canvas->drawFastVLine(x, y - MARK, 2 * MARK + 1, BODY_COLOUR);
+        screen.canvas->drawFastHLine(x - arm, y, 2 * arm + 1, colour);
+        screen.canvas->drawFastVLine(x, y - arm, 2 * arm + 1, colour);
         return;
     }
 
-    screen.canvas->fillRect(x - 1, y - 1, 3, 3, BODY_COLOUR);
+    screen.canvas->fillRect(x - 1, y - 1, 3, 3, colour);
 }
 
 static void draw_bodies() {

@@ -293,8 +293,9 @@ void SkyPlanisphere::readPlanned() {
     entryCount = 0;
 
     const bool opened = observationPlan.begin();
-    situation = opened ? observationPlan.situation() : plan_situation_t();
-    const uint32_t bodies = opened ? observationPlan.count() : 0;
+    const plan_situation_t planSituation = opened ? observationPlan.situation() : plan_situation_t();
+    const bool shown = !given || !planSituation.known;
+    const uint32_t bodies = opened && shown ? observationPlan.count() : 0;
     planned_body_t body;
 
     for (uint32_t n = 0; n < bodies; n++) {
@@ -309,6 +310,7 @@ void SkyPlanisphere::readPlanned() {
     }
 
     observationPlan.end();
+    situation = given ? situation : planSituation;
 
     if (bodies > MOST_ENTRIES) {
         LOG_ERROR("ER0551", "Planisphere: the plan has %lu bodies, the first %lu executed", (unsigned long) bodies,
@@ -368,6 +370,25 @@ void SkyPlanisphere::handled(const bool taken) {
 }
 
 void SkyPlanisphere::resume() {
+    // Back from the question whether to replace a plan for a time and place: 0 replaces it, the body its first
+    if (replaceAsked) {
+        replaceAsked = false;
+        const bool replace = replaceInput.set && replaceInput.goAhead;
+
+        if (replace && !makeBodiesOnlyPlan()) {
+            screen.message.show(this, "Plan could not\nbe made");
+            return;
+        }
+
+        if (replace) {
+            togglePlanned(replaceBody);
+            return;
+        }
+
+        draw();
+        return;
+    }
+
     if (sight.outcome == Sight::TAKEN) {
         handled(true);
         return;
@@ -432,8 +453,7 @@ void SkyPlanisphere::openGiven(Page *returnTo, const plan_situation_t &sky, cons
 
 bool SkyPlanisphere::takeSituation() {
     if (given) {
-        memset(planned, 0, sizeof(planned));
-        entryCount = 0;
+        readPlanned();
         return true;
     }
 
@@ -663,7 +683,11 @@ void SkyPlanisphere::markEntryOf(const uint8_t body) {
 // Executing, a sight of the marked body; else the marked body into the plan, or out of it, and what the plan then
 // holds is read back and shown
 void SkyPlanisphere::notifyEnter() {
-    // A sunset's or sunrise's sky has no plan
+    if (given && count > 0) {
+        toggleBodiesOnly(skyBodies[marked].body);
+        return;
+    }
+
     if (given) {
         return;
     }
@@ -682,7 +706,12 @@ void SkyPlanisphere::notifyEnter() {
         return;
     }
 
-    const uint8_t body = skyBodies[marked].body;
+    togglePlanned(skyBodies[marked].body);
+}
+
+// In or out by the plan as it is now, which a new plan may just have replaced
+void SkyPlanisphere::togglePlanned(const uint8_t body) {
+    readPlanned();
     const bool wasPlanned = planned[body];
     const bool opened = observationPlan.begin();
     planned_body_t added;
@@ -697,6 +726,53 @@ void SkyPlanisphere::notifyEnter() {
 
     readPlanned();
     draw();
+}
+
+bool SkyPlanisphere::makeBodiesOnlyPlan() {
+    const bool made = observationPlan.create(plan_situation_t());
+    observationPlan.end();
+
+    if (!made) {
+        LOG_ERROR("ER0557", "Planisphere: a bodies-only plan could not be made");
+        return false;
+    }
+
+    LOG_STATUS("Planisphere: a bodies-only plan made");
+    return true;
+}
+
+/*
+ * The plan as it is: bodies only, the body toggled; for a time and place with bodies, the question first; none,
+ * unreadable (opening deletes it) or for a time and place but empty, a bodies-only one made, the body its first
+ */
+void SkyPlanisphere::toggleBodiesOnly(const uint8_t body) {
+    const bool opened = observationPlan.begin();
+    const plan_situation_t current = opened ? observationPlan.situation() : plan_situation_t();
+    const uint32_t bodies = opened ? observationPlan.count() : 0;
+    observationPlan.end();
+
+    if (current.known && bodies > 0) {
+        snprintf(replaceText, sizeof(replaceText),
+                 "The plan is for\n%04lu-%02lu-%02lu %02lu:%02lu\nwith %lu %s\n\nReplace it with a\nbodies-only plan?",
+                 (unsigned long) current.time.year, (unsigned long) current.time.month,
+                 (unsigned long) current.time.day, (unsigned long) current.time.hour,
+                 (unsigned long) current.time.minute, (unsigned long) bodies, bodies == 1 ? "body" : "bodies");
+        replaceInput.question = replaceText;
+        replaceInput.keepLabel = "Keep";
+        replaceInput.goLabel = "Replace";
+        replaceAsked = true;
+        replaceBody = body;
+        screen.restoreLayout();
+        replaceInput.open(this);
+        return;
+    }
+
+    if ((!opened || current.known) && !makeBodiesOnlyPlan()) {
+        screen.message.show(this, "Plan could not\nbe made");
+        return;
+    }
+
+    togglePlanned(body);
 }
 
 void SkyPlanisphere::leaveView() {
