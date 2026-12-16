@@ -36,7 +36,6 @@ static constexpr uint16_t OUTLINE_COLOUR = TFT_DARKGREY;
 static constexpr uint16_t ZENITH_COLOUR = 0x2945;   // A dark grey: the zeniths' line, a background
 static constexpr uint16_t ASTERISM_COLOUR = 0x7C76;  // A blue grey, (120, 140, 180): the figures carry the chart
 static constexpr uint16_t BODY_COLOUR = TFT_WHITE;
-static constexpr uint16_t PLANNED_COLOUR = TFT_GREEN;     // In a bodies-only plan, as on the planisphere
 static constexpr uint16_t MOON_COLOUR = TFT_LIGHTGREY;
 static constexpr int32_t MARK = 1;                  // A star: a small cross, its brightness enough to find it
 static constexpr int32_t PLANNED_MARK = 2;          // A star in the plan stands out by its size as well
@@ -476,7 +475,7 @@ static void draw_body(const sky_body_place_t &place) {
         return;
     }
 
-    const uint16_t colour = planned[place.body] ? PLANNED_COLOUR : BODY_COLOUR;
+    const uint16_t colour = planned[place.body] ? planned_colour() : BODY_COLOUR;
     const int32_t arm = planned[place.body] ? PLANNED_MARK : MARK;
 
     if (IS_STAR(place.body)) {
@@ -500,11 +499,10 @@ static void draw_bodies() {
  * from its zenith 90 degrees and the depression from the Sun, by the cosines. Under everything else, the half of the
  * chart towards the Sun only, in floats: a background
  */
-static constexpr float GLOW_REACH = 30;             // Degrees from the Sun
-static constexpr float GLOW_EDGE = 90 + 50.0f / 60 - REACH;    // At the edge: the brightest
+static constexpr float GLOW_EDGE = 5 + 50.0f / 60;  // Degrees from the Sun at 5 above the horizon: the brightest
 
-static uint16_t glow_colour(const float fromSun) {
-    const float strength = (GLOW_REACH - fromSun) / (GLOW_REACH - GLOW_EDGE);
+uint16_t sun_glow_colour(const float fromSun) {
+    const float strength = (SUN_GLOW_REACH - fromSun) / (SUN_GLOW_REACH - GLOW_EDGE);
     const float t = strength > 1 ? 1 : strength < 0 ? 0 : strength;
     const uint8_t red = (uint8_t) (150 * t);
     const uint8_t green = (uint8_t) (85 * t * t);
@@ -527,8 +525,8 @@ static void draw_glow() {
         const float fromZenith = (float) step / (float) SCALE;
         const float inBlock = 90 + 50.0f / 60 - fromZenith;
 
-        if (inBlock < GLOW_REACH) {
-            screen.canvas->drawFastHLine(BLOCK_LEFT, y, BLOCK_WIDTH, glow_colour(inBlock));
+        if (inBlock < SUN_GLOW_REACH) {
+            screen.canvas->drawFastHLine(BLOCK_LEFT, y, BLOCK_WIDTH, sun_glow_colour(inBlock));
         }
 
         for (int32_t out = 1; out <= RADIUS; out++) {
@@ -544,8 +542,8 @@ static void draw_glow() {
             const float cosine = cosf(distance) * cosf(toZenith) + sinf(distance) * sinf(toZenith) * towards;
             const float fromSun = acosf(cosine > 1 ? 1 : cosine < -1 ? -1 : cosine) * 180 / (float) M_PI;
 
-            if (fromSun < GLOW_REACH) {
-                const uint16_t colour = glow_colour(fromSun);
+            if (fromSun < SUN_GLOW_REACH) {
+                const uint16_t colour = sun_glow_colour(fromSun);
                 screen.canvas->drawPixel(BLOCK_RIGHT + out, y, colour);
                 screen.canvas->drawPixel(BLOCK_LEFT - out, y, colour);
             }

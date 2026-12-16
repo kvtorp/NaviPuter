@@ -28,7 +28,6 @@ static bool skyExecuting = false;
 static constexpr uint16_t SKY_LOW_COLOUR = 0x7800;      // Dark red: 0 to 5 degrees, where the sights are poor
 static constexpr uint16_t SKY_CIRCLE_COLOUR = TFT_DARKGREY;
 static constexpr uint16_t SKY_BODY_COLOUR = TFT_WHITE;
-static constexpr uint16_t SKY_PLANNED_COLOUR = TFT_GREEN;
 static constexpr uint16_t SKY_MARK_COLOUR = 0x5D7F;     // A light blue, brighter than the plot's
 static constexpr uint16_t SKY_WAITING_COLOUR = 0x5D7F;  // Executing: planned, the same blue
 static constexpr uint16_t SKY_TAKEN_COLOUR = TFT_GREEN;
@@ -57,6 +56,10 @@ typedef struct sky_frame_t {
 } sky_frame_t;
 
 static sky_frame_t frame;
+
+// A sunset's or sunrise's sky: the Sun's glow, around its azimuth, radians
+static bool glowing = false;
+static float glowAzimuth = 0;
 
 /*
  * The zoom: a slice of the sky filling the display. Eight slices of 90 degrees of azimuth, from the zenith to the
@@ -130,6 +133,46 @@ static double radius_of(const double altitudeDegrees) {
     return (90 - altitudeDegrees) / 90;
 }
 
+/*
+ * A sunset's or sunrise's sky: the Sun's glow above the 5 degree circle, as on the Twilight Sky. By the distance from
+ * the Sun, 50' below the horizon, with the azimuth stretched so that the glow reaches 45 degrees along the horizon on
+ * either side of the Sun and 30 degrees up. Pixel by pixel, in floats: a background
+ */
+static constexpr float GLOW_ALONG = SUN_GLOW_REACH / 45;
+
+static void draw_glow() {
+    if (!glowing) {
+        return;
+    }
+
+    const float low = (float) radius_of(SKY_LOW_ALTITUDE);
+    const float high = (float) radius_of(SUN_GLOW_REACH);
+    const int32_t width = screen.canvas->width();
+    const int32_t height = screen.canvas->height();
+
+    for (int32_t y = 0; y < height; y++) {
+        for (int32_t x = 0; x < width; x++) {
+            const float across = (float) (x - frame.centreX) / (float) frame.radiusAcross;
+            const float down = (float) (y - frame.centreY) / (float) frame.radiusDown;
+            const float r = sqrtf(across * across + down * down);
+
+            if (r >= low || r <= high) {
+                continue;
+            }
+
+            const float azimuth = atan2f(-across, -down);
+            const float turn = remainderf(azimuth - glowAzimuth, 2 * (float) M_PI);
+            const float along = turn * 180 / (float) M_PI * GLOW_ALONG;
+            const float up = 90 * (1 - r) + 50.0f / 60;
+            const float fromSun = sqrtf(along * along + up * up);
+
+            if (fromSun < SUN_GLOW_REACH) {
+                screen.canvas->drawPixel(x, y, sun_glow_colour(fromSun));
+            }
+        }
+    }
+}
+
 static void draw_altitude_circle(const double altitudeDegrees, const uint16_t colour) {
     const double r = radius_of(altitudeDegrees);
     screen.canvas->drawEllipse(frame.centreX, frame.centreY, (int32_t) lround(r * frame.radiusAcross),
@@ -144,6 +187,7 @@ static void draw_frame() {
     const double inner = radius_of(SKY_LOW_ALTITUDE);
     screen.canvas->fillEllipse(frame.centreX, frame.centreY, (int32_t) lround(inner * frame.radiusAcross),
                                (int32_t) lround(inner * frame.radiusDown), TFT_BLACK);
+    draw_glow();
 
     draw_altitude_circle(0, SKY_CIRCLE_COLOUR);
     draw_altitude_circle(SKY_MIDDLE_ALTITUDE, SKY_CIRCLE_COLOUR);
@@ -195,7 +239,13 @@ static void draw_asterisms(const plan_situation_t &situation) {
     trace_asterisms(situation, draw_asterism_piece, nullptr);
 }
 
-// Executing, by its entries: blue while one waits, green once taken, red if every one was skipped
+uint16_t planned_colour() {
+    return screen.isNight() ? Screen::nightOrange(255) : TFT_GREEN;
+}
+
+// Executing, by its entries: blue while one waits, green once taken, red if every one was skipped. At night blue and
+// green turn the same red, so a waiting body takes the planned orange: what is left to shoot stands out, the taken ones
+// a quieter red, the skipped dimmer still
 static uint16_t executing_colour(const uint8_t body) {
     bool waiting = false;
     bool taken = false;
@@ -207,7 +257,8 @@ static uint16_t executing_colour(const uint8_t body) {
         skipped = skipped || (entryBody[n] == body && entryState[n] == ENTRY_SKIPPED);
     }
 
-    return waiting ? SKY_WAITING_COLOUR : taken ? SKY_TAKEN_COLOUR : skipped ? SKY_SKIPPED_COLOUR : SKY_BODY_COLOUR;
+    const uint16_t waitingColour = screen.isNight() ? planned_colour() : SKY_WAITING_COLOUR;
+    return waiting ? waitingColour : taken ? SKY_TAKEN_COLOUR : skipped ? SKY_SKIPPED_COLOUR : SKY_BODY_COLOUR;
 }
 
 static uint16_t body_colour(const uint8_t body) {
@@ -215,7 +266,7 @@ static uint16_t body_colour(const uint8_t body) {
         return executing_colour(body);
     }
 
-    return planned[body] ? SKY_PLANNED_COLOUR : SKY_BODY_COLOUR;
+    return planned[body] ? planned_colour() : SKY_BODY_COLOUR;
 }
 
 static void draw_body(const planned_body_t &body) {
@@ -452,7 +503,13 @@ void SkyPlanisphere::openGiven(Page *returnTo, const plan_situation_t &sky, cons
 }
 
 bool SkyPlanisphere::takeSituation() {
+    glowing = false;
+
+    // A sunset's or sunrise's sky glows around the Sun, if it can be placed
     if (given) {
+        planned_body_t sun;
+        glowing = place_planned_body(situation, SOLAR_SUN, Persistence.getHeightOfEye(), &sun);
+        glowAzimuth = (float) sun.azimuth;
         readPlanned();
         return true;
     }

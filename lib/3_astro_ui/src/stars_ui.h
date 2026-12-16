@@ -14,6 +14,17 @@
 #include <day_almanac.h>
 #include <twilight_sky.h>
 
+/*
+ * The Sun's glow on the twilight charts, the Twilight Sky and its planispheres: by the distance from the Sun in degrees,
+ * yellow at 5 degrees above the horizon, through orange to black 30 degrees out; at night a hint of orange
+ * (Screen::nightOrange). The distance may be stretched along the horizon
+ */
+constexpr float SUN_GLOW_REACH = 30;
+uint16_t sun_glow_colour(float fromSun);
+
+// A body in the plan, on the planispheres and the Twilight Sky: green, at night a clear orange, brighter than the glow
+uint16_t planned_colour();
+
 // The almanac of one body, until a key is pressed
 class AlmanacView : public View {
 public:
