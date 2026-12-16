@@ -70,8 +70,21 @@ public:
     // Adds a waypoint made here (WaypointFile::add), its name made unique, and puts it in the index
     bool add(waypoint_t *waypoint);
 
-    // The waypoint of a name, as the index sees it, case left aside; false if there is none
+    // The waypoint of a name, as the index sees it, case left aside; false if there is none. A waypoint that lives
+    // only for routes has no name here
     bool findName(const file_string &name, waypoint_t *found);
+
+    // The waypoint of a number, WP<number>, route-only ones too; false if there is none, or it is deleted
+    bool findNumber(uint32_t number, waypoint_t *found);
+
+    // Adds a waypoint that lives only for routes: its name as given, found by its number alone
+    bool addRouteOnly(waypoint_t *waypoint);
+
+    /*
+     * The waypoint in a slot made one that lives only for routes: out of the index by its name, kept by its number,
+     * for a waypoint deleted while a route holds it (info/routes.md)
+     */
+    bool makeRouteOnly(uint32_t slot);
 
     /*
      * A waypoint of a name the places keep (places.h), ORIGIN, FIX<yyyymmdd><hhmm> and the like: changed to the

@@ -25,6 +25,7 @@ void waypoint_into_record(const waypoint_t &waypoint, WaypointRecord &record) {
     record.setLocation(2, waypoint.position.location.z);
     record.setProvenance(waypoint.provenance);
     record.setDeleted(waypoint.deleted ? 1 : 0);
+    record.setRouteOnly(waypoint.routeOnly ? 1 : 0);
     record.setCreatorDeviceHigh((uint16_t) (waypoint.creator.device >> 32));
     record.setCreatorDeviceLow((uint32_t) waypoint.creator.device);
     record.setCreatorBoot(waypoint.creator.boot);
@@ -45,6 +46,7 @@ void waypoint_from_record(const WaypointRecord &record, waypoint_t *waypoint) {
     waypoint->position.location = { record.getLocation(0), record.getLocation(1), record.getLocation(2) };
     waypoint->provenance = (waypoint_provenance_t) record.getProvenance();
     waypoint->deleted = record.getDeleted() != 0;
+    waypoint->routeOnly = record.getRouteOnly() != 0;
     waypoint->creator.device = ((uint64_t) record.getCreatorDeviceHigh() << 32) | record.getCreatorDeviceLow();
     waypoint->creator.boot = record.getCreatorBoot();
     waypoint->creator.sequence = record.getCreatorSequence();

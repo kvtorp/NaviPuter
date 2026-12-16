@@ -59,8 +59,9 @@ uint32_t WaypointIndexFile::expectedMatches() {
             continue;
         }
 
-        // As addAll keys it: its name, and its number unless it is a place
-        expected += (is_place_number(waypoint.number) ? 0 : 1) + (sanitise(waypoint.name).length > 0 ? 1 : 0);
+        // As addAll keys it: its name unless it lives only for routes, and its number unless it is a place
+        expected += (is_place_number(waypoint.number) ? 0 : 1) +
+                    (!waypoint.routeOnly && sanitise(waypoint.name).length > 0 ? 1 : 0);
     }
 
     return expected;
@@ -78,8 +79,9 @@ bool WaypointIndexFile::addAll() {
             continue;
         }
 
-        // A name with nothing the index can hold would make the root a result
-        if (sanitise(waypoint.name).length > 0) {
+        // A name with nothing the index can hold would make the root a result. One that lives only for routes is
+        // found by its number alone
+        if (!waypoint.routeOnly && sanitise(waypoint.name).length > 0) {
             add(waypoint.name, slot);
         }
 
@@ -197,7 +199,8 @@ bool WaypointLibrary::indexWaypoint(const waypoint_t &waypoint, const bool add) 
         return false;
     }
 
-    const bool named = index.sanitise(waypoint.name).length > 0;
+    // One that lives only for routes is found by its number alone
+    const bool named = !waypoint.routeOnly && index.sanitise(waypoint.name).length > 0;
 
     if (add && named) {
         index.add(waypoint.name, waypoint.slot);
@@ -247,7 +250,7 @@ bool WaypointLibrary::findName(const file_string &name, waypoint_t *found) {
     for (int n = 0; n < results.count; n++) {
         const bool read = get(results.results[n], found);
         const lookup_seq foundKey = read ? index.sanitise(found->name) : lookup_seq();
-        const bool same = read && !found->deleted && foundKey.length == key.length &&
+        const bool same = read && !found->deleted && !found->routeOnly && foundKey.length == key.length &&
                           memcmp(foundKey.buffer, key.buffer, key.length) == 0;
 
         if (same) {
@@ -256,6 +259,53 @@ bool WaypointLibrary::findName(const file_string &name, waypoint_t *found) {
     }
 
     return false;
+}
+
+bool WaypointLibrary::findNumber(const uint32_t number, waypoint_t *found) {
+    const file_string key = waypoint_number_key(number);
+    const lookup_seq typed = index.sanitise(key);
+    const index_result_t results = initialised ? index.lookup(typed) : index_result_t();
+
+    // WP1 begins WP12 too: the one of this number
+    for (int n = 0; n < results.count; n++) {
+        const bool read = get(results.results[n], found);
+
+        if (read && !found->deleted && found->number == number) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool WaypointLibrary::addRouteOnly(waypoint_t *waypoint) {
+    waypoint->routeOnly = true;
+    return addAsIs(waypoint);
+}
+
+bool WaypointLibrary::makeRouteOnly(const uint32_t slot) {
+    waypoint_t held;
+    const bool found = initialised && get(slot, &held);
+
+    if (!found || held.deleted) {
+        return false;
+    }
+
+    if (held.routeOnly) {
+        return true;
+    }
+
+    // Out of the index under its name and number, back under its number alone
+    indexWaypoint(held, false);
+    held.routeOnly = true;
+    const bool changed = file.begin() && file.change(&held);
+    file.end();
+
+    if (!changed) {
+        held.routeOnly = false;
+    }
+
+    return indexWaypoint(held, true) && changed;
 }
 
 bool WaypointLibrary::setReserved(const char *name, const position_coords &position,

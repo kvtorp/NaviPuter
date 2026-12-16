@@ -14,6 +14,7 @@
 #include <observation_plan.h>
 #include <result_log.h>
 #include <waypoints.h>
+#include <routes.h>
 #include <waypoint_library.h>
 #include <logging.h>
 #include <fcntl.h>
@@ -51,6 +52,7 @@ static constexpr size_t HISTORY_FILE_COUNT = sizeof(HISTORY_FILES) / sizeof(HIST
 // The files kept on both media, the high-loss ones
 static const own_file_info_t HIGH_LOSS_FILES[] = {
     { "Waypoints", FILE_TYPE_WAYPOINTS, MAIN_WAYPOINTS, WaypointsHeader::bufferLength, WaypointRecord::bufferLength },
+    { "Routes", FILE_TYPE_ROUTES, MAIN_ROUTES, RoutesHeader::bufferLength, RouteRecord::bufferLength },
 };
 
 static constexpr size_t HIGH_LOSS_COUNT = sizeof(HIGH_LOSS_FILES) / sizeof(HIGH_LOSS_FILES[0]);
@@ -70,6 +72,8 @@ static constexpr size_t LARGEST_LINE =
 
 static_assert(WaypointRecord::bufferLength <= LARGEST_LINE && WaypointsHeader::bufferLength <= LARGEST_LINE,
               "A waypoint line fits the line buffer");
+static_assert(RouteRecord::bufferLength <= LARGEST_LINE && RoutesHeader::bufferLength <= LARGEST_LINE,
+              "A route line fits the line buffer");
 
 static uint8_t lineBuffer[LARGEST_LINE];
 

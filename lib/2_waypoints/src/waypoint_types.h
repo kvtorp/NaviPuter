@@ -52,6 +52,9 @@ typedef struct waypoint_t {
     position_coords position = {};
     waypoint_provenance_t provenance = WAYPOINT_TYPED;
     bool deleted = false;
+    // Lives only for the routes that hold it (info/routes.md): found by its number, not its name, and deleted when the
+    // last route lets go of it
+    bool routeOnly = false;
     waypoint_identity_t creator = {};
     uint32_t version = 0;           // Raised at every change; in a merge the higher wins
     write_mark_t changed = {};      // The device and boot of the last change

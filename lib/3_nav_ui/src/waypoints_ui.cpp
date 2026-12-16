@@ -2,6 +2,7 @@
 #include <waypoint_library.h>
 #include <persistence.h>
 #include <places.h>
+#include <route_book.h>
 #include <geodesy.h>
 #include <string.h>
 
@@ -88,7 +89,9 @@ void FindWaypoint::drawChosen() {
     screen.printf("%s\n%s\n", text, positionText);
     screen.println("1: Origin");
     screen.println("2: Destination");
-    screen.print("3: Delete");
+
+    // One that lives only for routes goes with them, not on its own
+    screen.print(chosen.routeOnly ? "In a route: kept for it" : "3: Delete");
     screen.update();
 }
 
@@ -179,8 +182,10 @@ void FindWaypoint::act(const char c) {
     char text[MESSAGE_LENGTH];
 
     if (state == CONFIRMING && c == '0') {
-        const bool removed = waypointLibrary.remove(chosen.slot);
-        describe(text, sizeof(text), removed ? "Deleted" : "NOT deleted", chosen);
+        bool kept = false;
+        const bool removed = routeBook.deleteWaypoint(chosen.slot, &kept);
+        describe(text, sizeof(text), !removed ? "NOT deleted" : kept ? "For routes:" : "Deleted", chosen);
+        strncat(text, removed && kept ? "\nkept, found by its\nnumber only" : "", sizeof(text) - strlen(text) - 1);
         screen.message.show(parent, text);
         return;
     }
@@ -191,11 +196,17 @@ void FindWaypoint::act(const char c) {
         return;
     }
 
-    if (state == SHOWING && c == '3') {
+    if (state == SHOWING && c == '3' && !chosen.routeOnly) {
         state = CONFIRMING;
+        const uint32_t held = routeBook.pointsNaming(chosen.number);
         screen.clearScreen();
         label(text, sizeof(text), chosen);
         screen.printf("Delete\n%s?\n", text);
+
+        if (held > 0) {
+            screen.printf("In %lu route point%s:\nkept for the routes\n", (unsigned long) held, held == 1 ? "" : "s");
+        }
+
         screen.printBottomCorners("1: Keep", "0: Delete");
         screen.update();
         return;

@@ -35,7 +35,8 @@ BUILD = os.path.join(PROJECT, ".pio", "pc_selftest")
 
 # The libraries the self test reaches, the screens left out
 LIBRARIES = ["0_foundation", "0_geodesy", "0_records", "1_data_files", "1_file_formats", "2_index", "2_persistence",
-             "2_astronomy", "2_astro_logging", "3_body_index", "3_file_check", "2_system", "2_waypoints", "3_waypoint_index"]
+             "2_astronomy", "2_astro_logging", "3_body_index", "3_file_check", "2_system", "2_waypoints", "3_waypoint_index",
+             "2_navigation", "2_routes", "3_routes"]
 # The vendored libraries in C, compiled as C
 C_LIBRARIES = ["0_erfa", "0_geodesic"]
 

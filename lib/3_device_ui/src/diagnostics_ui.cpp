@@ -7,13 +7,14 @@
 #include <own_files_test.h>
 #include <waypoints_test.h>
 #include <waypoint_library_test.h>
+#include <route_book_test.h>
 #include <file_check.h>
 #include <records.h>
 #include <system_store.h>
 
 typedef void (*test_function_t)(self_test_t *test);
 
-// A suite is one line of the summary, and runs up to nine test functions
+// A suite is one line of the summary, and runs up to twelve test functions
 typedef struct suite_t {
     const char *name;
     test_function_t tests[12];
@@ -23,7 +24,7 @@ static const suite_t SUITES[] = {
     { "Maths", { test_foundation, test_geodesy } },
     { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records, test_record_positions,
                 test_file_repair, test_system_store,
-                test_own_files, test_waypoints, test_waypoint_library } },
+                test_own_files, test_waypoints, test_waypoint_library, test_routes } },
     { "Almanac", { test_almanac, test_eclipses } },
     { "Horizon", { test_horizon, test_day_almanac, test_twilight_sky } },
     { "Fixes", { test_fixes, test_observation_plan } },

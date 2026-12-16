@@ -104,6 +104,8 @@ static const char *own_file_label(const uint8_t fileType) {
             return "Res. int.";
         case FILE_TYPE_WAYPOINTS:
             return "Waypoints";
+        case FILE_TYPE_ROUTES:
+            return "Routes";
         default:
             return "?";
     }

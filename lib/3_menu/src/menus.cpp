@@ -1,6 +1,7 @@
 #include <navigation_values.h>
 #include <calculations.h>
 #include <waypoints_ui.h>
+#include <routes_ui.h>
 #include <device_ui.h>
 #include <stars_ui.h>
 #include "menus.h"
@@ -86,6 +87,12 @@ Page *getRootMenu() {
     odometer->add(new DisplayOdometer());
     odometer->add(new ClearOdometer());
     odometer->add(new TravelToDestination());
+
+    MenuBase *routes = positions->add(new MenuBase("Routes"));
+    RouteView *routeView = new RouteView();
+    routes->add(new RouteList(routeView));
+    routes->add(new NewRoute(routeView));
+    routes->add(new NextRouteLeg());
 
     MenuBase *loxo = mainMenu->add(new MenuBase("Loxo Calcs"));
     loxo->add(new LoxoDistanceWizard(originStep, destinationStep));
