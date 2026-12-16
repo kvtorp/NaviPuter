@@ -23,8 +23,12 @@ static constexpr int32_t FRAME_TOP = PROMPT_TOP - 3;
 // Its colour: a subdued red, RGB 165, 45, 45 in RGB565
 static constexpr uint16_t FRAME_COLOUR = ((165 & 0xF8) << 8) | ((45 & 0xFC) << 3) | (45 >> 3);
 
-// Night mode: the backlight out of 255; by day it is as M5Unified starts it
+// Night mode: the backlight out of 255 unless the navigator set it; by day it is as M5Unified starts it
 static constexpr uint8_t NIGHT_BRIGHTNESS = 24;
+
+// The backlight's steps, about doubling: the eye sees brightness by ratios
+static constexpr uint8_t BRIGHTNESS_STEPS[] = { 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 255 };
+static constexpr int32_t BRIGHTNESS_STEP_COUNT = sizeof(BRIGHTNESS_STEPS);
 // The text drawn on the display itself, the prompt: white by day, full red at night
 static constexpr uint16_t NIGHT_TEXT_COLOUR = 0xF800;
 
@@ -203,7 +207,9 @@ void Message::enter() {
 void Screen::init(M5Canvas *c) {
     M5Cardputer.Display.setRotation(1);
     M5Cardputer.Display.setTextSize(1);
-    dayBrightness = M5Cardputer.Display.getBrightness();
+    startBrightness = M5Cardputer.Display.getBrightness();
+    dayBrightness = startBrightness;
+    nightBrightness = NIGHT_BRIGHTNESS;
 
     /*
      * The font is antialiased: each pixel of a glyph is blended with the background. The background is given, black,
@@ -424,9 +430,34 @@ uint16_t Screen::nightOrange(const uint8_t brightness) {
     return (uint16_t) (brightness >> 3);
 }
 
+void Screen::setBrightness(const uint8_t day, const uint8_t nightLevel) {
+    dayBrightness = day == 0 ? startBrightness : day;
+    nightBrightness = nightLevel == 0 ? NIGHT_BRIGHTNESS : nightLevel;
+    M5Cardputer.Display.setBrightness(brightness());
+}
+
+/*
+ * From the first step at or above the level: down one step from there, up to it if the level lies between steps, as
+ * the default by day may, else one step on
+ */
+uint8_t Screen::stepBrightness(const int32_t step) {
+    uint8_t &level = night ? nightBrightness : dayBrightness;
+    int32_t at = 0;
+
+    while (at < BRIGHTNESS_STEP_COUNT - 1 && BRIGHTNESS_STEPS[at] < level) {
+        at++;
+    }
+
+    const int32_t wanted = BRIGHTNESS_STEPS[at] > level && step > 0 ? at : at + step;
+    const int32_t to = wanted < 0 ? 0 : wanted >= BRIGHTNESS_STEP_COUNT ? BRIGHTNESS_STEP_COUNT - 1 : wanted;
+    level = BRIGHTNESS_STEPS[to];
+    M5Cardputer.Display.setBrightness(level);
+    return level;
+}
+
 void Screen::setNight(const bool on) {
     night = on;
-    M5Cardputer.Display.setBrightness(night ? NIGHT_BRIGHTNESS : dayBrightness);
+    M5Cardputer.Display.setBrightness(brightness());
     M5Cardputer.Display.setTextColor(night ? NIGHT_TEXT_COLOUR : TFT_WHITE, TFT_BLACK);
     laidOut = false;
 }

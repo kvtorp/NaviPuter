@@ -202,8 +202,9 @@ private:
 };
 
 /*
- * Day or night for the screen: 1 Day, 2 Night, red and dimmed for eyes adapted to the dark (Screen::setNight). Chosen
- * and kept at once; other keys do nothing, Esc leaves. A plain place in the Device menu until the menu redesign
+ * Day or night for the screen: 1 Day, 2 Night, red and dimmed for eyes adapted to the dark (Screen::setNight); - and =
+ * the backlight of the mode shown. Chosen and kept at once; other keys do nothing, Esc leaves. The start screen does
+ * the same with Esc and - and =, to be found in the dark or in the sun. A plain place in the Device menu until the menu redesign
  */
 class NightChoice : public View {
 public:
@@ -218,8 +219,14 @@ private:
     void draw();
 };
 
-// The screen as the navigator last chose it, day or night: at the start
+// The screen as the navigator last chose it, day or night, and each one's backlight: at the start
 void apply_night_mode();
+
+// Day or night, set and kept
+void set_night_mode(bool night);
+
+// The backlight of the mode shown a step brighter, 1, or dimmer, -1, and kept
+void step_backlight(int32_t step);
 
 /*
  * The years of the planets, and of the eclipses of Jupiter's moons, kept in the flash, the copy that survives losing the

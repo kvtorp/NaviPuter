@@ -16,11 +16,23 @@ void Welcome::enter() {
     screen.updateFullScreen();
 }
 
-// Any key starts, as it is no view to read but the way in
+// Any key starts, as it is no view to read but the way in; but - and =, the backlight, which stay
 bool Welcome::notifyCharacter(const char c) {
-    (void) c;
-    leaveView();
+    const int32_t step = c == '=' ? 1 : c == '-' ? -1 : 0;
+
+    if (step == 0) {
+        leaveView();
+        return false;
+    }
+
+    step_backlight(step);
     return false;
+}
+
+// The splash shown again in the new colours
+void Welcome::notifyEsc() {
+    set_night_mode(!screen.isNight());
+    enter();
 }
 
 void Welcome::notifyEnter() {

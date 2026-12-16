@@ -74,6 +74,8 @@ public:
  * Logging destination 1 byte, log_destination_t
  * Plan view 1 byte, plan_view_t
  * Night mode 1 byte, 1 for night (Screen::setNight)
+ * Backlight by day 1 byte, out of 255, 0 for the default (Screen::setBrightness)
+ * Backlight at night 1 byte, the same
  *
  * Checksum 2 bytes
  *
@@ -83,7 +85,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<72, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<74, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -228,6 +230,21 @@ public:
     }
     void setNight(const bool night) {
         updateByte(69, night ? 1 : 0);
+    }
+
+    // The backlight by day and at night, out of 255; 0 for the default
+    uint8_t getDayBrightness() const {
+        return getByte(70);
+    }
+    void setDayBrightness(const uint8_t level) {
+        updateByte(70, level);
+    }
+
+    uint8_t getNightBrightness() const {
+        return getByte(71);
+    }
+    void setNightBrightness(const uint8_t level) {
+        updateByte(71, level);
     }
 
 

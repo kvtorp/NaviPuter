@@ -14,9 +14,13 @@ public:
 protected:
     void enter() override;
 
+    // - and = the backlight, other keys on to the menu
     bool notifyCharacter(char c) override;
 
     void notifyEnter() override;
+
+    // Day or night, in turn: easy to reach, from anywhere by Opt, for one stuck in the wrong mode in the dark or the sun
+    void notifyEsc() override;
 
     void leaveView() override;
 

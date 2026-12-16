@@ -223,6 +223,17 @@ public:
     bool isNight() const { return night; }
 
     /*
+     * The backlight, out of 255, by day and at night, each kept for its mode; 0 for the default: by day as M5Unified
+     * starts it, at night dim. Shown at once in the mode the screen is in
+     */
+    void setBrightness(uint8_t day, uint8_t nightLevel);
+    uint8_t brightness() const { return night ? nightBrightness : dayBrightness; }
+
+    // The backlight of the mode the screen is in a step brighter, 1, or dimmer, -1, on a scale that about doubles each
+    // step, as the eye sees brightness by ratios; it stops at the ends. The new level
+    uint8_t stepBrightness(int32_t step);
+
+    /*
      * The one colour night mode does not turn plain red: a hint of orange, for the Sun's glow on the Twilight Sky,
      * which in red alone is hard to tell from the chart. Drawn at night only, as a pure blue of the brightness's 32
      * steps, which nothing else draws; at push, red as bright as the brightness, with a quarter as much green
@@ -233,7 +244,9 @@ private:
     void drawFrame();
 
     bool night = false;
+    uint8_t startBrightness = 0;
     uint8_t dayBrightness = 0;
+    uint8_t nightBrightness = 0;
 
     // Rows of the canvas from the top left, shown at x, y on the display: in red by their brightness, at night
     void push(int32_t x, int32_t y, int32_t width, int32_t height);
