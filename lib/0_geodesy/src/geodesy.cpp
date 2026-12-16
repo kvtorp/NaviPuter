@@ -1,5 +1,6 @@
 #include "geodesy.h"
 #include <vector.h>
+#include <geodesic.h>
 
 static constexpr double DEGREES_PER_RADIAN = 180.0 / M_PI;
 
@@ -196,4 +197,81 @@ bool loxodrome_destination(const position_coords &from, const double course, con
 
     *destination = position_at_lat_lon(to_latitude * DEGREES_PER_RADIAN, wrapped == -180.0 ? 180.0 : wrapped);
     return true;
+}
+
+
+// The ellipsoid for the geodesics, set up once: metres
+static const geod_geodesic &wgs84_geodesic() {
+    static geod_geodesic geodesic = {};
+    static bool initialised = false;
+
+    if (!initialised) {
+        geod_init(&geodesic, WGS84_EQUATORIAL_RADIUS * 1000, WGS84_FLATTENING);
+        initialised = true;
+    }
+
+    return geodesic;
+}
+
+static constexpr double METRES_PER_NM = KM_PER_NM * 1000;
+
+// Under this, sin or cos of the azimuth at the equator counts as zero: a meridian, or the equator itself
+static constexpr double NO_VERTEX_SINE = 1e-12;
+
+geodesic_t geodesic_inverse(const position_coords &from, const position_coords &to) {
+    geod_geodesicline line = {};
+    geod_inverseline(&line, &wgs84_geodesic(), from.latitude, from.longitude, to.latitude, to.longitude,
+                     GEOD_LATITUDE | GEOD_LONGITUDE | GEOD_AZIMUTH | GEOD_DISTANCE | GEOD_DISTANCE_IN);
+
+    geodesic_t result;
+    result.initialCourse = normalise_course(line.azi1);
+    result.distance = line.s13 / METRES_PER_NM;
+
+    double finalAzimuth = 0;
+    geod_genposition(&line, GEOD_ARCMODE, line.a13, nullptr, nullptr, &finalAzimuth, nullptr, nullptr, nullptr,
+                     nullptr, nullptr);
+    result.finalCourse = normalise_course(finalAzimuth);
+
+    // A meridian has its vertex at the pole, the equator everywhere
+    if (fabs(line.salp0) < NO_VERTEX_SINE || fabs(line.calp0) < NO_VERTEX_SINE) {
+        return result;
+    }
+
+    // The arc from the northward equator crossing to the start is sigma1; the vertices are at 90 and 270 degrees of
+    // it. The first one ahead is within half a turn
+    const double sigma1 = atan2(line.ssig1, line.csig1) * DEGREES_PER_RADIAN;
+    double ahead = fmod(90 - sigma1, 180.0);
+    ahead = ahead < 0 ? ahead + 180 : ahead;
+
+    double latitude = 0;
+    double longitude = 0;
+    double metres = 0;
+    geod_genposition(&line, GEOD_ARCMODE, ahead, &latitude, &longitude, nullptr, &metres, nullptr, nullptr, nullptr,
+                     nullptr);
+
+    result.vertexKnown = true;
+    result.vertexOnLeg = ahead < line.a13;
+    result.vertex = position_at_lat_lon(latitude, longitude);
+    result.vertexDistance = metres / METRES_PER_NM;
+
+    return result;
+}
+
+void geodesic_division(const position_coords &from, const position_coords &to, const uint32_t parts,
+                       position_coords *points) {
+    geod_geodesicline line = {};
+    geod_inverseline(&line, &wgs84_geodesic(), from.latitude, from.longitude, to.latitude, to.longitude,
+                     GEOD_LATITUDE | GEOD_LONGITUDE | GEOD_DISTANCE_IN);
+
+    points[0] = from;
+    points[parts] = to;
+
+    // By distance, not by arc: equal arcs on the auxiliary sphere are not equal lengths on the ellipsoid
+    for (uint32_t n = 1; n < parts; n++) {
+        double latitude = 0;
+        double longitude = 0;
+        geod_genposition(&line, GEOD_NOFLAGS, line.s13 * n / parts, &latitude, &longitude, nullptr, nullptr,
+                         nullptr, nullptr, nullptr, nullptr);
+        points[n] = position_at_lat_lon(latitude, longitude);
+    }
 }

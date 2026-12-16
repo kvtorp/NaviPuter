@@ -34,9 +34,28 @@ typedef struct rhumb_direct_reference_t {
     double toLongitude;
 } rhumb_direct_reference_t;
 
+// A geodesic from a position along an azimuth for a distance: the position and azimuth reached, and the first vertex
+// ahead, with its distance and whether it comes before the end
+typedef struct geodesic_reference_t {
+    const char *name;
+    double fromLatitude;
+    double fromLongitude;
+    double course;
+    double distance;
+    double toLatitude;
+    double toLongitude;
+    double finalCourse;
+    double vertexLatitude;
+    double vertexLongitude;
+    double vertexDistance;
+    bool vertexOnLeg;
+} geodesic_reference_t;
+
 extern const rhumb_inverse_reference_t RHUMB_INVERSE_REFERENCES[];
 extern const size_t RHUMB_INVERSE_REFERENCE_COUNT;
 extern const rhumb_direct_reference_t RHUMB_DIRECT_REFERENCES[];
 extern const size_t RHUMB_DIRECT_REFERENCE_COUNT;
+extern const geodesic_reference_t GEODESIC_REFERENCES[];
+extern const size_t GEODESIC_REFERENCE_COUNT;
 
 #endif //NAVIPUTER_GEODESY_TEST_H

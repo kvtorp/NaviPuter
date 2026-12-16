@@ -68,4 +68,33 @@ void loxodrome_course_distance(const position_coords &from, const position_coord
 bool loxodrome_destination(const position_coords &from, double course, double distance,
                            position_coords *destination);
 
+/*
+ * Great circles on the WGS84 ellipsoid: geodesics, the shortest lines, by Karney's algorithm (GeographicLib, in
+ * lib/0_geodesic), exact to round-off at any distance, nearly antipodal points too. On the sphere a geodesic is the
+ * great circle; on the ellipsoid it is what the great circle stands for, within the 0.1 nm budget where a spherical
+ * great circle is off by up to 0.5 %.
+ */
+
+// The geodesic from one position to another
+typedef struct geodesic_t {
+    double initialCourse = 0;       // Degrees true, at the start
+    double finalCourse = 0;         // Degrees true, arriving
+    double distance = 0;            // nm
+    // The vertex: where the course is 090 or 270, the highest latitude of the geodesic. The first one ahead of the
+    // start. None on a meridian or the equator
+    bool vertexKnown = false;
+    bool vertexOnLeg = false;       // The vertex ahead comes before the destination
+    position_coords vertex = {};
+    double vertexDistance = 0;      // nm from the start
+} geodesic_t;
+
+geodesic_t geodesic_inverse(const position_coords &from, const position_coords &to);
+
+/*
+ * The positions that cut the geodesic from one position to another into parts of equal length: parts + 1 of them,
+ * from and to included, into points
+ */
+void geodesic_division(const position_coords &from, const position_coords &to, uint32_t parts,
+                       position_coords *points);
+
 #endif //NAVIPUTER_GEODESY_H

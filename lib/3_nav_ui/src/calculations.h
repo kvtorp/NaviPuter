@@ -7,6 +7,7 @@
 
 #include <screen.h>
 #include <navigation.h>
+#include <geodesy.h>
 
 
 /*
@@ -78,6 +79,61 @@ private:
     Page *const originWizard;
     Page *const destinationWizard;
     LoxoDistanceCalculation result;
+};
+
+
+// The great circle is cut into rhumb legs of at most this length, the lines to steer
+constexpr double GREAT_CIRCLE_LEG_NM = 300;
+// Half the earth's circumference in legs of 300 nm, and the destination
+constexpr uint32_t GREAT_CIRCLE_MAX_LEGS = 37;
+
+/*
+ * The great circle from the origin to the destination, a geodesic of the ellipsoid: on the first page its distance,
+ * the courses at the start and on arrival, the rhumb line's distance beside it, the rhumb legs' total, and the vertex;
+ * then the points that cut it into legs of equal length, at most 300 nm, each with its leg's rhumb course and distance.
+ * The arrows and - and = turn the pages. Nothing is stored
+ */
+class GreatCircleCalculation : public CalculationBase {
+public:
+    GreatCircleCalculation() : CalculationBase("Great circle") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    geodesic_t geodesic;
+    double rhumbDistance = 0;
+    double legsDistance = 0;
+    uint32_t legs = 0;
+    position_coords points[GREAT_CIRCLE_MAX_LEGS + 1] = {};
+    double legCourse[GREAT_CIRCLE_MAX_LEGS] = {};
+    double legDistance[GREAT_CIRCLE_MAX_LEGS] = {};
+    uint32_t page = 0;
+
+    void draw();
+    void drawSummary();
+    void drawPoints();
+};
+
+
+// The great circle from the origin to the destination; asks for either if missing
+class GreatCircleWizard : public GuidedCalculation {
+public:
+    // The steps that set the origin and the destination, as their menus do
+    GreatCircleWizard(Page *originWizard, Page *destinationWizard)
+        : GuidedCalculation("Great circle"), originWizard(originWizard), destinationWizard(destinationWizard) { }
+
+protected:
+    Page *missingStep() override;
+
+    Page *calculation() override { return &result; }
+
+private:
+    Page *const originWizard;
+    Page *const destinationWizard;
+    GreatCircleCalculation result;
 };
 
 

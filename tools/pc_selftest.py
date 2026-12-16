@@ -14,7 +14,7 @@ their headers alone into every header copy (flash/navi/headers/1 ...), the devic
 write in the copy's sd/navi/test.
 
 The compiler is g++ of MinGW-w64: --compiler, else NAVIPUTER_GPP, else the one that comes with CLion, else g++ on the
-PATH. gcc is taken from the same folder, for ERFA. Only the Python standard library is used.
+PATH. gcc is taken from the same folder, for the vendored C libraries. Only the Python standard library is used.
 
 What differs from the device: tools/pc_selftest/Arduino.h stands in for Serial, millis and micros, and sends the
 /sd/ paths to the copy; doubles are the PC's in hardware, the device's in software, both IEEE 754, so results agree
@@ -36,7 +36,8 @@ BUILD = os.path.join(PROJECT, ".pio", "pc_selftest")
 # The libraries the self test reaches, the screens left out
 LIBRARIES = ["0_foundation", "0_geodesy", "0_records", "1_data_files", "1_file_formats", "2_index", "2_persistence",
              "2_astronomy", "2_astro_logging", "3_body_index", "3_file_check", "2_system", "2_waypoints", "3_waypoint_index"]
-ERFA = "0_erfa"
+# The vendored libraries in C, compiled as C
+C_LIBRARIES = ["0_erfa", "0_geodesic"]
 
 SUITES = ["Maths", "Files", "Almanac", "Horizon", "Fixes"]
 
@@ -111,12 +112,12 @@ def copy_card(card):
     return copy
 
 
-def compile_erfa(gcc):
-    """ERFA as objects, each rebuilt only when its source is newer: it does not change."""
+def compile_c(gcc, library):
+    """A vendored C library as objects, each rebuilt only when its source is newer: it does not change."""
     objects = []
-    folder = os.path.join(BUILD, "erfa")
+    folder = os.path.join(BUILD, library)
     os.makedirs(folder, exist_ok=True)
-    source_folder = os.path.join(PROJECT, "lib", ERFA, "src")
+    source_folder = os.path.join(PROJECT, "lib", library, "src")
 
     for source in sorted(glob.glob(os.path.join(source_folder, "*.c"))):
         target = os.path.join(folder, os.path.basename(source) + ".o")
@@ -138,9 +139,9 @@ def generate_file_formats():
 def build(compiler, card_copy):
     gcc = os.path.join(os.path.dirname(compiler), "gcc.exe" if compiler.endswith(".exe") else "gcc")
     gcc = gcc if os.path.exists(gcc) else shutil.which("gcc")
-    erfa_objects = compile_erfa(gcc)
+    c_objects = [o for library in C_LIBRARIES for o in compile_c(gcc, library)]
 
-    includes = ["-I", STUB, "-I", os.path.join(PROJECT, "lib", ERFA, "src")]
+    includes = ["-I", STUB] + [i for library in C_LIBRARIES for i in ["-I", os.path.join(PROJECT, "lib", library, "src")]]
     sources = [os.path.join(STUB, "main.cpp")]
     for library in LIBRARIES:
         folder = os.path.join(PROJECT, "lib", library, "src")
@@ -149,7 +150,7 @@ def build(compiler, card_copy):
 
     program = os.path.join(BUILD, "selftest.exe")
     card_define = "-DPC_CARD=\"" + card_copy.replace("\\", "/") + "\""
-    command = [compiler, "-std=gnu++17", "-O2", "-w", card_define] + includes + sources + erfa_objects + \
+    command = [compiler, "-std=gnu++17", "-O2", "-w", card_define] + includes + sources + c_objects + \
               ["-o", program]
 
     compiled = subprocess.run(command, env=compiler_environment(compiler))

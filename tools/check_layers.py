@@ -32,7 +32,7 @@ import os
 import re
 import sys
 
-VENDORED = {"0_erfa"}
+VENDORED = {"0_erfa", "0_geodesic"}
 
 # Foundational headers, as they are included: what everything of their layer builds on, see info/layering.md
 FOUNDATIONAL = {

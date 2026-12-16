@@ -10,6 +10,10 @@ static constexpr double SURFACE_KM = 1e-9;
 static constexpr double RHUMB_COURSE_DEGREES = 1e-6;
 static constexpr double RHUMB_DISTANCE_NM = 1e-5;
 static constexpr double RHUMB_POSITION_DEGREES = 1e-7;
+// The geodesics, the same: the references' end positions are rounded to 17 digits, which moves the courses by less
+static constexpr double GEODESIC_COURSE_DEGREES = 1e-6;
+static constexpr double GEODESIC_DISTANCE_NM = 1e-5;
+static constexpr double GEODESIC_POSITION_DEGREES = 1e-7;
 
 static void test_positions(self_test_t *test) {
     struct {
@@ -111,7 +115,69 @@ static void test_rhumb_lines(self_test_t *test) {
                !loxodrome_destination(position_at_lat_lon(90, 0), 10, 1, &reached));
 }
 
+static void test_geodesics(self_test_t *test) {
+    char name[96];
+
+    for (size_t i = 0; i < GEODESIC_REFERENCE_COUNT; i++) {
+        const geodesic_reference_t &r = GEODESIC_REFERENCES[i];
+        const position_coords from = position_at_lat_lon(r.fromLatitude, r.fromLongitude);
+        const position_coords to = position_at_lat_lon(r.toLatitude, r.toLongitude);
+        const geodesic_t geodesic = geodesic_inverse(from, to);
+
+        snprintf(name, sizeof(name), "geodesic course, %s", r.name);
+        check_angle(test, name, geodesic.initialCourse, r.course, GEODESIC_COURSE_DEGREES);
+        snprintf(name, sizeof(name), "geodesic final course, %s", r.name);
+        check_angle(test, name, geodesic.finalCourse, r.finalCourse, GEODESIC_COURSE_DEGREES);
+        snprintf(name, sizeof(name), "geodesic distance, %s", r.name);
+        check_near(test, name, geodesic.distance, r.distance, GEODESIC_DISTANCE_NM, " nm");
+
+        snprintf(name, sizeof(name), "geodesic vertex found, %s", r.name);
+
+        if (!check_true(test, name, geodesic.vertexKnown)) {
+            continue;
+        }
+
+        snprintf(name, sizeof(name), "geodesic vertex latitude, %s", r.name);
+        check_near(test, name, geodesic.vertex.latitude, r.vertexLatitude, GEODESIC_POSITION_DEGREES, "°");
+        snprintf(name, sizeof(name), "geodesic vertex longitude, %s", r.name);
+        check_angle(test, name, geodesic.vertex.longitude, r.vertexLongitude, GEODESIC_POSITION_DEGREES);
+        snprintf(name, sizeof(name), "geodesic vertex distance, %s", r.name);
+        check_near(test, name, geodesic.vertexDistance, r.vertexDistance, GEODESIC_DISTANCE_NM, " nm");
+        snprintf(name, sizeof(name), "geodesic vertex on the leg or not, %s", r.name);
+        check_true(test, name, geodesic.vertexOnLeg == r.vertexOnLeg);
+
+        // Cut in three: the parts of equal length, and the points on the line
+        position_coords points[4] = {};
+        geodesic_division(from, to, 3, points);
+        double length = 0;
+
+        for (int n = 0; n < 3; n++) {
+            length += geodesic_inverse(points[n], points[n + 1]).distance;
+            snprintf(name, sizeof(name), "geodesic part %d of 3, %s", n + 1, r.name);
+            check_near(test, name, geodesic_inverse(points[n], points[n + 1]).distance, r.distance / 3,
+                       GEODESIC_DISTANCE_NM, " nm");
+        }
+
+        snprintf(name, sizeof(name), "geodesic parts add up, %s", r.name);
+        check_near(test, name, length, r.distance, GEODESIC_DISTANCE_NM, " nm");
+    }
+
+    // The quarter meridian of WGS84, 10001965.729 m; a meridian and the equator have no vertex
+    const geodesic_t meridian = geodesic_inverse(position_at_lat_lon(0, 10), position_at_lat_lon(90, 10));
+    check_near(test, "geodesic quarter meridian", meridian.distance, 10001965.729 / 1852, 1e-6, " nm");
+    check_true(test, "no vertex on a meridian", !meridian.vertexKnown);
+    const geodesic_t equator = geodesic_inverse(position_at_lat_lon(0, 0), position_at_lat_lon(0, 1));
+    check_near(test, "geodesic degree of the equator", equator.distance, 60.107716411054845, GEODESIC_DISTANCE_NM,
+               " nm");
+    check_true(test, "no vertex on the equator", !equator.vertexKnown);
+
+    // Nearly antipodal, where Vincenty's method fails to converge
+    const geodesic_t antipodal = geodesic_inverse(position_at_lat_lon(0, 0), position_at_lat_lon(0.5, 179.7));
+    check_true(test, "geodesic nearly antipodal, a distance", antipodal.distance > 10700 && antipodal.distance < 10820);
+}
+
 void test_geodesy(self_test_t *test) {
     test_positions(test);
     test_rhumb_lines(test);
+    test_geodesics(test);
 }

@@ -22,6 +22,7 @@ framework, with no key of its own.
 | Key | Component | Version | Licence | Text |
 |---|---|---|---|---|
 | `lib/0_erfa` | ERFA, Essential Routines for Fundamental Astronomy, derived from the IAU's SOFA (NumFOCUS Foundation) | subset, 2013-2023 | BSD 3-clause | [erfa.txt](erfa.txt) |
+| `lib/0_geodesic` | GeographicLib's geodesic routines in C (Charles Karney): geodesics on the ellipsoid, for the great circles | 2.2, unchanged | MIT | [geographiclib.txt](geographiclib.txt) |
 | `M5GFX` | M5GFX (M5Stack) | 0.2.28 | MIT | [m5gfx.txt](m5gfx.txt) |
 | - | LovyanGFX, the graphics core of M5GFX, with Adafruit GFX (the default font, Font0), Adafruit ILI9341 and TFT_eSPI | in M5GFX | FreeBSD, BSD, MIT | [lovyangfx.txt](lovyangfx.txt) |
 | `M5Unified` | M5Unified (M5Stack) | 0.2.21 | MIT | [m5unified.txt](m5unified.txt) |

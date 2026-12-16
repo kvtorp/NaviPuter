@@ -279,3 +279,125 @@ Page *CourseOffsetCalculationWizard::missingStep() {
 
     return nullptr;
 }
+
+
+// A position on one line, as 60°46.7'N 22°23.2'W
+static void format_position_line(char *text, const size_t size, const position_coords &position) {
+    char latitude[16];
+    char longitude[16];
+    format_dm(latitude, sizeof(latitude), fabs(position.latitude));
+    format_dm(longitude, sizeof(longitude), fabs(position.longitude));
+    snprintf(text, size, "%s%c %s%c", latitude, position.latitude < 0 ? 'S' : 'N', longitude,
+             position.longitude < 0 ? 'W' : 'E');
+}
+
+// The points on a page, each with the leg from it on the line below
+static constexpr uint32_t GREAT_CIRCLE_POINTS_PER_PAGE = 3;
+
+void GreatCircleCalculation::enter() {
+    page = 0;
+    const position_coords &from = places.origin().position;
+    const position_coords &to = places.destination().position;
+
+    geodesic = geodesic_inverse(from, to);
+    double rhumbCourse = 0;
+    loxodrome_course_distance(from, to, &rhumbCourse, &rhumbDistance);
+
+    legs = (uint32_t) ceil(geodesic.distance / GREAT_CIRCLE_LEG_NM);
+    legs = legs < 1 ? 1 : legs > GREAT_CIRCLE_MAX_LEGS ? GREAT_CIRCLE_MAX_LEGS : legs;
+    geodesic_division(from, to, legs, points);
+    legsDistance = 0;
+
+    for (uint32_t n = 0; n < legs; n++) {
+        loxodrome_course_distance(points[n], points[n + 1], &legCourse[n], &legDistance[n]);
+        legsDistance += legDistance[n];
+    }
+
+    draw();
+}
+
+bool GreatCircleCalculation::notifyCharacter(const char c) {
+    const uint32_t pages = 1 + (legs + 1 + GREAT_CIRCLE_POINTS_PER_PAGE - 1) / GREAT_CIRCLE_POINTS_PER_PAGE;
+
+    if (turn_page(c, &page, pages)) {
+        draw();
+    }
+
+    return false;
+}
+
+void GreatCircleCalculation::draw() {
+    screen.clearScreen();
+
+    if (page == 0) {
+        drawSummary();
+    } else {
+        drawPoints();
+    }
+
+    screen.update();
+}
+
+void GreatCircleCalculation::drawSummary() {
+    char initial[24];
+    char final[24];
+    format_bearing(initial, sizeof(initial), geodesic.initialCourse);
+    format_bearing(final, sizeof(final), geodesic.finalCourse);
+
+    screen.printf("Great circle %.1f nm\n", geodesic.distance);
+    screen.printf("Course %s to %s\n", initial, final);
+    screen.printf("Rhumb line %.1f nm\n", rhumbDistance);
+    screen.printf("%lu rhumb leg%s %.1f nm\n", (unsigned long) legs, legs == 1 ? "" : "s", legsDistance);
+
+    if (!geodesic.vertexKnown) {
+        screen.println("No vertex: along a\nmeridian or the equator");
+        return;
+    }
+
+    char vertex[32];
+    format_position_line(vertex, sizeof(vertex), geodesic.vertex);
+
+    if (geodesic.vertexOnLeg) {
+        screen.printf("Vertex, %.1f nm on\n%s\n", geodesic.vertexDistance, vertex);
+    } else {
+        screen.printf("Vertex past the end\n%s\n", vertex);
+    }
+
+    screen.println("Arrows: the points");
+}
+
+void GreatCircleCalculation::drawPoints() {
+    const uint32_t first = (page - 1) * GREAT_CIRCLE_POINTS_PER_PAGE;
+    const uint32_t count = legs + 1;
+    const uint32_t last = first + GREAT_CIRCLE_POINTS_PER_PAGE < count ? first + GREAT_CIRCLE_POINTS_PER_PAGE : count;
+
+    screen.printf("Points %lu-%lu of %lu\n", (unsigned long) first + 1, (unsigned long) last, (unsigned long) count);
+
+    for (uint32_t n = first; n < last; n++) {
+        char position[32];
+        format_position_line(position, sizeof(position), points[n]);
+        screen.printf("%lu %s\n", (unsigned long) n + 1, position);
+
+        if (n == legs) {
+            screen.println("  Destination");
+            continue;
+        }
+
+        char course[24];
+        format_bearing(course, sizeof(course), legCourse[n]);
+        screen.printf("  %s %.1f nm\n", course, legDistance[n]);
+    }
+}
+
+
+Page *GreatCircleWizard::missingStep() {
+    if (places.origin().provenance == NOT_SET) {
+        return originWizard;
+    }
+
+    if (places.destination().provenance == NOT_SET) {
+        return destinationWizard;
+    }
+
+    return nullptr;
+}

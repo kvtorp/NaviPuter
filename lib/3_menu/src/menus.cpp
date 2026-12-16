@@ -91,6 +91,7 @@ Page *getRootMenu() {
     loxo->add(new LoxoDistanceWizard(originStep, destinationStep));
     loxo->add(new LoxoDestinationWizard(originStep, courseWizard, distanceWizard));
     loxo->add(new CourseOffsetCalculationWizard(originStep, destinationStep));
+    loxo->add(new GreatCircleWizard(originStep, destinationStep));
 
     MenuBase *ortho = mainMenu->add(new MenuBase("Ortho"));
     MenuBase *almanacMenu = ortho->add(new MenuBase("Almanac"));
