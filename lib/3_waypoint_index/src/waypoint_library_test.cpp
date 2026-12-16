@@ -46,6 +46,18 @@ static void wrap_test_library(self_test_t *test, WaypointLibrary &library) {
                finds(library, "farf", formentor.slot) && finds(library, "CAB", cabrera.slot));
     check_true(test, "waypoint library: found by its number", finds(library, "wp3", dragonera.slot));
 
+    // Nothing typed: each waypoint once, though its name and its number both lead to it
+    const index_result_t all = library.lookup(typed(""));
+    bool once = all.count == 3;
+
+    for (int a = 0; a < all.count; a++) {
+        for (int b = a + 1; b < all.count; b++) {
+            once = once && all.results[a] != all.results[b];
+        }
+    }
+
+    check_true(test, "waypoint library: nothing typed, each waypoint shown once", once);
+
     // The same name again, as the index sees it: made unique
     waypoint_t again = make_waypoint("far formentor", 39.9600, 3.2100);
     check_true(test, "waypoint library: a name in use given a suffix",

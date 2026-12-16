@@ -137,6 +137,18 @@ lookup_seq Index::sanitise(file_string input) {
     return result;
 }
 
+// Whether a value is among the results already: one entry found under two keys, as a waypoint's name and its
+// WP<number>, is shown once
+static bool already_found(const index_result_t &result, const uint32_t value) {
+    for (int n = 0; n < result.count; n++) {
+        if (result.results[n] == value) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 index_result_t Index::lookup(file_string in) {
     return lookup(sanitise(in));
 }
@@ -189,7 +201,7 @@ index_result_t Index::wrapLookup(lookup_seq in) {
                 vertex.reset();
                 vertex.readAt(next);
 
-                if (vertex.isResult()) {
+                if (vertex.isResult() && !already_found(result, vertex.getValue())) {
                     result.results[result.count] = vertex.getValue();
                     result.count++;
                 }
@@ -460,7 +472,8 @@ bool Index::findFirstMatch(uint32_t root, index_result_t *result) {
         return false;
     }
 
-    if (nextVertex.getFlags() & 1) {
+    // A value found already is passed over, the search going on below it
+    if ((nextVertex.getFlags() & 1) && !already_found(*result, nextVertex.getValue())) {
         result->results[ result->count ] = nextVertex.getValue();
         result->count++;
         return true;
