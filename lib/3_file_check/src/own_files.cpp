@@ -303,24 +303,78 @@ const own_file_info_t *high_loss_file(const uint8_t fileType) {
     return found;
 }
 
-// The card's copy, of another device, merged into the flash's, and the result copied back over the card's
-static own_reconcile_t merge_copies(const own_file_info_t &info, const char *cardPath, const char *flashPath) {
+static bool merge_waypoint_copies(const char *cardPath, const char *flashPath, uint32_t *added, uint32_t *updated) {
     const working_path_t cardOnly = { cardPath, cardPath };
     const working_path_t flashOnly = { flashPath, flashPath };
     WaypointFile card = WaypointFile(cardOnly, false);
     WaypointFile flash = WaypointFile(flashOnly, false);
-    uint32_t added = 0;
-    uint32_t updated = 0;
 
-    const bool opened = info.fileType == FILE_TYPE_WAYPOINTS && card.begin() && flash.begin();
-    const bool merged = opened && merge_waypoints(card, flash, &added, &updated);
+    const bool opened = card.begin() && flash.begin();
+    const bool merged = opened && merge_waypoints(card, flash, added, updated);
     card.end();
     flash.end();
+
+    return merged;
+}
+
+/*
+ * The card's routes into the flash's, each point's number translated from the card's waypoint file to the flash's: the
+ * card's waypoints still as that device wrote them, the flash's merged with them already
+ */
+static bool merge_route_copies(const char *cardPath, const char *flashPath, uint32_t *added, uint32_t *updated,
+                               uint32_t *pointsLost) {
+    char flashWaypointsPath[DATA_PATH_LENGTH];
+    const char *cardWaypointsPath = working_path(MAIN_WAYPOINTS);
+
+    if (!flash_path_of(cardWaypointsPath, flashWaypointsPath, sizeof(flashWaypointsPath))) {
+        return false;
+    }
+
+    const working_path_t cardOnly = { cardPath, cardPath };
+    const working_path_t flashOnly = { flashPath, flashPath };
+    const working_path_t cardWaypointsOnly = { cardWaypointsPath, cardWaypointsPath };
+    const working_path_t flashWaypointsOnly = { flashWaypointsPath, flashWaypointsPath };
+    RouteFile card = RouteFile(cardOnly, false);
+    RouteFile flash = RouteFile(flashOnly, false);
+    WaypointFile cardWaypoints = WaypointFile(cardWaypointsOnly, false);
+    WaypointFile flashWaypoints = WaypointFile(flashWaypointsOnly, false);
+
+    const bool opened = card.begin() && flash.begin() && cardWaypoints.begin() && flashWaypoints.begin();
+    const bool merged = opened && merge_routes(card, flash, cardWaypoints, flashWaypoints, added, updated, pointsLost);
+    card.end();
+    flash.end();
+    cardWaypoints.end();
+    flashWaypoints.end();
+
+    return merged;
+}
+
+/*
+ * The card's copy, of another device, merged into the flash's, and the result copied back over the card's. The
+ * routes name waypoints by the numbers of the card's waypoint file: they are merged after the waypoints, before the
+ * card's waypoints are copied over
+ */
+static own_reconcile_t merge_copies(const own_file_info_t &info, const char *cardPath, const char *flashPath) {
+    uint32_t added = 0;
+    uint32_t updated = 0;
+    uint32_t pointsLost = 0;
+
+    const bool merged = info.fileType == FILE_TYPE_WAYPOINTS ? merge_waypoint_copies(cardPath, flashPath, &added,
+                                                                                     &updated)
+                      : info.fileType == FILE_TYPE_ROUTES ? merge_route_copies(cardPath, flashPath, &added, &updated,
+                                                                               &pointsLost)
+                      : false;
 
     if (!merged) {
         LOG_ERROR("ER1316", "%s: the card's, of another device, could not be merged; the flash's kept apart", info.label);
         keep_flash_copy_apart(cardPath);
         return OWN_FAILED;
+    }
+
+    const own_file_info_t *routes = high_loss_file(FILE_TYPE_ROUTES);
+
+    if (info.fileType == FILE_TYPE_WAYPOINTS && routes != nullptr) {
+        reconcile_high_loss_file(*routes, working_path(routes->paths));
     }
 
     const own_copy_t result = examine(flashPath, info);
@@ -333,6 +387,12 @@ static own_reconcile_t merge_copies(const own_file_info_t &info, const char *car
 
     LOG_STATUS("%s: the card's, of another device, merged: %lu added, %lu updated", info.label,
                (unsigned long) added, (unsigned long) updated);
+
+    if (pointsLost > 0) {
+        LOG_ERROR("ER1320", "%s: %lu points left out, their waypoints not among those merged", info.label,
+                  (unsigned long) pointsLost);
+    }
+
     return OWN_MERGED;
 }
 
@@ -737,8 +797,48 @@ static int check_high_loss() {
     return bad;
 }
 
+// What the last check's walk of the route lists found to tidy: points no list holds, or the free slots miscounted
+static bool routesToTidy = false;
+
+/*
+ * The route lists walked, in the copy in use (RouteFile::walk): a route whose list does not hold together is reported,
+ * left for the navigator to delete; points no route holds, as a change cut short leaves them, are for the file repair
+ * to free. Counts 1 if the file has either
+ */
+static int check_route_lists() {
+    RouteFile routes = RouteFile(MAIN_ROUTES);
+    route_walk_t walk;
+    routesToTidy = false;
+
+    if (!own_file_exists(routes.path())) {
+        return 0;
+    }
+
+    const bool walked = routes.begin() && routes.walk(&walk, false);
+    routes.end();
+
+    if (!walked) {
+        LOG_ERROR("ER1321", "Routes: the lists could not be walked, %s", routes.path());
+        return 1;
+    }
+
+    routesToTidy = walk.freeable > 0 || walk.freeMiscounted;
+
+    if (walk.broken > 0) {
+        LOG_ERROR("ER1322", "Routes: %lu routes whose list does not hold together; to be deleted by the navigator",
+                  (unsigned long) walk.broken);
+    }
+
+    if (routesToTidy) {
+        LOG_ERROR("ER1323", "Routes: %lu points no route holds%s; to be freed by the file repair",
+                  (unsigned long) walk.freeable, walk.freeMiscounted ? ", the free slots miscounted" : "");
+    }
+
+    return walk.broken > 0 || routesToTidy ? 1 : 0;
+}
+
 int check_own_copies() {
-    return check_single_copies() + check_history() + check_high_loss();
+    return check_single_copies() + check_history() + check_high_loss() + check_route_lists();
 }
 
 bool own_copies_marked() {
@@ -971,9 +1071,27 @@ static void repair_high_loss(int *repaired, int *failed) {
     }
 }
 
+// The points no route holds freed, and the count of free slots set right, on both media; after the copies are repaired
+static void tidy_route_lists(int *repaired, int *failed) {
+    RouteFile routes = RouteFile(MAIN_ROUTES);
+    route_walk_t walk;
+
+    if (!routesToTidy) {
+        return;
+    }
+
+    const bool tidied = routes.begin() && routes.walk(&walk, true);
+    routes.end();
+
+    routesToTidy = !tidied;
+    *repaired += tidied ? 1 : 0;
+    *failed += tidied ? 0 : 1;
+}
+
 void repair_own_copies(int *repaired, int *failed, int *startedOver) {
     delete_lost_files(startedOver, failed);
     repair_high_loss(repaired, failed);
+    tidy_route_lists(repaired, failed);
 
     // A low-loss file not sound has no other copy: counted as not repaired
     for (const bool damaged : ownDamaged) {

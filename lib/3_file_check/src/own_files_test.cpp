@@ -4,6 +4,7 @@
 #include <ephemeris_files.h>
 #include <result_log.h>
 #include <waypoints.h>
+#include <routes.h>
 #include <geodesy.h>
 #include <self_test.h>
 #include <fcntl.h>
@@ -555,6 +556,266 @@ static void test_high_loss(self_test_t *test) {
 }
 
 
+// ************** Routes on both media
+
+// The route of a name, and its points' waypoint numbers from the first; false if there is none, or its list breaks
+static bool find_route(RouteFile &file, const char *name, route_t *route, uint32_t *numbers, uint32_t *count) {
+    route_point_t point;
+    *count = 0;
+
+    for (uint32_t slot = 0; file.findRoute(slot, route); slot = route->slot + 1) {
+        if (strcmp(route->name.buffer, name) != 0) {
+            continue;
+        }
+
+        for (uint32_t at = route->first; at != ROUTE_NONE && *count < 8; at = point.next) {
+            const bool read = file.getPoint(at, &point);
+
+            if (!read) {
+                return false;
+            }
+
+            numbers[(*count)++] = point.waypoint;
+        }
+
+        return *count == route->count;
+    }
+
+    return false;
+}
+
+static bool numbers_are(const uint32_t *numbers, const uint32_t count, const uint32_t *expected,
+                        const uint32_t expectedCount) {
+    bool same = count == expectedCount;
+
+    for (uint32_t n = 0; same && n < count; n++) {
+        same = numbers[n] == expected[n];
+    }
+
+    return same;
+}
+
+/*
+ * A friend's waypoints and routes on the card, written by another device: two waypoints of theirs and a copy of
+ * Home; a passage of theirs (Cape, Light, Home, and a waypoint they no longer have), and their copy of the route
+ * Local made here, changed since (Home, Light)
+ */
+static bool write_friends_routes(const route_t &local) {
+    const write_mark_t mark = current_write_mark();
+    const char *waypointsPath = working_path(MAIN_WAYPOINTS);
+    const char *routesPath = working_path(MAIN_ROUTES);
+    const working_path_t waypointsOnly = { waypointsPath, waypointsPath };
+    const working_path_t routesOnly = { routesPath, routesPath };
+    WaypointFile waypoints = WaypointFile(waypointsOnly, false);
+    RouteFile routes = RouteFile(routesOnly, false);
+    waypoint_t home;
+
+    // Home as this device has it, to be copied into theirs
+    const bool homeRead = mainWaypoints.begin() && mainWaypoints.get(0, &home);
+    mainWaypoints.end();
+
+    unlink(waypointsPath);
+    unlink(routesPath);
+    set_write_mark({ OTHER_DEVICE, 3 });
+
+    waypoint_t light = test_waypoint("Light", 39.0, 2.0);
+    light.creator = { OTHER_DEVICE, 3, 1 };
+    light.version = 1;
+    waypoint_t cape = test_waypoint("Cape", 38.8, 1.4);
+    cape.creator = { OTHER_DEVICE, 3, 2 };
+    cape.version = 1;
+
+    // Theirs numbered 1, 2 and Home 3
+    const bool waypointsWritten = homeRead && waypoints.begin() && waypoints.adopt(&light, false) &&
+                                  waypoints.adopt(&cape, false) && waypoints.adopt(&home, false);
+    waypoints.end();
+
+    route_t passage;
+    strncpy(passage.name.buffer, "Passage", FILE_STRING_LENGTH);
+    passage.creator = { OTHER_DEVICE, 3, 0 };
+    passage.version = 4;
+    passage.changed = { OTHER_DEVICE, 3 };
+    const uint32_t passagePoints[] = { 2, 1, 3, 9 };
+
+    route_t theirLocal = local;
+    theirLocal.version = local.version + 1;
+    theirLocal.changed = { OTHER_DEVICE, 3 };
+    theirLocal.heading = ROUTE_NONE;
+    theirLocal.active = false;
+    const uint32_t localPoints[] = { 3, 1 };
+
+    const bool routesWritten = routes.begin() && routes.adoptRoute(&passage, passagePoints, 4, false) &&
+                               routes.adoptRoute(&theirLocal, localPoints, 2, false);
+    routes.end();
+    set_write_mark(mark);
+
+    return waypointsWritten && routesWritten;
+}
+
+// A line of a route file written as given on both media, beside the file's own ways: a fault made on purpose
+static bool write_route_line(const uint32_t slot, const route_line_kind_t kind, const uint32_t route,
+                             const uint32_t previous, const uint32_t next, const uint32_t waypoint) {
+    char flashPath[DATA_PATH_LENGTH];
+    const char *cardPath = working_path(MAIN_ROUTES);
+    const char *paths[] = { cardPath, flash_path_of(cardPath, flashPath, sizeof(flashPath)) ? flashPath : nullptr };
+    bool written = paths[1] != nullptr;
+
+    for (const char *path : paths) {
+        const int fd = written ? open_file(path, O_RDWR) : -1;
+        RouteRecord record;
+        record.reset();
+        record.placeAt(slot);
+        record.setKind(kind);
+        record.setRoute(route);
+        record.setPrevious(previous);
+        record.setNext(next);
+        record.setWaypoint(waypoint);
+        record.saveInto(fd);
+        written = written && fd >= 0 && record.getState() == RecordState::Synced;
+
+        if (fd >= 0) {
+            close(fd);
+        }
+    }
+
+    return written;
+}
+
+static void test_route_lists(self_test_t *test) {
+    RouteFile routes = RouteFile(MAIN_ROUTES);
+    route_t passage;
+    route_t local;
+    uint32_t numbers[8];
+    uint32_t count = 0;
+    route_walk_t walk;
+    int repaired = 0;
+    int failed = 0;
+    int lost = 0;
+
+    const bool walked = routes.begin() && routes.walk(&walk, false);
+    routes.end();
+    check_true(test, "route lists: walked, two routes, five points, none broken or loose",
+               walked && walk.routes == 2 && walk.points == 5 && walk.broken == 0 && walk.loose == 0 &&
+               !walk.freeMiscounted);
+    check_near(test, "route lists: the file check finds nothing", check_own_copies(), 0, 0, " files");
+
+    // Passage's route line freed, as a removal cut short leaves its points: loose, and the free slots miscounted
+    test_note(test, "a route line freed on purpose: the ER1323 line is expected");
+    const bool found = routes.begin() && find_route(routes, "Passage", &passage, numbers, &count);
+    routes.end();
+    const bool freed = found && write_route_line(passage.slot, ROUTE_LINE_FREE, 0, ROUTE_NONE, ROUTE_NONE, ROUTE_NONE);
+    check_near(test, "route lists: points no route holds found by the file check", freed ? check_own_copies() : -1,
+               1, 0, " files");
+    repair_own_copies(&repaired, &failed, &lost);
+    const bool walkedAgain = routes.begin() && routes.walk(&walk, false);
+    routes.end();
+    check_true(test, "route lists: the file repair frees them, the free slots counted right",
+               repaired == 1 && failed == 0 && walkedAgain && walk.routes == 1 && walk.points == 2 &&
+               walk.loose == 0 && !walk.freeMiscounted);
+
+    // Local's second point linked back to nothing: the list broken, reported, its points left for the navigator
+    test_note(test, "a route's link broken on purpose: the ER1620 and ER1322 lines are expected");
+    route_point_t second;
+    const bool localFound = routes.begin() && find_route(routes, "Local", &local, numbers, &count) &&
+                            routes.getPoint(local.last, &second);
+    routes.end();
+    const bool broken = localFound && write_route_line(second.slot, ROUTE_LINE_POINT, second.route, ROUTE_NONE,
+                                                       second.next, second.waypoint);
+    check_near(test, "route lists: a broken list found by the file check", broken ? check_own_copies() : -1, 1, 0,
+               " files");
+    repaired = 0;
+    repair_own_copies(&repaired, &failed, &lost);
+    const bool walkedBroken = routes.begin() && routes.walk(&walk, false);
+    check_true(test, "route lists: a broken list left as it is by the file repair, its point not freed",
+               repaired == 0 && walkedBroken && walk.broken == 1 && walk.loose == 1 && walk.freeable == 0);
+
+    // Deleted by the navigator: nothing left behind
+    const bool removed = routes.removeRoute(local.slot) && routes.walk(&walk, false);
+    routes.end();
+    check_true(test, "route lists: the broken route deleted, nothing loose",
+               removed && walk.routes == 0 && walk.loose == 0 && !walk.freeMiscounted);
+}
+
+static void test_routes_merged(self_test_t *test) {
+    const char *waypointsPath = working_path(MAIN_WAYPOINTS);
+    const char *routesPath = working_path(MAIN_ROUTES);
+    const own_file_info_t *waypointsInfo = high_loss_file(FILE_TYPE_WAYPOINTS);
+    const own_file_info_t *routesInfo = high_loss_file(FILE_TYPE_ROUTES);
+    RouteFile routes = RouteFile(MAIN_ROUTES);
+    route_t local;
+    route_t found;
+    route_point_t first;
+    route_point_t heading;
+    uint32_t numbers[8];
+    uint32_t count = 0;
+
+    mainWaypoints.end();
+    unlink_own_file(waypointsPath);
+    unlink_own_file(routesPath);
+
+    // Here: Home WP1, Reef WP2, and the route Local through them, followed, heading for Home
+    waypoint_t home = test_waypoint("Home", 39.5600, 2.6300);
+    waypoint_t reef = test_waypoint("Reef", 39.4000, 2.7000);
+    const bool waypointsMade = mainWaypoints.begin() && mainWaypoints.add(&home) && mainWaypoints.add(&reef);
+    mainWaypoints.end();
+    strncpy(local.name.buffer, "Local", FILE_STRING_LENGTH);
+    route_point_t second;
+    const bool routeMade = waypointsMade && routes.begin() && routes.addRoute(&local) &&
+                           routes.insertPoint(local.slot, ROUTE_NONE, home.number, &first) &&
+                           routes.insertPoint(local.slot, first.slot, reef.number, &second) &&
+                           routes.setHeading(local.slot, first.slot, true) && routes.getRoute(local.slot, &local);
+    routes.end();
+
+    // A friend's card: the waypoints merged, then the routes by them, both copied back
+    test_note(test, "a friend's route names a waypoint they no longer have: the ER1622 and ER1320 lines are "
+              "expected");
+    const bool friendsCard = routeMade && write_friends_routes(local);
+    check_true(test, "routes on both media: a card of another device merged with its waypoints, and copied back",
+               friendsCard && waypointsInfo != nullptr && routesInfo != nullptr &&
+               reconcile_high_loss_file(*waypointsInfo, waypointsPath) == OWN_MERGED &&
+               copies_same(waypointsPath) && copies_same(routesPath) &&
+               reconcile_high_loss_file(*routesInfo, routesPath) == OWN_SAME);
+
+    // Light and Cape added here as WP3 and WP4; Home theirs as WP3, here WP1
+    const uint32_t passageHere[] = { 4, 3, 1 };
+    const bool passageFound = routes.begin() && find_route(routes, "Passage", &found, numbers, &count);
+    check_true(test, "routes merged: the friend's added, each point's waypoint by its number here, the one missing "
+               "left out", passageFound && numbers_are(numbers, count, passageHere, 3) && found.version == 4 &&
+               found.creator.device == OTHER_DEVICE && !found.active);
+
+    const uint32_t localHere[] = { 1, 3 };
+    const bool localFound = find_route(routes, "Local", &found, numbers, &count) &&
+                            routes.getPoint(found.heading, &heading);
+    check_true(test, "routes merged: one made here, changed there since, taken whole, its number kept",
+               localFound && numbers_are(numbers, count, localHere, 2) && found.version == local.version + 1 &&
+               found.number == local.number && found.slot == local.slot);
+    check_true(test, "routes merged: the one followed here goes on heading for the same waypoint",
+               localFound && found.active && heading.waypoint == home.number);
+    routes.end();
+
+    // The same card again: nothing new
+    const bool cardAgain = write_friends_routes(local);
+    const bool mergedAgain = cardAgain && reconcile_high_loss_file(*waypointsInfo, waypointsPath) == OWN_MERGED;
+    uint32_t routeCount = 0;
+    const bool reopened = routes.begin();
+
+    for (uint32_t slot = 0; reopened && routes.findRoute(slot, &found); slot = found.slot + 1) {
+        routeCount++;
+    }
+
+    const bool sameAgain = find_route(routes, "Local", &found, numbers, &count) &&
+                           numbers_are(numbers, count, localHere, 2);
+    routes.end();
+    check_true(test, "routes merged: the same card again adds and changes nothing",
+               mergedAgain && routeCount == 2 && sameAgain);
+
+    test_route_lists(test);
+
+    unlink_own_file(waypointsPath);
+    unlink_own_file(routesPath);
+}
+
+
 // ************** Flash-only mode
 
 static void test_flash_only(self_test_t *test) {
@@ -601,6 +862,7 @@ void test_own_files(self_test_t *test) {
     test_result_log_starts_over(test);
     clear_test_own_files();
     test_high_loss(test);
+    test_routes_merged(test);
     use_self_test_files(false);
 
     test_flash_only(test);

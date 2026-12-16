@@ -1,5 +1,7 @@
 #include "routes.h"
+#include <waypoints.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
 
@@ -12,8 +14,11 @@ static uint16_t madeThisBoot = 0;
 bool RouteFile::begin() {
     end();
 
-    // O_CREAT alone fails on the card: opened, or made
-    file = open_own_file(path(), FILE_TYPE_ROUTES, true);
+    // The device's own on both media; another, the one file. O_CREAT alone fails on the card: opened, or made
+    const bool present = !own && file_exists(path());
+    file = own ? open_own_file(path(), FILE_TYPE_ROUTES, true) : own_file_t();
+    file.primary = own ? file.primary
+                       : present ? open_file(path(), O_RDWR) : open_file(path(), O_RDWR | O_CREAT | O_EXCL, 0666);
 
     if (file.primary < 0) {
         LOG_ERROR("ER1601", "Route file %s could not be opened", path());
@@ -211,11 +216,14 @@ bool RouteFile::changeRoute(route_t &route) {
     return saveRoute(route);
 }
 
-// The first free slot, or a new one at the end; the header, not yet saved, counts it taken
-void RouteFile::freeSlot(uint32_t *slot) {
+/*
+ * The first free slot at or after from, or a new one at the end; the header, not yet saved, counts it taken. Slots
+ * taken one after another before any is written are looked for each past the last
+ */
+void RouteFile::freeSlot(uint32_t *slot, const uint32_t from) {
     const uint32_t slots = header.getNumSlots();
 
-    for (uint32_t candidate = 0; candidate < slots && header.getNumFree() > 0; candidate++) {
+    for (uint32_t candidate = from; candidate < slots && header.getNumFree() > 0; candidate++) {
         const bool read = readLine(candidate);
 
         if (read && record.getKind() == ROUTE_LINE_FREE) {
@@ -460,4 +468,403 @@ uint32_t RouteFile::pointsNaming(const uint32_t waypoint, const uint32_t except)
     }
 
     return count;
+}
+
+
+// ************** Merging and walking
+
+bool RouteFile::adoptRoute(route_t *route, const uint32_t *waypoints, const uint32_t count, const bool replace) {
+    route_t held;
+    route_point_t point;
+
+    const bool heldFound = replace && getRoute(route->slot, &held);
+
+    if (!open || (replace && !heldFound)) {
+        return false;
+    }
+
+    uint32_t *slots = (uint32_t *) malloc(((size_t) count + 1) * sizeof(uint32_t));
+
+    if (slots == nullptr) {
+        LOG_ERROR("ER1617", "Route file %s: no memory to take in a route of %lu points", path(), (unsigned long) count);
+        return false;
+    }
+
+    // Every slot taken before any is written: each looked for past the one before. A new route's line takes the first
+    // free slot, so every free one before it is taken
+    uint32_t after = 0;
+
+    if (replace) {
+        route->number = held.number;
+    } else {
+        freeSlot(&route->slot);
+        route->number = header.getNextNumber();
+        header.setNextNumber(route->number + 1);
+        after = route->slot + 1;
+    }
+
+    for (uint32_t n = 0; n < count; n++) {
+        freeSlot(&slots[n], after);
+        after = slots[n] + 1;
+    }
+
+    // The points first, then the header that counts their slots, then the route line that holds them
+    bool written = true;
+
+    for (uint32_t n = 0; n < count && written; n++) {
+        point.slot = slots[n];
+        point.route = route->slot;
+        point.previous = n > 0 ? slots[n - 1] : ROUTE_NONE;
+        point.next = n + 1 < count ? slots[n + 1] : ROUTE_NONE;
+        point.waypoint = waypoints[n];
+        written = savePoint(point);
+    }
+
+    const uint32_t headingIndex = route->heading;
+    route->first = count > 0 ? slots[0] : ROUTE_NONE;
+    route->last = count > 0 ? slots[count - 1] : ROUTE_NONE;
+    route->count = count;
+    route->heading = headingIndex < count ? slots[headingIndex] : ROUTE_NONE;
+    route->active = route->active && route->heading != ROUTE_NONE;
+    free(slots);
+
+    written = written && saveHeader() && saveRoute(*route);
+
+    // The old points freed, the route line no longer holding them
+    uint32_t freed = 0;
+
+    for (uint32_t at = held.first; replace && written && at != ROUTE_NONE && freed < held.count;) {
+        const bool read = getPoint(at, &point) && point.route == route->slot;
+
+        if (!read) {
+            LOG_ERROR("ER1618", "Route file %s: route R%lu linked to slot %lu, which holds none of its points; the "
+                      "rest left for the file check", path(), (unsigned long) held.number, (unsigned long) at);
+            break;
+        }
+
+        written = saveFree(at);
+        freed += written ? 1 : 0;
+        at = point.next;
+    }
+
+    header.setNumFree(header.getNumFree() + freed);
+    written = written && saveHeader();
+
+    if (written) {
+        LOG_STATUS("Route R%lu %s taken in, %lu points, version %lu", (unsigned long) route->number,
+                   route->name.buffer, (unsigned long) count, (unsigned long) route->version);
+    }
+
+    return written;
+}
+
+// One route's list walked, its points marked reached; false if it does not hold together
+bool RouteFile::walkRoute(const route_t &route, uint8_t *reached, uint32_t *points) {
+    route_point_t point;
+    uint32_t previous = ROUTE_NONE;
+    uint32_t steps = 0;
+    bool headingFound = route.heading == ROUTE_NONE;
+
+    for (uint32_t at = route.first; at != ROUTE_NONE; at = point.next) {
+        const bool read = steps < route.count && getPoint(at, &point) && reached[at] == 0;
+        const bool linked = read && point.route == route.slot && point.previous == previous;
+
+        if (!linked) {
+            return false;
+        }
+
+        reached[at] = 1;
+        headingFound = headingFound || at == route.heading;
+        previous = at;
+        steps++;
+        (*points)++;
+    }
+
+    return steps == route.count && previous == route.last && headingFound;
+}
+
+bool RouteFile::walk(route_walk_t *walk, const bool tidy) {
+    route_t route;
+    route_point_t point;
+    *walk = route_walk_t();
+
+    if (!open) {
+        return false;
+    }
+
+    const uint32_t slots = slotCount();
+    // 1 reached along a list; 2 a route line whose list is broken
+    uint8_t *reached = (uint8_t *) calloc((size_t) slots + 1, 1);
+
+    if (reached == nullptr) {
+        LOG_ERROR("ER1619", "Route file %s: no memory to walk %lu slots", path(), (unsigned long) slots);
+        return false;
+    }
+
+    for (uint32_t slot = 0; findRoute(slot, &route); slot = route.slot + 1) {
+        walk->routes++;
+        const bool whole = walkRoute(route, reached, &walk->points);
+
+        if (!whole) {
+            LOG_ERROR("ER1620", "Route file %s: the list of route R%lu %s does not hold together", path(),
+                      (unsigned long) route.number, route.name.buffer);
+            walk->broken++;
+            reached[route.slot] = 2;
+        }
+    }
+
+    // The points no list reaches, and the free slots
+    uint32_t freeSlots = 0;
+    bool written = true;
+
+    for (uint32_t slot = 0; slot < slots; slot++) {
+        const bool lineRead = reached[slot] == 0 && readLine(slot);
+        const uint8_t kind = lineRead ? record.getKind() : ROUTE_LINE_ROUTE;
+        freeSlots += kind == ROUTE_LINE_FREE ? 1 : 0;
+
+        const bool loose = kind == ROUTE_LINE_POINT && getPoint(slot, &point);
+
+        if (!loose) {
+            continue;
+        }
+
+        walk->loose++;
+
+        // A point of a broken route is left, the route as it is, for the navigator to see
+        const bool ofBroken = point.route < slots && reached[point.route] == 2;
+
+        walk->freeable += ofBroken ? 0 : 1;
+
+        if (!tidy || ofBroken) {
+            continue;
+        }
+
+        written = written && saveFree(slot);
+        walk->freed += written ? 1 : 0;
+        freeSlots += written ? 1 : 0;
+    }
+
+    free(reached);
+    walk->freeMiscounted = freeSlots != header.getNumFree();
+
+    if (tidy && (walk->freeMiscounted || walk->freed > 0)) {
+        header.setNumFree(freeSlots);
+        written = written && saveHeader();
+        walk->freeMiscounted = !written;
+    }
+
+    LOG_STATUS("Route file %s walked: %lu routes, %lu points, %lu broken, %lu points loose, %lu freed%s", path(),
+               (unsigned long) walk->routes, (unsigned long) walk->points, (unsigned long) walk->broken,
+               (unsigned long) walk->loose, (unsigned long) walk->freed,
+               walk->freeMiscounted ? ", the header's count of free slots wrong" : "");
+    return written;
+}
+
+
+// A waypoint by its number and identity, for the translation of a point's number
+typedef struct waypoint_key_t {
+    waypoint_identity_t identity;
+    uint32_t number;
+} waypoint_key_t;
+
+// A route of the file merged into: who it is, where, its version
+typedef struct route_key_t {
+    waypoint_identity_t identity;
+    uint32_t slot;
+    uint32_t version;
+} route_key_t;
+
+// The waypoints of a file that are not deleted, by number and identity; nullptr if there is no memory
+static waypoint_key_t *waypoint_keys(WaypointFile &file, uint32_t *count) {
+    waypoint_t waypoint;
+    *count = 0;
+    waypoint_key_t *keys = (waypoint_key_t *) malloc(((size_t) file.slotCount() + 1) * sizeof(waypoint_key_t));
+
+    for (uint32_t slot = 0; keys != nullptr && slot < file.slotCount(); slot++) {
+        const bool read = file.get(slot, &waypoint);
+
+        if (read && !waypoint.deleted) {
+            keys[*count].identity = waypoint.creator;
+            keys[*count].number = waypoint.number;
+            (*count)++;
+        }
+    }
+
+    return keys;
+}
+
+// A waypoint's number in from, as the number of the same waypoint in into; false if either has none
+static bool translate(const waypoint_key_t *from, const uint32_t fromCount, const waypoint_key_t *into,
+                      const uint32_t intoCount, const uint32_t number, uint32_t *translated) {
+    int found = -1;
+
+    for (uint32_t n = 0; n < fromCount && found < 0; n++) {
+        found = from[n].number == number ? (int) n : -1;
+    }
+
+    for (uint32_t n = 0; n < intoCount && found >= 0; n++) {
+        if (same_identity(into[n].identity, from[found].identity)) {
+            *translated = into[n].number;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Where the files are in a merge, and what it did
+typedef struct route_merge_t {
+    RouteFile *from;
+    RouteFile *into;
+    waypoint_key_t *fromKeys;
+    uint32_t fromCount;
+    waypoint_key_t *intoKeys;
+    uint32_t intoCount;
+    route_key_t *routes;
+    uint32_t routeCount;
+    uint32_t *numbers;
+    uint32_t added;
+    uint32_t updated;
+    uint32_t pointsLost;
+} route_merge_t;
+
+// The point headed for in the route replaced, followed here, as an index among the new points; ROUTE_NONE if none
+static uint32_t heading_kept(route_merge_t &merge, const uint32_t slot, const uint32_t count) {
+    route_t held;
+    route_point_t heading;
+
+    const bool followed = merge.into->getRoute(slot, &held) && held.active &&
+                          merge.into->getPoint(held.heading, &heading);
+
+    for (uint32_t n = 0; followed && n < count; n++) {
+        if (merge.numbers[n] == heading.waypoint) {
+            return n;
+        }
+    }
+
+    return ROUTE_NONE;
+}
+
+static bool merge_route(route_merge_t &merge, route_t &incoming) {
+    route_point_t point;
+    uint32_t count = 0;
+    uint32_t steps = 0;
+
+    int found = -1;
+
+    for (uint32_t n = 0; n < merge.routeCount && found < 0; n++) {
+        found = same_identity(merge.routes[n].identity, incoming.creator) ? (int) n : -1;
+    }
+
+    if (found >= 0 && merge.routes[found].version >= incoming.version) {
+        return true;
+    }
+
+    // Its points, as far as its list holds, each translated
+    for (uint32_t at = incoming.first; at != ROUTE_NONE && steps < incoming.count; at = point.next, steps++) {
+        const bool read = merge.from->getPoint(at, &point) && point.route == incoming.slot;
+
+        if (!read) {
+            LOG_ERROR("ER1621", "Routes: route R%lu %s of %s broken after %lu points; those taken", 
+                      (unsigned long) incoming.number, incoming.name.buffer, merge.from->path(),
+                      (unsigned long) steps);
+            break;
+        }
+
+        const bool translated = translate(merge.fromKeys, merge.fromCount, merge.intoKeys, merge.intoCount,
+                                          point.waypoint, &merge.numbers[count]);
+
+        if (!translated) {
+            LOG_ERROR("ER1622", "Routes: route %s, WP%lu of %s not among the waypoints merged; the point left out",
+                      incoming.name.buffer, (unsigned long) point.waypoint, merge.from->path());
+            merge.pointsLost++;
+            continue;
+        }
+
+        count++;
+    }
+
+    // That device's following is not this one's
+    const bool replace = found >= 0;
+    incoming.slot = replace ? merge.routes[found].slot : ROUTE_NONE;
+    incoming.heading = replace ? heading_kept(merge, incoming.slot, count) : ROUTE_NONE;
+    incoming.active = incoming.heading != ROUTE_NONE;
+
+    const bool adopted = merge.into->adoptRoute(&incoming, merge.numbers, count, replace);
+
+    if (!adopted) {
+        return false;
+    }
+
+    if (replace) {
+        merge.routes[found].version = incoming.version;
+        merge.updated++;
+        return true;
+    }
+
+    merge.routes[merge.routeCount].identity = incoming.creator;
+    merge.routes[merge.routeCount].slot = incoming.slot;
+    merge.routes[merge.routeCount].version = incoming.version;
+    merge.routeCount++;
+    merge.added++;
+    return true;
+}
+
+static bool wrap_merge_routes(route_merge_t &merge) {
+    route_t route;
+
+    for (uint32_t slot = 0; merge.into->findRoute(slot, &route); slot = route.slot + 1) {
+        merge.routes[merge.routeCount].identity = route.creator;
+        merge.routes[merge.routeCount].slot = route.slot;
+        merge.routes[merge.routeCount].version = route.version;
+        merge.routeCount++;
+    }
+
+    for (uint32_t slot = 0; merge.from->findRoute(slot, &route); slot = route.slot + 1) {
+        const bool merged = merge_route(merge, route);
+
+        if (!merged) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool merge_routes(RouteFile &from, RouteFile &into, WaypointFile &fromWaypoints, WaypointFile &intoWaypoints,
+                  uint32_t *added, uint32_t *updated, uint32_t *pointsLost) {
+    route_merge_t merge = {};
+    merge.from = &from;
+    merge.into = &into;
+    merge.fromKeys = waypoint_keys(fromWaypoints, &merge.fromCount);
+    merge.intoKeys = waypoint_keys(intoWaypoints, &merge.intoCount);
+    // Room for every route of into and every one from may add; a route's points are at most from's slots
+    merge.routes = (route_key_t *) malloc(((size_t) into.slotCount() + from.slotCount() + 1) * sizeof(route_key_t));
+    merge.numbers = (uint32_t *) malloc(((size_t) from.slotCount() + 1) * sizeof(uint32_t));
+
+    const bool memory = merge.fromKeys != nullptr && merge.intoKeys != nullptr && merge.routes != nullptr &&
+                        merge.numbers != nullptr;
+    const bool merged = memory && wrap_merge_routes(merge);
+
+    free(merge.fromKeys);
+    free(merge.intoKeys);
+    free(merge.routes);
+    free(merge.numbers);
+    *added = merge.added;
+    *updated = merge.updated;
+    *pointsLost = merge.pointsLost;
+
+    if (!memory) {
+        LOG_ERROR("ER1623", "Routes: no memory to merge %s into %s", from.path(), into.path());
+        return false;
+    }
+
+    if (!merged) {
+        LOG_ERROR("ER1624", "Routes: %s not merged whole into %s", from.path(), into.path());
+        return false;
+    }
+
+    LOG_STATUS("Routes: %s merged into %s, %lu added, %lu updated, %lu points left out", from.path(), into.path(),
+               (unsigned long) merge.added, (unsigned long) merge.updated, (unsigned long) merge.pointsLost);
+    return true;
 }

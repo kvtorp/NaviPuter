@@ -36,6 +36,17 @@ typedef struct route_t {
     write_mark_t changed = {};      // The device and boot of the last change
 } route_t;
 
+// What a walk of the lists found (RouteFile::walk)
+typedef struct route_walk_t {
+    uint32_t routes = 0;
+    uint32_t points = 0;            // Reached along the lists
+    uint32_t broken = 0;            // Routes whose list does not hold together
+    uint32_t loose = 0;             // Points no route's list reaches
+    uint32_t freeable = 0;          // Of those, the ones of no broken route: a tidy walk frees them
+    uint32_t freed = 0;             // Freed by a tidy walk
+    bool freeMiscounted = false;    // The header's count of free slots not the free slots there are
+} route_walk_t;
+
 typedef struct route_point_t {
     uint32_t slot = ROUTE_NONE;     // Its line in the file
     uint32_t route = ROUTE_NONE;    // The slot of its route's line
@@ -59,7 +70,11 @@ typedef RoutesRecordLayout RouteRecord;
  */
 class RouteFile {
 public:
-    explicit RouteFile(const working_path_t &paths) : paths(paths) { }
+    /*
+     * The route file at paths. A main file is the device's own (open_own_file): on the card and in the flash, every
+     * write to both. Otherwise the one file at its path, as a copy on one medium alone, for a merge or a check
+     */
+    explicit RouteFile(const working_path_t &paths, const bool own = true) : paths(paths), own(own) { }
 
     // Opens the file in the set of files in use; a file not there is made, empty. False if it cannot be opened, or its
     // header is not sound
@@ -107,8 +122,26 @@ public:
     // The points that name the waypoint of a number, in any route, but the point in slot except
     uint32_t pointsNaming(uint32_t waypoint, uint32_t except = ROUTE_NONE);
 
+    /*
+     * For a merge: a route from another file taken whole, its name, creator, version and last change kept, its points
+     * naming the waypoints of the count numbers in waypoints, in order. route->heading is the index among them of the
+     * point headed for, or ROUTE_NONE. With replace, over the route in route->slot, its number kept: the new points
+     * written first, then the route line, then the old points freed, so that a write cut short leaves the route old or
+     * new, and at worst points no list holds. Else into a free slot with the next number. route is set to where it went
+     */
+    bool adoptRoute(route_t *route, const uint32_t *waypoints, uint32_t count, bool replace);
+
+    /*
+     * Every route's list walked: from its first point along the links to its last, each point its route's, linked back
+     * to the one before, as many as the route counts, the point headed for among them; then the points no list holds,
+     * and the free slots against the header's count. With tidy, the points no route holds freed and the header's count
+     * of free slots set right; a point of a route whose list is broken is left, for the navigator to see
+     */
+    bool walk(route_walk_t *walk, bool tidy);
+
 private:
     const working_path_t paths;
+    const bool own;
     own_file_t file;
     RoutesHeader header;
     RouteRecord record;
@@ -121,7 +154,21 @@ private:
     bool savePoint(const route_point_t &point);
     bool saveFree(uint32_t slot);
     bool changeRoute(route_t &route);
-    void freeSlot(uint32_t *slot);
+    void freeSlot(uint32_t *slot, uint32_t from = 0);
+    bool walkRoute(const route_t &route, uint8_t *reached, uint32_t *points);
 };
+
+class WaypointFile;
+
+/*
+ * Merges the routes of from into into, all four files open (info/routes.md), after the waypoints of fromWaypoints were
+ * merged into intoWaypoints. As the waypoints: by the route's creator, the higher version wins whole, a tie keeping
+ * into's; a merge never deletes. Each point's waypoint number is translated: from's number, the identity of its
+ * waypoint in fromWaypoints, that identity in intoWaypoints, its number there. A point whose waypoint is in neither is
+ * left out, counted into pointsLost. A route replaced here that was followed goes on heading for the same waypoint, if
+ * it still holds it. Counted into added and updated. False if it could not be done whole: no memory, or a write failed
+ */
+bool merge_routes(RouteFile &from, RouteFile &into, WaypointFile &fromWaypoints, WaypointFile &intoWaypoints,
+                  uint32_t *added, uint32_t *updated, uint32_t *pointsLost);
 
 #endif //NAVIPUTER_ROUTES_H
