@@ -197,6 +197,99 @@ void OwnFileChoice::notifyEsc() {
 }
 
 
+// ************** A card of another device
+
+void CardMerge::enter() {
+    answered = false;
+    agreed = false;
+    seen = false;
+    showingResult = false;
+
+    screen.clearScreen();
+    screen.println("Card of another");
+    screen.println("device. Merge its");
+    screen.println("waypoints and routes");
+    screen.println("here, and write the");
+    screen.println("result to the card?");
+    screen.println("No: start without it");
+    screen.printBottomCorners("1: No", "0: Merge");
+    screen.update();
+}
+
+bool CardMerge::notifyCharacter(const char c) {
+    const bool answer = !answered && (c == '0' || c == '1');
+
+    if (answer) {
+        answered = true;
+        agreed = c == '0';
+        LOG_STATUS("Card of another device: the navigator %s", agreed ? "merges it" : "starts without the card");
+    }
+
+    return false;
+}
+
+void CardMerge::notifyEnter() {
+    seen = seen || showingResult;
+}
+
+void CardMerge::notifyEsc() {
+    if (!answered) {
+        answered = true;
+        agreed = false;
+        LOG_STATUS("Card of another device: the navigator starts without the card");
+        return;
+    }
+
+    seen = seen || showingResult;
+}
+
+void CardMerge::showMerging() {
+    screen.clearScreen();
+    screen.println("Merging the card");
+    screen.println("Waypoints and routes");
+    screen.update();
+}
+
+// A file's line or two: added and updated, or NOT merged
+static void print_merged(const char *label, const bool merged, const bool failed, const uint32_t added,
+                         const uint32_t updated) {
+    if (!merged) {
+        return;
+    }
+
+    if (failed) {
+        screen.printf("%s NOT merged\n", label);
+        return;
+    }
+
+    screen.printf("%s: %lu added\n", label, (unsigned long) added);
+    screen.printf("  %lu updated\n", (unsigned long) updated);
+}
+
+void CardMerge::showResult() {
+    const own_merge_summary_t &summary = own_merge_summary();
+    const bool failed = summary.waypointsFailed || summary.routesFailed;
+    showingResult = true;
+
+    screen.clearScreen();
+    screen.println(failed ? "Card merge: NOT all" : "Card merged");
+    print_merged("Waypoints", summary.waypointsMerged, summary.waypointsFailed, summary.waypointsAdded,
+                 summary.waypointsUpdated);
+    print_merged("Routes", summary.routesMerged, summary.routesFailed, summary.routesAdded, summary.routesUpdated);
+
+    if (summary.pointsLost > 0) {
+        screen.printf("%lu route points lost\n", (unsigned long) summary.pointsLost);
+    }
+
+    if (failed) {
+        screen.println("Details in the log");
+    }
+
+    screen.printBottomCorners("", "Enter: go on");
+    screen.update();
+}
+
+
 // ************** Vitals
 
 void VitalsScreen::enter() {

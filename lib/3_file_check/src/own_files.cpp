@@ -349,6 +349,23 @@ static bool merge_route_copies(const char *cardPath, const char *flashPath, uint
     return merged;
 }
 
+static own_merge_summary_t mergeSummary;
+
+const own_merge_summary_t &own_merge_summary() {
+    return mergeSummary;
+}
+
+// What a merge of a file did, into the summary
+static void summarise_merge(const uint8_t fileType, const bool done, const uint32_t added, const uint32_t updated,
+                            const uint32_t pointsLost) {
+    const bool waypoints = fileType == FILE_TYPE_WAYPOINTS;
+    (waypoints ? mergeSummary.waypointsMerged : mergeSummary.routesMerged) = true;
+    (waypoints ? mergeSummary.waypointsFailed : mergeSummary.routesFailed) = !done;
+    (waypoints ? mergeSummary.waypointsAdded : mergeSummary.routesAdded) = added;
+    (waypoints ? mergeSummary.waypointsUpdated : mergeSummary.routesUpdated) = updated;
+    mergeSummary.pointsLost += pointsLost;
+}
+
 /*
  * The card's copy, of another device, merged into the flash's, and the result copied back over the card's. The
  * routes name waypoints by the numbers of the card's waypoint file: they are merged after the waypoints, before the
@@ -367,6 +384,7 @@ static own_reconcile_t merge_copies(const own_file_info_t &info, const char *car
 
     if (!merged) {
         LOG_ERROR("ER1316", "%s: the card's, of another device, could not be merged; the flash's kept apart", info.label);
+        summarise_merge(info.fileType, false, added, updated, pointsLost);
         keep_flash_copy_apart(cardPath);
         return OWN_FAILED;
     }
@@ -382,11 +400,14 @@ static own_reconcile_t merge_copies(const own_file_info_t &info, const char *car
 
     if (!copied) {
         LOG_ERROR("ER1317", "%s: merged in the flash, but not copied back to the card", info.label);
+        summarise_merge(info.fileType, false, added, updated, pointsLost);
         return OWN_FAILED;
     }
 
     LOG_STATUS("%s: the card's, of another device, merged: %lu added, %lu updated", info.label,
                (unsigned long) added, (unsigned long) updated);
+
+    summarise_merge(info.fileType, true, added, updated, pointsLost);
 
     if (pointsLost > 0) {
         LOG_ERROR("ER1320", "%s: %lu points left out, their waypoints not among those merged", info.label,
@@ -504,7 +525,26 @@ static void delete_retired_flash_files() {
     }
 }
 
+bool own_merge_pending() {
+    char flashPath[DATA_PATH_LENGTH];
+
+    for (const own_file_info_t &info : HIGH_LOSS_FILES) {
+        const char *cardPath = working_path(info.paths);
+        const bool named = flash_path_of(cardPath, flashPath, sizeof(flashPath));
+        const own_copy_t card = named ? examine(cardPath, info) : own_copy_t();
+        const own_copy_t flash = named ? examine(flashPath, info) : own_copy_t();
+
+        if (card.headerSound && flash.headerSound && card.mark.device != flash.mark.device) {
+            LOG_STATUS("%s: the card's of another device; the navigator asked before it is merged", info.label);
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void reconcile_own_files() {
+    mergeSummary = own_merge_summary_t();
     delete_retired_flash_files();
 
     if (!card_mounted()) {

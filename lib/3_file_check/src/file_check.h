@@ -102,6 +102,27 @@ const own_file_info_t *high_loss_file(uint8_t fileType);
 own_reconcile_t reconcile_high_loss_file(const own_file_info_t &info, const char *cardPath);
 
 /*
+ * Whether the card holds a high-loss file of another device, beside this device's in the flash: the startup would merge
+ * it, and write the result back to the card. Asked before the card is used at all
+ */
+bool own_merge_pending();
+
+// What the merges at the last startup did, to be shown to the navigator
+typedef struct own_merge_summary_t {
+    bool waypointsMerged = false;
+    bool routesMerged = false;
+    bool waypointsFailed = false;   // Not merged, or not written back to the card: the flash's kept apart, or the card's
+    bool routesFailed = false;
+    uint32_t waypointsAdded = 0;
+    uint32_t waypointsUpdated = 0;
+    uint32_t routesAdded = 0;
+    uint32_t routesUpdated = 0;
+    uint32_t pointsLost = 0;        // Route points whose waypoints were among neither device's
+} own_merge_summary_t;
+
+const own_merge_summary_t &own_merge_summary();
+
+/*
  * Every own file, in the set in use; at startup, after the system store has set the write mark, before any is opened:
  * the flash's copies seen to, the flash's body index deleted, and the results in the flash added to the card's history
  */

@@ -139,6 +139,36 @@ private:
     void ask();
 };
 
+/*
+ * At startup, a card holding another device's waypoints or routes: asked before anything of it is used, as a card
+ * put in by mistake, or one that has been about, is better caught than merged. 1 or Esc: not the card, the device
+ * starts without it; 0: merged, and the result written back to the card. Then what the merge did, until Enter
+ */
+class CardMerge : public Page {
+public:
+    CardMerge() : Page("Card merge") { }
+
+    bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+    void notifyEsc() override;
+
+    // While merging, and what it did after
+    void showMerging();
+    void showResult();
+
+    bool answered = false;
+    bool agreed = false;
+    bool seen = false;      // The result read: Enter
+
+protected:
+    void enter() override;
+
+private:
+    bool showingResult = false;
+};
+
 
 // ************** Maintenance
 

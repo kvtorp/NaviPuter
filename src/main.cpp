@@ -119,6 +119,39 @@ static void choose_own_files() {
     }
 }
 
+/*
+ * A card holding another device's waypoints or routes: the navigator asked before anything of it is used. False if
+ * the device is to start without the card
+ */
+static CardMerge cardMerge;
+
+static bool card_agreed(const bool pending) {
+    if (!pending) {
+        return true;
+    }
+
+    screen.restoreLayout();
+    keys.setRoot(&cardMerge);
+    cardMerge.open(&cardMerge);
+
+    while (!cardMerge.answered) {
+        M5Cardputer.update();
+        keys.update();
+    }
+
+    return cardMerge.agreed;
+}
+
+// What the merge did, until the navigator has read it
+static void show_merge_result() {
+    cardMerge.showResult();
+
+    while (!cardMerge.seen) {
+        M5Cardputer.update();
+        keys.update();
+    }
+}
+
 // Why the device started, and which build: a crash or a watchdog is an error, and its core dump is decoded against
 // the build of that id (tools/keep_elf.py)
 static void log_start_reason() {
@@ -159,15 +192,29 @@ void setup() {
         LOG_ERROR("ER0710", "Card failed, or not present");
     }
     mount_flash();
+    screen.init(&canvas);
 
-    // The decision point of the whole device: without the card, flash-only mode (info/file-hardening.md)
-    set_card_mounted(cardMounted);
+    /*
+     * The decision point of the whole device: without the card, flash-only mode (info/file-hardening.md). A card of
+     * another device is used only if the navigator agrees to merge it
+     */
+    const bool merging = cardMounted && own_merge_pending();
+    const bool cardUsed = cardMounted && card_agreed(merging);
+    set_card_mounted(cardUsed);
     system_store_begin();
 
     // The device's own files, before any is opened: the flash's copies seen to, by their storage class, and the
     // navigator's choice where a low-loss file is newer in the flash
+    if (merging && cardUsed) {
+        cardMerge.showMerging();
+    }
+
     reconcile_own_files();
-    screen.init(&canvas);
+
+    if (merging && cardUsed) {
+        show_merge_result();
+    }
+
     choose_own_files();
 
     LOG_STATUS("Starting init");
@@ -179,7 +226,7 @@ void setup() {
     log_start_reason();
     load_now();
     // Without the card, said on the screen while the flash's files are opened
-    if (!cardMounted) {
+    if (!cardUsed) {
         screen.restoreLayout();
         screen.println("Starting without");
         screen.print("the card");
