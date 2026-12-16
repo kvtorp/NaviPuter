@@ -19,6 +19,7 @@
 #include <logging.h>
 #include <fcntl.h>
 #include <string.h>
+#include <stdlib.h>
 
 // The device's own files kept in one copy: their paths in the navigator's set and the self test's, and their header
 // and record sizes
@@ -341,12 +342,42 @@ static bool merge_route_copies(const char *cardPath, const char *flashPath, uint
 
     const bool opened = card.begin() && flash.begin() && cardWaypoints.begin() && flashWaypoints.begin();
     const bool merged = opened && merge_routes(card, flash, cardWaypoints, flashWaypoints, added, updated, pointsLost);
+
+    // The route-only waypoints a route replaced held, and the new one does not: deleted in the flash's
+    uint32_t *unused = nullptr;
+    uint32_t unusedCount = 0;
+    const bool looked = merged && unused_route_only(flash, flashWaypoints, &unused, &unusedCount);
+    uint32_t removed = 0;
+
+    for (uint32_t n = 0; looked && n < unusedCount; n++) {
+        removed += flashWaypoints.remove(unused[n]) ? 1 : 0;
+    }
+
+    free(unused);
     card.end();
     flash.end();
     cardWaypoints.end();
     flashWaypoints.end();
 
-    return merged;
+    if (removed > 0) {
+        LOG_STATUS("Routes: %lu route-only waypoints no route names any more, deleted", (unsigned long) removed);
+    }
+
+    // The flash's waypoints changed: onto the card, and their index built again
+    const own_file_info_t *waypointsInfo = high_loss_file(FILE_TYPE_WAYPOINTS);
+    const bool copied = removed == 0 || (waypointsInfo != nullptr &&
+                                         copy_own(flashWaypointsPath, cardWaypointsPath, *waypointsInfo,
+                                                  examine(flashWaypointsPath, *waypointsInfo).lines));
+
+    if (removed > 0) {
+        unlink_own_file(working_path(WAYPOINT_INDEX));
+    }
+
+    if (!copied) {
+        LOG_ERROR("ER1324", "Waypoints: route-only ones deleted in the flash, but not copied to the card");
+    }
+
+    return merged && looked && copied;
 }
 
 static own_merge_summary_t mergeSummary;
@@ -839,6 +870,22 @@ static int check_high_loss() {
 
 // What the last check's walk of the route lists found to tidy: points no list holds, or the free slots miscounted
 static bool routesToTidy = false;
+// Route-only waypoints no route names, found by the last check
+static bool routeOnlyUnused = false;
+
+// The route-only waypoints of the main files no route names; false if they could not be looked through
+static bool find_unused_route_only(uint32_t **slots, uint32_t *count) {
+    RouteFile routes = RouteFile(MAIN_ROUTES);
+    *slots = nullptr;
+    *count = 0;
+
+    const bool opened = routes.begin() && mainWaypoints.begin();
+    const bool looked = opened && unused_route_only(routes, mainWaypoints, slots, count);
+    routes.end();
+    mainWaypoints.end();
+
+    return looked;
+}
 
 /*
  * The route lists walked, in the copy in use (RouteFile::walk): a route whose list does not hold together is reported,
@@ -874,7 +921,18 @@ static int check_route_lists() {
                   (unsigned long) walk.freeable, walk.freeMiscounted ? ", the free slots miscounted" : "");
     }
 
-    return walk.broken > 0 || routesToTidy ? 1 : 0;
+    uint32_t *unused = nullptr;
+    uint32_t unusedCount = 0;
+    const bool looked = find_unused_route_only(&unused, &unusedCount);
+    free(unused);
+    routeOnlyUnused = looked && unusedCount > 0;
+
+    if (routeOnlyUnused) {
+        LOG_ERROR("ER1325", "Routes: %lu route-only waypoints no route names; to be deleted by the file repair",
+                  (unsigned long) unusedCount);
+    }
+
+    return walk.broken > 0 || routesToTidy || routeOnlyUnused || !looked ? 1 : 0;
 }
 
 int check_own_copies() {
@@ -1128,10 +1186,54 @@ static void tidy_route_lists(int *repaired, int *failed) {
     *failed += tidied ? 0 : 1;
 }
 
+// Through a library, so that the index follows: the navigator's, or in the self test one of its own files
+static uint32_t remove_from_library(WaypointLibrary &library, const uint32_t *slots, const uint32_t count) {
+    uint32_t removed = 0;
+
+    for (uint32_t n = 0; n < count; n++) {
+        removed += library.remove(slots[n]) ? 1 : 0;
+    }
+
+    return removed;
+}
+
+static uint32_t remove_in_test_library(const uint32_t *slots, const uint32_t count) {
+    WaypointLibrary library;
+    library.initialise();
+
+    return remove_from_library(library, slots, count);
+}
+
+// The route-only waypoints no route names deleted, after the lists are tidied, which may let go of some
+static void delete_unused_route_only(int *repaired, int *failed) {
+    uint32_t *unused = nullptr;
+    uint32_t count = 0;
+
+    if (!routeOnlyUnused) {
+        return;
+    }
+
+    const bool looked = find_unused_route_only(&unused, &count);
+    const bool selfTest = working_path(MAIN_WAYPOINTS) != MAIN_WAYPOINTS.navigator;
+    const uint32_t removed = !looked ? 0 : selfTest ? remove_in_test_library(unused, count)
+                                                    : remove_from_library(waypointLibrary, unused, count);
+    free(unused);
+
+    const bool done = looked && removed == count;
+    routeOnlyUnused = !done;
+    *repaired += done ? 1 : 0;
+    *failed += done ? 0 : 1;
+
+    if (done) {
+        LOG_STATUS("Routes: %lu route-only waypoints no route names, deleted", (unsigned long) removed);
+    }
+}
+
 void repair_own_copies(int *repaired, int *failed, int *startedOver) {
     delete_lost_files(startedOver, failed);
     repair_high_loss(repaired, failed);
     tidy_route_lists(repaired, failed);
+    delete_unused_route_only(repaired, failed);
 
     // A low-loss file not sound has no other copy: counted as not repaired
     for (const bool damaged : ownDamaged) {

@@ -699,6 +699,22 @@ static void test_route_lists(self_test_t *test) {
                !walk.freeMiscounted);
     check_near(test, "route lists: the file check finds nothing", check_own_copies(), 0, 0, " files");
 
+    // A route-only waypoint no route names, as a change cut short leaves it: found, and deleted by the file repair
+    test_note(test, "a route-only waypoint left without a route on purpose: the ER1325 line is expected");
+    waypoint_t spare = test_waypoint("Spare-1", 39.3000, 2.5000);
+    spare.routeOnly = true;
+    const bool spareAdded = mainWaypoints.begin() && mainWaypoints.add(&spare);
+    mainWaypoints.end();
+    check_near(test, "route lists: a route-only waypoint no route names found by the file check",
+               spareAdded ? check_own_copies() : -1, 1, 0, " files");
+    repair_own_copies(&repaired, &failed, &lost);
+    waypoint_t spareNow;
+    const bool spareRead = mainWaypoints.begin() && mainWaypoints.get(spare.slot, &spareNow);
+    mainWaypoints.end();
+    check_true(test, "route lists: the file repair deletes it, nothing more to find",
+               repaired == 1 && failed == 0 && spareRead && spareNow.deleted && check_own_copies() == 0);
+    repaired = 0;
+
     // Passage's route line freed, as a removal cut short leaves its points: loose, and the free slots miscounted
     test_note(test, "a route line freed on purpose: the ER1323 line is expected");
     const bool found = routes.begin() && find_route(routes, "Passage", &passage, numbers, &count);
@@ -753,16 +769,22 @@ static void test_routes_merged(self_test_t *test) {
     unlink_own_file(waypointsPath);
     unlink_own_file(routesPath);
 
-    // Here: Home WP1, Reef WP2, and the route Local through them, followed, heading for Home
+    // Here: Home WP1, Reef WP2, Mid WP3 that lives only for routes, and the route Local through Home, Mid and Reef,
+    // followed, heading for Home
     waypoint_t home = test_waypoint("Home", 39.5600, 2.6300);
     waypoint_t reef = test_waypoint("Reef", 39.4000, 2.7000);
-    const bool waypointsMade = mainWaypoints.begin() && mainWaypoints.add(&home) && mainWaypoints.add(&reef);
+    waypoint_t mid = test_waypoint("Local-2", 39.4800, 2.6600);
+    mid.routeOnly = true;
+    const bool waypointsMade = mainWaypoints.begin() && mainWaypoints.add(&home) && mainWaypoints.add(&reef) &&
+                               mainWaypoints.add(&mid);
     mainWaypoints.end();
     strncpy(local.name.buffer, "Local", FILE_STRING_LENGTH);
     route_point_t second;
+    route_point_t third;
     const bool routeMade = waypointsMade && routes.begin() && routes.addRoute(&local) &&
                            routes.insertPoint(local.slot, ROUTE_NONE, home.number, &first) &&
-                           routes.insertPoint(local.slot, first.slot, reef.number, &second) &&
+                           routes.insertPoint(local.slot, first.slot, mid.number, &second) &&
+                           routes.insertPoint(local.slot, second.slot, reef.number, &third) &&
                            routes.setHeading(local.slot, first.slot, true) && routes.getRoute(local.slot, &local);
     routes.end();
 
@@ -776,14 +798,14 @@ static void test_routes_merged(self_test_t *test) {
                copies_same(waypointsPath) && copies_same(routesPath) &&
                reconcile_high_loss_file(*routesInfo, routesPath) == OWN_SAME);
 
-    // Light and Cape added here as WP3 and WP4; Home theirs as WP3, here WP1
-    const uint32_t passageHere[] = { 4, 3, 1 };
+    // Light and Cape added here as WP4 and WP5; Home theirs as WP3, here WP1
+    const uint32_t passageHere[] = { 5, 4, 1 };
     const bool passageFound = routes.begin() && find_route(routes, "Passage", &found, numbers, &count);
     check_true(test, "routes merged: the friend's added, each point's waypoint by its number here, the one missing "
                "left out", passageFound && numbers_are(numbers, count, passageHere, 3) && found.version == 4 &&
                found.creator.device == OTHER_DEVICE && !found.active);
 
-    const uint32_t localHere[] = { 1, 3 };
+    const uint32_t localHere[] = { 1, 4 };
     const bool localFound = find_route(routes, "Local", &found, numbers, &count) &&
                             routes.getPoint(found.heading, &heading);
     check_true(test, "routes merged: one made here, changed there since, taken whole, its number kept",
@@ -792,6 +814,12 @@ static void test_routes_merged(self_test_t *test) {
     check_true(test, "routes merged: the one followed here goes on heading for the same waypoint",
                localFound && found.active && heading.waypoint == home.number);
     routes.end();
+
+    waypoint_t gone;
+    const bool midRead = mainWaypoints.begin() && mainWaypoints.get(mid.slot, &gone);
+    mainWaypoints.end();
+    check_true(test, "routes merged: the route-only waypoint only the replaced route held, deleted, on both media",
+               midRead && gone.deleted && copies_same(waypointsPath));
 
     // The same card again: nothing new
     const bool cardAgain = write_friends_routes(local);

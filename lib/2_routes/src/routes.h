@@ -171,4 +171,11 @@ class WaypointFile;
 bool merge_routes(RouteFile &from, RouteFile &into, WaypointFile &fromWaypoints, WaypointFile &intoWaypoints,
                   uint32_t *added, uint32_t *updated, uint32_t *pointsLost);
 
+/*
+ * The route-only waypoints of waypoints that no point of routes names, any point, in a list or loose: left behind by a
+ * merge that replaced a route, or by a change cut short. Their slots into a new array in *slots, for the caller to
+ * free, and their count; both files open. False if there was no memory
+ */
+bool unused_route_only(RouteFile &routes, WaypointFile &waypoints, uint32_t **slots, uint32_t *count);
+
 #endif //NAVIPUTER_ROUTES_H

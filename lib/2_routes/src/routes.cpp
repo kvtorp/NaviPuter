@@ -868,3 +868,56 @@ bool merge_routes(RouteFile &from, RouteFile &into, WaypointFile &fromWaypoints,
                (unsigned long) merge.added, (unsigned long) merge.updated, (unsigned long) merge.pointsLost);
     return true;
 }
+
+
+// ************** Route-only waypoints no route names
+
+static int compare_numbers(const void *a, const void *b) {
+    const uint32_t x = *(const uint32_t *) a;
+    const uint32_t y = *(const uint32_t *) b;
+
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
+bool unused_route_only(RouteFile &routes, WaypointFile &waypoints, uint32_t **slots, uint32_t *count) {
+    route_point_t point;
+    waypoint_t waypoint;
+    uint32_t namedCount = 0;
+    *count = 0;
+    *slots = nullptr;
+
+    uint32_t *named = (uint32_t *) malloc(((size_t) routes.slotCount() + 1) * sizeof(uint32_t));
+    uint32_t *unused = (uint32_t *) malloc(((size_t) waypoints.slotCount() + 1) * sizeof(uint32_t));
+
+    if (named == nullptr || unused == nullptr) {
+        free(named);
+        free(unused);
+        LOG_ERROR("ER1625", "Routes: no memory to look for route-only waypoints no route names");
+        return false;
+    }
+
+    for (uint32_t slot = 0; slot < routes.slotCount(); slot++) {
+        const bool found = routes.getPoint(slot, &point);
+
+        if (found) {
+            named[namedCount++] = point.waypoint;
+        }
+    }
+
+    qsort(named, namedCount, sizeof(uint32_t), compare_numbers);
+
+    for (uint32_t slot = 0; slot < waypoints.slotCount(); slot++) {
+        const bool read = waypoints.get(slot, &waypoint);
+        const bool routeOnly = read && waypoint.routeOnly && !waypoint.deleted;
+        const bool isNamed = routeOnly &&
+                             bsearch(&waypoint.number, named, namedCount, sizeof(uint32_t), compare_numbers) != nullptr;
+
+        if (routeOnly && !isNamed) {
+            unused[(*count)++] = slot;
+        }
+    }
+
+    free(named);
+    *slots = unused;
+    return true;
+}
