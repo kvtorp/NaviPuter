@@ -370,6 +370,10 @@ void Screen::updateFullScreen() {
     push(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
 }
 
+void Screen::showFullScreen() {
+    push(0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+}
+
 /*
  * By day the canvas as it is. At night each pixel red, as bright as the pixel's luma (ITU-R BT.601 weights): white
  * text full red, the colours of a chart told apart by their brightness. Row by row through a buffer, so that the
@@ -403,7 +407,10 @@ void Screen::push(const int32_t x, const int32_t y, const int32_t width, const i
             const uint32_t green = ((pixel >> 5) & 0x3F) << 2;
             const uint32_t blue = (pixel & 0x1F) << 3;
             const uint32_t luma = (77 * red + 150 * green + 29 * blue) >> 8;
-            const uint16_t shown = (uint16_t) ((luma >> 3) << 11);
+            const bool orange = red == 0 && green == 0 && blue > 0;
+            const uint32_t bright = orange ? blue : luma;
+            const uint32_t hint = orange ? bright / 4 : 0;
+            const uint16_t shown = (uint16_t) (((bright >> 3) << 11) | ((hint >> 2) << 5));
             row[column] = (uint16_t) ((shown >> 8) | (shown << 8));
         }
 
@@ -411,6 +418,10 @@ void Screen::push(const int32_t x, const int32_t y, const int32_t width, const i
     }
 
     M5Cardputer.Display.endWrite();
+}
+
+uint16_t Screen::nightOrange(const uint8_t brightness) {
+    return (uint16_t) (brightness >> 3);
 }
 
 void Screen::setNight(const bool on) {

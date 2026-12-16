@@ -246,10 +246,10 @@ static void draw_body(const planned_body_t &body) {
     }
 }
 
-// As each body is placed: drawn, and shown at once
+// As each body is placed: drawn, and shown at once, in the palette
 static void draw_placed(const planned_body_t &body, void *context) {
     draw_body(body);
-    screen.canvas->pushSprite(0, 0);
+    screen.showFullScreen();
 }
 
 /*

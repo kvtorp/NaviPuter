@@ -42,8 +42,15 @@ typedef struct twilight_sky_t {
     bool moonFound = false;
 } twilight_sky_t;
 
+/*
+ * As the chart is made, for one drawn as it is computed: once the Sun has set the frame, with no body; then as each
+ * star and planet is placed, the body in the chart's list
+ */
+typedef void (*twilight_placed)(const twilight_sky_t &sky, const sky_body_place_t *placed, void *context);
+
 // The chart of the date. False if the ephemeris does not give the Sun then; the rest is left out if not found
-bool compute_twilight_sky(uint32_t year, uint32_t month, uint32_t day, twilight_sky_t *sky);
+bool compute_twilight_sky(uint32_t year, uint32_t month, uint32_t day, twilight_sky_t *sky,
+                          twilight_placed placed = nullptr, void *context = nullptr);
 
 // Sunset as the almanacs have it: the upper limb on the horizon, refracted, the centre 50' below
 constexpr double SUNSET_DEPRESSION = 50.0 / 60 * M_PI / 180;

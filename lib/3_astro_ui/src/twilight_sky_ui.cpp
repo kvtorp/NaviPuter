@@ -54,16 +54,51 @@ void TwilightSky::enter() {
     draw();
 }
 
+// The line above the chart: the date and the event
+static void print_date(const uint32_t julianDay, const bool sunrise) {
+    uint32_t year = 0;
+    uint32_t month = 0;
+    uint32_t day = 0;
+    calendar_date_of(julianDay, &year, &month, &day);
+    screen.printf("%04lu-%02lu-%02lu %s", (unsigned long) year, (unsigned long) month, (unsigned long) day,
+                  sunrise ? "sunrise" : "sunset");
+}
+
+static void draw_glow();
+static void draw_outline();
+static void draw_asterism_line(uint16_t asterism, const float from[3], const float to[3], void *context);
+static void draw_body(const sky_body_place_t &place);
+
+/*
+ * The chart drawn as it is computed, as the planisphere is: once the Sun has set the frame, the glow, the outline and
+ * the asterisms, none chosen; then each star and planet as it is placed. Shown each time, in the palette
+ */
+static void draw_placed(const twilight_sky_t &placedSky, const sky_body_place_t *placed, void *context) {
+    static const int32_t none = -1;
+
+    if (placed == nullptr) {
+        draw_glow();
+        draw_outline();
+        trace_asterism_lines(draw_asterism_line, (void *) &none);
+        screen.showFullScreen();
+        return;
+    }
+
+    draw_body(*placed);
+    screen.showFullScreen();
+}
+
 void TwilightSky::compute() {
+    rising = sunrise;
     screen.clearFullScreen();
-    screen.print("Placing the stars");
-    screen.updateFullScreen();
+    print_date(julianDay, sunrise);
+    screen.showFullScreen();
 
     uint32_t year = 0;
     uint32_t month = 0;
     uint32_t day = 0;
     calendar_date_of(julianDay, &year, &month, &day);
-    computed = compute_twilight_sky(year, month, day, &sky);
+    computed = compute_twilight_sky(year, month, day, &sky, draw_placed, nullptr);
 }
 
 /*
@@ -407,24 +442,28 @@ static void draw_moon_path() {
     }
 }
 
-// Stars as crosses, planets as filled squares, as on the planisphere
+// A star as a cross, a planet as a filled square, as on the planisphere; nothing if off the chart
+static void draw_body(const sky_body_place_t &place) {
+    chart_part_t part = BLOCK;
+    int32_t x = 0;
+    int32_t y = 0;
+
+    if (!chart_point(place.direction, &part, &x, &y)) {
+        return;
+    }
+
+    if (IS_STAR(place.body)) {
+        screen.canvas->drawFastHLine(x - MARK, y, 2 * MARK + 1, BODY_COLOUR);
+        screen.canvas->drawFastVLine(x, y - MARK, 2 * MARK + 1, BODY_COLOUR);
+        return;
+    }
+
+    screen.canvas->fillRect(x - 1, y - 1, 3, 3, BODY_COLOUR);
+}
+
 static void draw_bodies() {
     for (uint32_t n = 0; n < sky.bodyCount; n++) {
-        chart_part_t part = BLOCK;
-        int32_t x = 0;
-        int32_t y = 0;
-
-        if (!chart_point(sky.bodies[n].direction, &part, &x, &y)) {
-            continue;
-        }
-
-        if (IS_STAR(sky.bodies[n].body)) {
-            screen.canvas->drawFastHLine(x - MARK, y, 2 * MARK + 1, BODY_COLOUR);
-            screen.canvas->drawFastVLine(x, y - MARK, 2 * MARK + 1, BODY_COLOUR);
-            continue;
-        }
-
-        screen.canvas->fillRect(x - 1, y - 1, 3, 3, BODY_COLOUR);
+        draw_body(sky.bodies[n]);
     }
 }
 
@@ -440,7 +479,16 @@ static constexpr float GLOW_EDGE = 90 + 50.0f / 60 - REACH;    // At the edge: t
 static uint16_t glow_colour(const float fromSun) {
     const float strength = (GLOW_REACH - fromSun) / (GLOW_REACH - GLOW_EDGE);
     const float t = strength > 1 ? 1 : strength < 0 ? 0 : strength;
-    return screen.canvas->color565((uint8_t) (150 * t), (uint8_t) (85 * t * t), (uint8_t) (20 * t * t * t));
+    const uint8_t red = (uint8_t) (150 * t);
+    const uint8_t green = (uint8_t) (85 * t * t);
+    const uint8_t blue = (uint8_t) (20 * t * t * t);
+
+    // At night a hint of orange, as bright as the day's glow would be in red
+    if (screen.isNight()) {
+        return Screen::nightOrange((uint8_t) ((77 * red + 150 * green + 29 * blue) >> 8));
+    }
+
+    return screen.canvas->color565(red, green, blue);
 }
 
 static void draw_glow() {
@@ -479,17 +527,12 @@ static void draw_glow() {
 }
 
 void TwilightSky::draw() {
-    uint32_t year = 0;
-    uint32_t month = 0;
-    uint32_t day = 0;
-    calendar_date_of(julianDay, &year, &month, &day);
     rising = sunrise;
-    const char *event = sunrise ? "sunrise" : "sunset";
 
     screen.clearFullScreen();
 
     if (!computed) {
-        screen.printf("%04lu-%02lu-%02lu %s", (unsigned long) year, (unsigned long) month, (unsigned long) day, event);
+        print_date(julianDay, sunrise);
         screen.print("\nThe ephemeris does\nnot cover the day");
         screen.updateFullScreen();
         return;
@@ -503,7 +546,7 @@ void TwilightSky::draw() {
     if (selected >= 0) {
         screen.print(asterism_name((uint16_t) selected));
     } else {
-        screen.printf("%04lu-%02lu-%02lu %s", (unsigned long) year, (unsigned long) month, (unsigned long) day, event);
+        print_date(julianDay, sunrise);
     }
 
     draw_glow();

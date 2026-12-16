@@ -24,7 +24,17 @@ static bool direction_at(const uint8_t body, const double julianDate, Vector3D *
     return true;
 }
 
-static bool wrapComputeSky(twilight_sky_t *sky) {
+// Told of the frame, with no body, or of a body placed, if anyone is listening
+static void tell(const twilight_sky_t &sky, const sky_body_place_t *place, const twilight_placed placed,
+                 void *context) {
+    if (placed == nullptr) {
+        return;
+    }
+
+    placed(sky, place, context);
+}
+
+static bool wrapComputeSky(twilight_sky_t *sky, const twilight_placed placed, void *context) {
     const bool sunFound = direction_at(SOLAR_SUN, sky->julianDate, &sky->sun, &sky->pole);
 
     if (!sunFound) {
@@ -36,6 +46,7 @@ static bool wrapComputeSky(twilight_sky_t *sky) {
     sky->antisun = sky->sun * -1.0;
     sky->north = unit(sky->pole - dot(sky->pole, sky->antisun) * sky->antisun);
     sky->east = unit(cross(sky->pole, sky->antisun));
+    tell(*sky, nullptr, placed, context);
 
     Vector3D pole = {};
     const uint32_t stars = starNames.countStars();
@@ -46,7 +57,13 @@ static bool wrapComputeSky(twilight_sky_t *sky) {
         sky_body_place_t &place = sky->bodies[sky->bodyCount];
         place.body = STAR((uint8_t) n);
         const bool found = direction_at(place.body, sky->julianDate, &place.direction, &pole);
-        sky->bodyCount += found ? 1 : 0;
+
+        if (!found) {
+            continue;
+        }
+
+        sky->bodyCount++;
+        tell(*sky, &place, placed, context);
     }
 
     for (uint32_t n = 0; n < solar && n <= SOLAR_SATURN; n++) {
@@ -59,7 +76,13 @@ static bool wrapComputeSky(twilight_sky_t *sky) {
         sky_body_place_t &place = sky->bodies[sky->bodyCount];
         place.body = body;
         const bool found = direction_at(body, sky->julianDate, &place.direction, &pole);
-        sky->bodyCount += found ? 1 : 0;
+
+        if (!found) {
+            continue;
+        }
+
+        sky->bodyCount++;
+        tell(*sky, &place, placed, context);
     }
 
     // The Moon's path through the date: the same for everyone within its parallax, a degree
@@ -77,14 +100,15 @@ static bool wrapComputeSky(twilight_sky_t *sky) {
     return true;
 }
 
-bool compute_twilight_sky(const uint32_t year, const uint32_t month, const uint32_t day, twilight_sky_t *sky) {
+bool compute_twilight_sky(const uint32_t year, const uint32_t month, const uint32_t day, twilight_sky_t *sky,
+                          const twilight_placed placed, void *context) {
     // Field by field: the chart is too large for a temporary on the stack
     sky->julianDate = julian_day_number(year, month, day);
     sky->bodyCount = 0;
     sky->moonFound = false;
 
     solarSystemEphemeris.begin();
-    const bool done = wrapComputeSky(sky);
+    const bool done = wrapComputeSky(sky, placed, context);
     solarSystemEphemeris.end();
 
     if (done) {

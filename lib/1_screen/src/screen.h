@@ -205,6 +205,10 @@ public:
 
     void updateFullScreen();
 
+    // The whole display as drawn so far, in the palette, without the log: for a chart shown as it is computed, its
+    // finished screen then shown by updateFullScreen
+    void showFullScreen();
+
     void restoreLayout();
 
     // What is being typed, at the bottom of the display
@@ -217,6 +221,13 @@ public:
      */
     void setNight(bool on);
     bool isNight() const { return night; }
+
+    /*
+     * The one colour night mode does not turn plain red: a hint of orange, for the Sun's glow on the Twilight Sky,
+     * which in red alone is hard to tell from the chart. Drawn at night only, as a pure blue of the brightness's 32
+     * steps, which nothing else draws; at push, red as bright as the brightness, with a quarter as much green
+     */
+    static uint16_t nightOrange(uint8_t brightness);
 
 private:
     void drawFrame();
