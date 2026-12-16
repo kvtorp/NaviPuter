@@ -92,7 +92,7 @@ Page *getRootMenu() {
     RouteView *routeView = new RouteView();
     routes->add(new RouteList(routeView));
     routes->add(new NewRoute(routeView));
-    routes->add(new NextRouteLeg());
+    routes->add(new CurrentLeg());
 
     MenuBase *loxo = mainMenu->add(new MenuBase("Loxo Calcs"));
     loxo->add(new LoxoDistanceWizard(originStep, destinationStep));

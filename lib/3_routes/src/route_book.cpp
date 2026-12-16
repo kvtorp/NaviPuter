@@ -3,6 +3,7 @@
 #include <places.h>
 #include <string.h>
 #include <stdlib.h>
+#include <geodesy.h>
 
 RouteBook routeBook = RouteBook(waypointLibrary, ::places);
 
@@ -96,43 +97,111 @@ bool RouteBook::addWaypoint(const uint32_t routeSlot, const uint32_t after, cons
     return inserted;
 }
 
-bool RouteBook::addPlace(const uint32_t routeSlot, const uint32_t after, const bool origin, route_point_t *point) {
-    const position_p place = origin ? places.origin() : places.destination();
+bool RouteBook::addPosition(const uint32_t routeSlot, const uint32_t after, const position_coords &position,
+                            const waypoint_provenance_t provenance, route_point_t *point) {
     route_t held;
     const bool found = route(routeSlot, &held);
 
-    if (place.provenance == NOT_SET || !found) {
+    if (!found) {
         return false;
     }
 
     // Named after the route and the place the point takes in it, cut short where it must
-    waypoint_t copy;
+    waypoint_t own;
     char ending[12];
     const int endingLength = snprintf(ending, sizeof(ending), "-%lu", (unsigned long) held.count + 1);
     const size_t kept = strnlen(held.name.buffer, FILE_STRING_LENGTH);
     const size_t room = FILE_STRING_LENGTH - (size_t) endingLength;
-    memcpy(copy.name.buffer, held.name.buffer, kept < room ? kept : room);
-    strcat(copy.name.buffer, ending);
-    copy.position = place.position;
-    copy.provenance = place.provenance == CALCULATED ? WAYPOINT_CALCULATED : WAYPOINT_FROM_ORIGIN;
+    memcpy(own.name.buffer, held.name.buffer, kept < room ? kept : room);
+    strcat(own.name.buffer, ending);
+    own.position = position;
+    own.provenance = provenance;
 
-    const bool added = library.addRouteOnly(&copy);
+    const bool added = library.addRouteOnly(&own);
 
     if (!added) {
-        LOG_ERROR("ER1613", "Routes: the %s could not be copied into a waypoint for route R%lu",
-                  origin ? "origin" : "destination", (unsigned long) held.number);
+        LOG_ERROR("ER1613", "Routes: no waypoint could be made for a point of route R%lu", (unsigned long) held.number);
         return false;
     }
 
-    const bool inserted = file.begin() && file.insertPoint(routeSlot, after, copy.number, point);
+    const bool inserted = file.begin() && file.insertPoint(routeSlot, after, own.number, point);
     file.end();
 
-    // A copy no route holds goes again
+    // One no route holds goes again
     if (!inserted) {
-        library.remove(copy.slot);
+        library.remove(own.slot);
     }
 
     return inserted;
+}
+
+bool RouteBook::addPlace(const uint32_t routeSlot, const uint32_t after, const bool origin, route_point_t *point) {
+    const position_p place = origin ? places.origin() : places.destination();
+
+    if (place.provenance == NOT_SET) {
+        return false;
+    }
+
+    return addPosition(routeSlot, after, place.position,
+                       place.provenance == CALCULATED ? WAYPOINT_CALCULATED : WAYPOINT_FROM_ORIGIN, point);
+}
+
+bool RouteBook::splitLeg(const uint32_t from, uint32_t *parts) {
+    route_point_t start;
+    route_point_t end;
+    waypoint_t startWaypoint;
+    waypoint_t endWaypoint;
+    *parts = 0;
+
+    const bool read = point(from, &start) && start.next != ROUTE_NONE && point(start.next, &end) &&
+                      library.findNumber(start.waypoint, &startWaypoint) &&
+                      library.findNumber(end.waypoint, &endWaypoint);
+
+    if (!read) {
+        return false;
+    }
+
+    const geodesic_t geodesic = geodesic_inverse(startWaypoint.position, endWaypoint.position);
+    uint32_t legs = (uint32_t) ceil(geodesic.distance / GREAT_CIRCLE_PART_NM);
+    legs = legs < 1 ? 1 : legs > GREAT_CIRCLE_MOST_PARTS ? GREAT_CIRCLE_MOST_PARTS : legs;
+    *parts = legs;
+
+    if (legs == 1) {
+        return true;
+    }
+
+    // Kept off the stack, some 1.5 KB: the screens run one at a time
+    static position_coords points[GREAT_CIRCLE_MOST_PARTS + 1] = {};
+    geodesic_division(startWaypoint.position, endWaypoint.position, legs, points);
+
+    // Each after the one before: in order along the leg
+    uint32_t after = from;
+    route_point_t added;
+
+    for (uint32_t n = 1; n < legs; n++) {
+        const bool inserted = addPosition(start.route, after, points[n], WAYPOINT_CALCULATED, &added);
+
+        if (!inserted) {
+            return false;
+        }
+
+        after = added.slot;
+    }
+
+    return true;
+}
+
+bool RouteBook::stopFollowing() {
+    route_t active;
+    const bool following = activeRoute(&active);
+
+    if (!following) {
+        return true;
+    }
+
+    const bool stopped = file.begin() && file.setHeading(active.slot, ROUTE_NONE, false);
+    file.end();
+    return stopped;
 }
 
 // The waypoint of a number deleted, if it lives only for routes and no point names it any more
@@ -218,9 +287,9 @@ bool RouteBook::deleteWaypoint(const uint32_t waypointSlot, bool *kept) {
 
 // ************** Following
 
-// The origin set to the point in slot from, the destination to the one after it, and the route heading for that one
-route_leg_t RouteBook::setLeg(const route_t &route, const uint32_t from) {
-    route_leg_t leg;
+// The origin set to the point in slot from, the destination to the one after it, and the route heading for that one;
+// into leg, its travel left as it is. Filled in place, not returned: the calls below reach deep into the files
+void RouteBook::setLeg(const route_t &route, const uint32_t from, route_leg_t &leg) {
     route_point_t point;
     route_point_t next;
 
@@ -230,7 +299,7 @@ route_leg_t RouteBook::setLeg(const route_t &route, const uint32_t from) {
     file.end();
 
     if (!nextRead) {
-        return leg;
+        return;
     }
 
     const bool fromFound = library.findNumber(point.waypoint, &leg.from);
@@ -240,7 +309,7 @@ route_leg_t RouteBook::setLeg(const route_t &route, const uint32_t from) {
         LOG_ERROR("ER1615", "Routes: route R%lu names WP%lu or WP%lu, which is not there", (unsigned long) route.number,
                   (unsigned long) point.waypoint, (unsigned long) next.waypoint);
         leg.waypointMissing = true;
-        return leg;
+        return;
     }
 
     const bool placesSet = places.setOrigin(leg.from.position, PROVIDED, leg.from.provenance) &&
@@ -249,15 +318,19 @@ route_leg_t RouteBook::setLeg(const route_t &route, const uint32_t from) {
     file.end();
 
     leg.started = true;
-    leg.saved = placesSet && headed;
-    return leg;
+    leg.saved = placesSet && headed && (!leg.travel.travelled || leg.travel.saved);
 }
 
 route_leg_t RouteBook::follow(const uint32_t routeSlot, const uint32_t from) {
+    route_leg_t leg;
     route_t held;
     const bool found = route(routeSlot, &held);
 
-    return found ? setLeg(held, from) : route_leg_t();
+    if (found) {
+        setLeg(held, from, leg);
+    }
+
+    return leg;
 }
 
 route_leg_t RouteBook::nextLeg() {
@@ -280,10 +353,8 @@ route_leg_t RouteBook::nextLeg() {
 
     // The point reached is the origin of the next leg; the last one ends the route
     if (heading.next != ROUTE_NONE) {
-        route_leg_t next = setLeg(active, heading.slot);
-        next.travel = leg.travel;
-        next.saved = next.saved && leg.travel.saved;
-        return next;
+        setLeg(active, heading.slot, leg);
+        return leg;
     }
 
     const position_p reached = places.destination();

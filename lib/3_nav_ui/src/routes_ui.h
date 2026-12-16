@@ -1,6 +1,7 @@
 //
-// The route screens, Positions > Routes (info/routes.md): the list of routes, a new route, a route's points with their
-// legs and what can be done at a point, and the next leg of the route followed
+// The route screens, Positions > Routes (info/routes.md). A route is planned as legs, each from a point to the next:
+// the list of routes, a new route, a route's legs and what can be done to a leg or the route, and the current leg of
+// the route followed
 //
 
 #ifndef NAVIPUTER_ROUTES_UI_H
@@ -8,16 +9,69 @@
 #include <screen.h>
 #include <routes.h>
 
-// The most points of a route a route's screen shows, and the most routes the list does
+// The most points of a route its screens show, and the most routes the list does
 constexpr uint32_t ROUTE_SHOWN_POINTS = 64;
 constexpr uint32_t ROUTE_SHOWN_ROUTES = 32;
 
+// A route's points as its screens show them: each with its waypoint, found by number
+typedef struct shown_point_t {
+    uint32_t slot;
+    uint32_t number;
+    file_string name;
+    position_coords position;
+    bool found;
+} shown_point_t;
+
+typedef struct shown_route_t {
+    route_t route;
+    shown_point_t points[ROUTE_SHOWN_POINTS];
+    uint32_t count;
+} shown_route_t;
+
 /*
- * A route's screen: its total, then its points, a mark on one, each with the rhumb course and distance of the leg to
- * the next; the arrows move the mark, - and = a page. Enter: what can be done at the marked point, each by its digit:
- * a waypoint, the origin or the destination added after it, the route followed from it, the point removed, a waypoint
- * added first, the route deleted. Removing and deleting are asked, 0 goes ahead. Esc: from the actions back to the
- * points, from the points out
+ * A leg in full, for planning and for typing into a chartplotter: its ends by name and position, the rhumb line's
+ * course and distance, and the great circle's distance and first course beside it
+ */
+class LegView : public View {
+public:
+    LegView() : View("Leg") { }
+
+    // The leg from point n of the route shown
+    void show(Page *returnTo, const shown_route_t *route, uint32_t n);
+
+protected:
+    void enter() override;
+
+private:
+    const shown_route_t *route = nullptr;
+    uint32_t leg = 0;
+};
+
+// The points of a route with their positions, for typing into a chartplotter; the arrows and - and = turn the pages
+class PointPositions : public View {
+public:
+    PointPositions() : View("Positions") { }
+
+    void show(Page *returnTo, const shown_route_t *route);
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    const shown_route_t *route = nullptr;
+    uint32_t page = 0;
+
+    void draw();
+};
+
+/*
+ * A route's screen: its name and total, then its legs, each from a point to the next with the rhumb course and
+ * distance; the arrows move the mark, - and = a page. Enter on the route: what can be done to it (points at the start
+ * and the end, the points' positions, removing the first point, deleting the route); on a leg: what can be done to
+ * it (in full, points into it, split along its great circle, follow from it, removing its end). Removing and deleting
+ * are asked, 0 goes ahead. Esc: from the actions back to the legs, from the legs out
  */
 class RouteView : public Page {
 public:
@@ -38,42 +92,39 @@ protected:
     void enter() override;
 
 private:
-    typedef struct shown_point_t {
-        uint32_t slot;
-        uint32_t number;
-        file_string name;
-        position_coords position;
-        bool found;
-    } shown_point_t;
-
     uint32_t routeSlot = 0;
-    route_t route;
-    shown_point_t points[ROUTE_SHOWN_POINTS] = {};
-    uint32_t count = 0;
-    uint32_t marked = 0;
-    uint32_t first = 0;
+    shown_route_t shown = {};
+    uint32_t marked = 0;    // 0 the route, n the leg from point n - 1
+    uint32_t first = 0;     // The first leg in the window, from 0
 
     enum {
-        POINTS,
-        ACTIONS,
-        CHOOSING_AFTER,
-        CHOOSING_FIRST,
+        ROWS,
+        ROUTE_ACTIONS,
+        LEG_ACTIONS,
+        CHOOSING,
         REMOVING,
         DELETING,
         GONE
-    } state = POINTS;
+    } state = ROWS;
 
+    uint32_t insertAfter = ROUTE_NONE;  // Where a waypoint chosen goes
+    uint32_t removing = ROUTE_NONE;     // The point asked to be removed
     YesNoInput question;
     char questionText[MESSAGE_LENGTH] = {};
+    LegView legView;
+    PointPositions positions;
 
+    uint32_t legCount() const;
     bool load();
     void draw();
-    void drawPoints();
-    void drawActions();
-    void act(char c);
-    uint32_t markedSlot() const;
-    void addPlace(bool origin);
-    void follow();
+    void drawRows();
+    void routeAction(char c);
+    void legAction(char c);
+    void choose(uint32_t after);
+    void askRemove(uint32_t point);
+    void addPlace(bool origin, uint32_t after);
+    void split(uint32_t from);
+    void follow(uint32_t from);
 };
 
 // The routes, by number and name with their points; the arrows move the mark, Enter opens the marked one
@@ -117,12 +168,15 @@ private:
 };
 
 /*
- * Next leg: the leg of the route followed travelled, as the odometer's Travel to destination: onto the odometer, the
- * destination the origin now, the next point the destination; after the last, the route done
+ * The current leg of the route followed: its ends, its rhumb course and distance. 1 the leg completed, as the
+ * odometer's Travel to destination: onto the odometer, the destination the origin now, the next point the
+ * destination, and after the last the route done. 2 stops following. Other keys nothing, Esc leaves
  */
-class NextRouteLeg : public View {
+class CurrentLeg : public View {
 public:
-    NextRouteLeg() : View("Next leg") { }
+    CurrentLeg() : View("Current leg") { }
+
+    bool notifyCharacter(char c) override;
 
 protected:
     void enter() override;

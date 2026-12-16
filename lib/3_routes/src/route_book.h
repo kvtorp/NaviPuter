@@ -9,6 +9,11 @@
 #include <routes.h>
 #include <navigation.h>
 
+// A leg split along its great circle: parts of at most this length, as Loxo Calcs > Great circle cuts one
+constexpr double GREAT_CIRCLE_PART_NM = 300;
+// Half the earth's circumference in such parts
+constexpr uint32_t GREAT_CIRCLE_MOST_PARTS = 37;
+
 // Following a route: what became of the origin and destination
 typedef struct route_leg_t {
     bool started = false;           // A leg to follow: the origin and destination below are set
@@ -50,11 +55,28 @@ public:
     bool addWaypoint(uint32_t routeSlot, uint32_t after, uint32_t number, route_point_t *point);
 
     /*
+     * A position into a route after a point, or first with ROUTE_NONE: a waypoint that lives only for routes, named
+     * after the route and its place there, "Med-3"
+     */
+    bool addPosition(uint32_t routeSlot, uint32_t after, const position_coords &position,
+                     waypoint_provenance_t provenance, route_point_t *point);
+
+    /*
      * The origin or the destination into a route after a point, as a copy: a waypoint that lives only for routes, at
      * its position, named after the route and its place there, "Med-3". ORIGIN and DESTINATION change as the navigator
      * goes; a route cannot name them. False also if the place is not set
      */
     bool addPlace(uint32_t routeSlot, uint32_t after, bool origin, route_point_t *point);
+
+    /*
+     * The leg from the point in slot from to the next split along its great circle into parts of equal length, at
+     * most 300 nm: the points between put in as waypoints for the route alone, calculated, each part then a rhumb
+     * line to steer. parts: how many the leg is now, 1 if it was short enough already
+     */
+    bool splitLeg(uint32_t from, uint32_t *parts);
+
+    // The route followed no longer followed; true if none is
+    bool stopFollowing();
 
     // A point out of its route; its waypoint, if it lives only for routes and no other point names it, deleted
     bool removePoint(uint32_t slot);
@@ -86,7 +108,7 @@ private:
     Places &places;
 
     bool release(uint32_t number);
-    route_leg_t setLeg(const route_t &route, uint32_t from);
+    void setLeg(const route_t &route, uint32_t from, route_leg_t &leg);
 };
 
 extern RouteBook routeBook;

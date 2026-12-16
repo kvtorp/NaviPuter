@@ -281,16 +281,6 @@ Page *CourseOffsetCalculationWizard::missingStep() {
 }
 
 
-// A position on one line, as 60°46.7'N 22°23.2'W
-static void format_position_line(char *text, const size_t size, const position_coords &position) {
-    char latitude[16];
-    char longitude[16];
-    format_dm(latitude, sizeof(latitude), fabs(position.latitude));
-    format_dm(longitude, sizeof(longitude), fabs(position.longitude));
-    snprintf(text, size, "%s%c %s%c", latitude, position.latitude < 0 ? 'S' : 'N', longitude,
-             position.longitude < 0 ? 'W' : 'E');
-}
-
 // The points on a page, each with the leg from it on the line below
 static constexpr uint32_t GREAT_CIRCLE_POINTS_PER_PAGE = 3;
 

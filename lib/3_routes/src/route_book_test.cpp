@@ -63,6 +63,83 @@ static bool holds(RouteBook &book, const uint32_t routeSlot, const uint32_t *exp
     return same;
 }
 
+// An ocean leg split along its great circle: Gibraltar to New York, some 3100 nm, in parts of at most 300. A function
+// of its own, so that its waypoints are off the stack of the rest
+static void test_split(self_test_t *test, WaypointLibrary &library, RouteBook &book) {
+    waypoint_t gibraltar = make_waypoint("Gibraltar", 36.1400, -5.3500);
+    waypoint_t newYork = make_waypoint("New York", 40.7000, -74.0000);
+    route_t ocean;
+    route_point_t start;
+    route_point_t end;
+    const bool oceanMade = library.add(&gibraltar) && library.add(&newYork) &&
+                           book.newRoute(name_of("Ocean"), &ocean) &&
+                           book.addWaypoint(ocean.slot, ROUTE_NONE, gibraltar.number, &start) &&
+                           book.addWaypoint(ocean.slot, start.slot, newYork.number, &end);
+    const geodesic_t whole = geodesic_inverse(gibraltar.position, newYork.position);
+    const uint32_t expectedParts = (uint32_t) ceil(whole.distance / GREAT_CIRCLE_PART_NM);
+    uint32_t parts = 0;
+    const bool split = oceanMade && book.splitLeg(start.slot, &parts);
+    const bool reread = book.route(ocean.slot, &ocean) && book.point(start.slot, &start);
+    check_true(test, "routes: a great circle leg split, a point for each part's end between",
+               split && reread && parts == expectedParts && parts > 1 && ocean.count == parts + 1);
+
+    // Each part the same length along the great circle, together the whole; each point a calculated route-only one
+    route_point_t at;
+    waypoint_t previous = gibraltar;
+    waypoint_t here;
+    double total = 0;
+    bool even = reread;
+
+    for (uint32_t slot = start.next; even && book.point(slot, &at) && book.pointWaypoint(at, &here);
+         slot = at.next) {
+        const double part = geodesic_inverse(previous.position, here.position).distance;
+        total += part;
+        even = fabs(part - whole.distance / parts) < 1e-6 &&
+               (here.number == newYork.number || (here.routeOnly && here.provenance == WAYPOINT_CALCULATED));
+        previous = here;
+
+        if (at.next == ROUTE_NONE) {
+            break;
+        }
+    }
+
+    check_true(test, "routes: the parts of equal length, calculated waypoints for the route",
+               even && fabs(total - whole.distance) < 1e-5);
+
+}
+
+// A route of three points followed from the first, leg by leg to the end: legs its points, ends their positions. A
+// function of its own, so that its legs are off the stack of the rest
+static void test_following(self_test_t *test, Places &testPlaces, RouteBook &book, const uint32_t routeSlot,
+                           const route_point_t *legs, const position_coords *ends) {
+    const double odometer = Persistence.getOdometer();
+    const route_leg_t started = book.follow(routeSlot, legs[0].slot);
+    route_t active;
+    check_true(test, "routes: followed, the origin the first point, the destination the second",
+               started.started && started.saved && testPlaces.origin().position.latitude == ends[0].latitude &&
+               testPlaces.destination().position.latitude == ends[1].latitude &&
+               book.activeRoute(&active) && active.slot == routeSlot && active.heading == legs[1].slot);
+
+    const route_leg_t second = book.nextLeg();
+    double course = 0;
+    double expectedLeg = 0;
+    loxodrome_course_distance(ends[0], ends[1], &course, &expectedLeg);
+    check_true(test, "routes: next leg, the leg on the odometer, the destination the origin, the next point ahead",
+               second.started && second.travel.travelled && fabs(second.travel.leg - expectedLeg) < 1e-9 &&
+               testPlaces.origin().position.latitude == ends[1].latitude &&
+               testPlaces.destination().position.latitude == ends[2].latitude &&
+               book.activeRoute(&active) && active.heading == legs[2].slot);
+
+    const route_leg_t done = book.nextLeg();
+    check_true(test, "routes: past the last point, the route done, no longer followed, no destination",
+               done.finished && !book.activeRoute(&active) &&
+               testPlaces.origin().position.latitude == ends[2].latitude &&
+               testPlaces.destination().provenance == NOT_SET);
+
+    Persistence.setOdometer(odometer);
+    save_persistence();
+}
+
 static void wrap_test_routes(self_test_t *test, WaypointLibrary &library, Places &testPlaces, RouteBook &book) {
     waypoint_t palma = make_waypoint("Palma", 39.5600, 2.6300);
     waypoint_t cabrera = make_waypoint("Cabrera", 39.1500, 2.9333);
@@ -127,32 +204,9 @@ static void wrap_test_routes(self_test_t *test, WaypointLibrary &library, Places
                copy.position.latitude == harbour.latitude);
 
     // Followed from the first point: Palma to Ibiza, then Ibiza to the copy, then done
-    const double odometer = Persistence.getOdometer();
-    const route_leg_t started = book.follow(route.slot, first.slot);
-    route_t active;
-    check_true(test, "routes: followed, the origin the first point, the destination the second",
-               started.started && started.saved && testPlaces.origin().position.latitude == palma.position.latitude &&
-               testPlaces.destination().position.latitude == ibiza.position.latitude &&
-               book.activeRoute(&active) && active.slot == route.slot && active.heading == last.slot);
-
-    const route_leg_t second = book.nextLeg();
-    double course = 0;
-    double expectedLeg = 0;
-    loxodrome_course_distance(palma.position, ibiza.position, &course, &expectedLeg);
-    check_true(test, "routes: next leg, the leg on the odometer, the destination the origin, the next point ahead",
-               second.started && second.travel.travelled && fabs(second.travel.leg - expectedLeg) < 1e-9 &&
-               testPlaces.origin().position.latitude == ibiza.position.latitude &&
-               testPlaces.destination().position.latitude == harbour.latitude &&
-               book.activeRoute(&active) && active.heading == copied.slot);
-
-    const route_leg_t done = book.nextLeg();
-    check_true(test, "routes: past the last point, the route done, no longer followed, no destination",
-               done.finished && !book.activeRoute(&active) &&
-               testPlaces.origin().position.latitude == harbour.latitude &&
-               testPlaces.destination().provenance == NOT_SET);
-
-    Persistence.setOdometer(odometer);
-    save_persistence();
+    const route_point_t legs[] = { first, last, copied };
+    const position_coords ends[] = { palma.position, ibiza.position, harbour };
+    test_following(test, testPlaces, book, route.slot, legs, ends);
 
     // A second route sharing Palma: the first removed, its copy goes, Palma stays for the other
     route_t other;
@@ -171,6 +225,15 @@ static void wrap_test_routes(self_test_t *test, WaypointLibrary &library, Places
                            book.addWaypoint(third.slot, ROUTE_NONE, ibiza.number, &reused);
     check_true(test, "routes: freed slots taken again, numbered on", thirdMade && third.number == 3 &&
                third.slot < 6 && reused.slot < 6);
+
+    // A short leg, Ibiza to Palma, is left as it is; the last point has no leg to split
+    route_point_t palmaAgain;
+    uint32_t parts = 0;
+    const bool shortMade = book.addWaypoint(third.slot, reused.slot, palma.number, &palmaAgain);
+    const bool shortSplit = shortMade && book.splitLeg(reused.slot, &parts);
+    check_true(test, "routes: a leg under 300 nm left as one",
+               shortSplit && parts == 1 && book.route(third.slot, &third) && third.count == 2);
+    check_true(test, "routes: no leg after the last point", !book.splitLeg(palmaAgain.slot, &parts));
 }
 
 void test_routes(self_test_t *test) {
@@ -192,6 +255,7 @@ void test_routes(self_test_t *test) {
 
     check_true(test, "routes: none at first", book.routeCount() == 0);
     wrap_test_routes(test, library, testPlaces, book);
+    test_split(test, library, book);
 
     unlink_own_file(working_path(MAIN_ROUTES));
     unlink_own_file(working_path(MAIN_WAYPOINTS));

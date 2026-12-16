@@ -4,6 +4,7 @@
 
 #include "screen.h"
 #include <Regexp.h>
+#include <angles.h>
 
 
 // -1 for -, S and W, 1 for N and E, and for nothing at all
@@ -260,4 +261,14 @@ void format_position(char *text, const size_t size, const position_coords &posit
     snprintf(text, size, "%02d°%02d.%01d' %c\n%03d°%02d.%01d' %c",
              latitudeDegrees, latitudeMinutes, latitudeTenths, latitudeHemisphere,
              longitudeDegrees, longitudeMinutes, longitudeTenths, longitudeHemisphere);
+}
+
+// A position on one line, as 60°46.7'N 22°23.2'W
+void format_position_line(char *text, const size_t size, const position_coords &position) {
+    char latitude[16];
+    char longitude[16];
+    format_dm(latitude, sizeof(latitude), fabs(position.latitude));
+    format_dm(longitude, sizeof(longitude), fabs(position.longitude));
+    snprintf(text, size, "%s%c %s%c", latitude, position.latitude < 0 ? 'S' : 'N', longitude,
+             position.longitude < 0 ? 'W' : 'E');
 }

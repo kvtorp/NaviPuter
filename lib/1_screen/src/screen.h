@@ -325,6 +325,9 @@ double parse_number(const char *text);
 // A position as two lines, dd'mm.m N and ddd'mm.m E, without a newline at the end
 void format_position(char *text, size_t size, const position_coords &position);
 
+// A position on one line, as 60°46.7'N 22°23.2'W
+void format_position_line(char *text, size_t size, const position_coords &position);
+
 // The arrow keys, unshifted, and the page keys: up or back -1, down or on 1, else 0
 int32_t arrow_step(char c);
 int32_t page_step(char c);
