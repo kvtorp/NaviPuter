@@ -4,13 +4,23 @@
 #include <observation_plan.h>
 #include <angles.h>
 #include <logging.h>
+#include <memory>
+#include <new>
 
 /*
  * The twilight sky of midsummer 2026: its frame, the Sun's declination near the solstice's, the Moon's day of path, the
  * sunset zeniths against Skyfield's sunset, and the orange peels they lie on
  */
 void test_twilight_sky(self_test_t *test) {
-    static twilight_sky_t sky;
+    // From the heap while the test runs, some 5 KB: kept static, it took that RAM for good, from the indexes built in
+    // memory (ram_files.h), whose margin it ate (2026-12-17)
+    std::unique_ptr<twilight_sky_t> held(new (std::nothrow) twilight_sky_t());
+
+    if (!check_true(test, "Twilight sky: memory for the test", held != nullptr)) {
+        return;
+    }
+
+    twilight_sky_t &sky = *held;
     const bool computed = compute_twilight_sky(2026, 6, 21, &sky);
 
     if (!check_true(test, "Twilight sky 2026-06-21: computed", computed)) {
