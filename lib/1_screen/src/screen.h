@@ -229,8 +229,8 @@ public:
     void setBrightness(uint8_t day, uint8_t nightLevel);
     uint8_t brightness() const { return night ? nightBrightness : dayBrightness; }
 
-    // The backlight of the mode the screen is in a step brighter, 1, or dimmer, -1, on a scale that about doubles each
-    // step, as the eye sees brightness by ratios; it stops at the ends. The new level
+    // The backlight of the mode the screen is in a step brighter, 1, or dimmer, -1, on a scale of ratios, as the eye sees
+    // brightness, from 6, the dimmest that shows; it stops at the ends. The new level
     uint8_t stepBrightness(int32_t step);
 
     /*

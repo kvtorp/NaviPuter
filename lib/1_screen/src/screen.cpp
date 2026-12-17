@@ -26,8 +26,11 @@ static constexpr uint16_t FRAME_COLOUR = ((165 & 0xF8) << 8) | ((45 & 0xFC) << 3
 // Night mode: the backlight out of 255 unless the navigator set it; by day it is as M5Unified starts it
 static constexpr uint8_t NIGHT_BRIGHTNESS = 24;
 
-// The backlight's steps, about doubling: the eye sees brightness by ratios
-static constexpr uint8_t BRIGHTNESS_STEPS[] = { 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 255 };
+/*
+ * The backlight's steps, by ratios, as the eye sees brightness: from 6, below which the display shows nothing, a third
+ * or so more each step at the low end, a fifth or less at the high end, where larger jumps stand out
+ */
+static constexpr uint8_t BRIGHTNESS_STEPS[] = { 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192, 224, 255 };
 static constexpr int32_t BRIGHTNESS_STEP_COUNT = sizeof(BRIGHTNESS_STEPS);
 // The text drawn on the display itself, the prompt: white by day, full red at night
 static constexpr uint16_t NIGHT_TEXT_COLOUR = 0xF800;
@@ -431,8 +434,10 @@ uint16_t Screen::nightOrange(const uint8_t brightness) {
 }
 
 void Screen::setBrightness(const uint8_t day, const uint8_t nightLevel) {
-    dayBrightness = day == 0 ? startBrightness : day;
-    nightBrightness = nightLevel == 0 ? NIGHT_BRIGHTNESS : nightLevel;
+    // Below the lowest step nothing shows: a level kept from before the steps began there is raised to it
+    const uint8_t lowest = BRIGHTNESS_STEPS[0];
+    dayBrightness = day == 0 ? startBrightness : day < lowest ? lowest : day;
+    nightBrightness = nightLevel == 0 ? NIGHT_BRIGHTNESS : nightLevel < lowest ? lowest : nightLevel;
     M5Cardputer.Display.setBrightness(brightness());
 }
 
