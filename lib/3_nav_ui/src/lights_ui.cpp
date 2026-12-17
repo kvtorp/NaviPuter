@@ -3,9 +3,6 @@
 #include <places.h>
 #include <string.h>
 
-// Where the lights come from, wherever one is shown (ODbL; info/lights().md, licenses/)
-static constexpr const char *LIGHTS_ATTRIBUTION = "(c) OpenStreetMap, ODbL";
-
 void FindLight::enter() {
     state = CHOOSING;
     input = {};
@@ -28,8 +25,7 @@ void FindLight::drawChoices() {
     screen.clearScreen();
 
     if (input.length == 0) {
-        screen.printf("%lu lights\nType a name, or WP\nand a number\n%s", (unsigned long) lights().count(),
-                      LIGHTS_ATTRIBUTION);
+        screen.printf("%lu lights\nType a name, or WP\nand a number", (unsigned long) lights().count());
         screen.update();
         lights_done();
         return;
@@ -58,8 +54,7 @@ void FindLight::drawChosen() {
     screen.printf("%s\n", chosen.description.buffer[0] != 0 ? chosen.description.buffer : "Character unknown");
     screen.printf("%s\n", positionText);
     screen.println("1: Origin");
-    screen.println("2: Destination");
-    screen.print(LIGHTS_ATTRIBUTION);
+    screen.print("2: Destination");
     screen.update();
 }
 

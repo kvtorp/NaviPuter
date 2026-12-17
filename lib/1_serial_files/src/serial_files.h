@@ -13,9 +13,11 @@
  * before anything else runs. Each is a line; the device answers in lines starting "FILE ", straight to Serial whatever
  * the logging destination, and logs the outcome:
  *
- *     PUT <path> <size> <crc32>   the file in lines of base64, each answered "FILE ACK <bytes so far>"; written to
- *                                 <path>.part, its size and CRC-32 (zlib's, in hex) checked, then renamed to <path>,
- *                                 replacing what was there. The folder is made if missing. "FILE OK" or "FILE ERROR"
+ *     PUT <path> <size> <crc32>   the file in numbered lines of base64, "<n> <base64>", each answered "FILE ACK <bytes
+ *                                 so far>", or "FILE AGAIN <n>" for one garbled; written to <path>.part, its size and
+ *                                 CRC-32 (zlib's, in hex) checked, then renamed to <path>, replacing what was there.
+ *                                 The folder is made if missing. "FILE OK" or "FILE ERROR"
+ *     RM <path>                   the file removed: "FILE OK" or "FILE ERROR"
  *     GET <path>                  "FILE BEGIN <size>", the file in numbered lines of base64, "<n> <base64>",
  *                                 each sent once the PC has answered the one before with A, or sent again for R,
  *                                 then "FILE END <crc32>"

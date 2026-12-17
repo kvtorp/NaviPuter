@@ -29,7 +29,7 @@ TIMEOUT = 15            # seconds for an answer
 LINE_WAIT = 2           # seconds for a line of a file being got, before asking for it again
 RESENDS = 5
 
-asked_again = 0         # lines of a get asked for again
+asked_again = 0         # lines of a get asked for again, or of a put sent again
 
 
 def whole_line(port, deadline=TIMEOUT):
@@ -72,6 +72,40 @@ def command(port, text):
     port.flush()
 
 
+def send_line(port, number, chunk, wanted):
+    """
+    Line number of a file being put, "<n> <base64>", sent until the device has it: its answer FILE ACK with the bytes
+    it then holds, wanted. FILE AGAIN, or no answer in LINE_WAIT, sends it again, as often as RESENDS; an ACK of fewer
+    bytes answers a line sent twice, and is passed over.
+    """
+    global asked_again
+    text = f"{number} ".encode("ascii") + base64.b64encode(chunk) + b"\n"
+
+    for attempt in range(RESENDS * 4):
+        if attempt:
+            asked_again += 1
+
+        port.write(text)
+        end = time.monotonic() + LINE_WAIT
+
+        while time.monotonic() < end:
+            line = whole_line(port, end - time.monotonic())
+
+            if not line or not line.startswith("FILE "):
+                continue
+
+            if line.startswith("FILE ERROR"):
+                sys.exit(f"Stopped at line {number}: {line}")
+
+            if line.startswith("FILE ACK") and int(line.split()[2]) >= wanted:
+                return
+
+            if line.startswith("FILE AGAIN"):
+                break
+
+    sys.exit(f"Stopped at line {number}: sent {RESENDS * 4} times")
+
+
 def put(port, local, remote):
     data = open(local, "rb").read()
     command(port, f"PUT {remote} {len(data)} {zlib.crc32(data):08x}")
@@ -79,13 +113,11 @@ def put(port, local, remote):
     if answer(port, ("FILE READY", "FILE ERROR")) != "FILE READY":
         sys.exit("The device did not take the file")
 
-    for start in range(0, len(data), CHUNK):
-        port.write(base64.b64encode(data[start:start + CHUNK]) + b"\n")
-        line = answer(port, ("FILE ACK", "FILE ERROR"))
+    for number, start in enumerate(range(0, len(data), CHUNK)):
+        send_line(port, number, data[start:start + CHUNK], min(start + CHUNK, len(data)))
 
-        if line is None or line.startswith("FILE ERROR"):
-            sys.exit(f"Stopped at {start} bytes: {line or 'no answer'}")
-
+    again = f", {asked_again} lines sent again" if asked_again else ""
+    print(f"{len(data)} bytes sent{again}")
     line = answer(port, ("FILE OK", "FILE ERROR"))
     print(line or "No answer at the end")
     return line is not None and line.startswith("FILE OK")

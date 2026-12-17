@@ -38,9 +38,16 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *data, const size_t len
     return ~crc;
 }
 
-// A line from Serial, without its line ending; false if none came in time, or it was too long
-static bool read_line(char *line, const size_t size) {
+typedef enum {
+    LINE_READ,
+    LINE_GARBLED,       // Longer than a line can be: two run together, their ending lost
+    LINE_TIMEOUT
+} line_read_t;
+
+// A line from Serial, without its line ending. One too long is read to its end and given as garbled
+static line_read_t read_line(char *line, const size_t size) {
     size_t length = 0;
+    bool overflowed = false;
     uint32_t last = millis();
 
     while (millis() - last < LINE_TIMEOUT_MS) {
@@ -58,17 +65,18 @@ static bool read_line(char *line, const size_t size) {
 
         if (c == '\n') {
             line[length] = '\0';
-            return true;
+            return overflowed ? LINE_GARBLED : LINE_READ;
         }
 
-        if (length + 1 >= size) {
-            return false;
-        }
+        overflowed = overflowed || length + 1 >= size;
+        length = overflowed ? 0 : length;
 
-        line[length++] = (char) c;
+        if (!overflowed) {
+            line[length++] = (char) c;
+        }
     }
 
-    return false;
+    return LINE_TIMEOUT;
 }
 
 // The PC's answer to a line sent: 'A' it has it, 'R' send it again; 0 if none came in time
@@ -120,32 +128,61 @@ static void make_folder(const char *path) {
     mkdir(folder, 0775);
 }
 
-// The lines of base64 into the open file, each acknowledged; true if size bytes came, with the CRC
+// Lines asked for again in a row before a put is given up
+static constexpr int MOST_AGAIN = 20;
+
+/*
+ * The numbered lines of base64, "<n> <base64>", into the open file, each answered "FILE ACK <bytes so far>". The USB
+ * serial loses bytes now and then: a line garbled, of another number, or not base64 is asked for again, "FILE AGAIN
+ * <n>"; one already had, come again, is answered as before and passed over. True if size bytes came, with the CRC
+ */
 static bool wrapReceive(const int fd, const uint32_t size, const uint32_t crc) {
     char line[LINE_LENGTH] = {};
     uint8_t chunk[CHUNK + 4] = {};
     uint32_t received = 0;
     uint32_t running = 0;
+    uint32_t expected = 0;
+    int again = 0;
 
     while (received < size) {
-        if (!read_line(line, sizeof(line))) {
+        const line_read_t got = read_line(line, sizeof(line));
+
+        if (got == LINE_TIMEOUT) {
             LOG_ERROR("ER1701", "Serial files: no line after %lu of %lu bytes", (unsigned long) received,
                       (unsigned long) size);
             answer_error("timeout");
             return false;
         }
 
-        size_t decoded = 0;
-        const int status = mbedtls_base64_decode(chunk, sizeof(chunk), &decoded, (const unsigned char *) line,
-                                                 strlen(line));
+        unsigned long number = 0;
+        int start = 0;
+        const bool numbered = got == LINE_READ && sscanf(line, "%lu %n", &number, &start) == 1 && start > 0;
 
-        if (status != 0 || decoded == 0 || received + decoded > size) {
-            LOG_ERROR("ER1702", "Serial files: a line of base64 could not be taken, at %lu bytes",
-                      (unsigned long) received);
+        if (numbered && number < expected) {
+            Serial.printf("FILE ACK %lu\n", (unsigned long) received);
+            continue;
+        }
+
+        size_t decoded = 0;
+        const int status = numbered && number == expected
+            ? mbedtls_base64_decode(chunk, sizeof(chunk), &decoded, (const unsigned char *) line + start,
+                                    strlen(line + start))
+            : -1;
+        const bool sound = status == 0 && decoded > 0 && received + decoded <= size;
+
+        if (!sound && ++again > MOST_AGAIN) {
+            LOG_ERROR("ER1702", "Serial files: line %lu asked for %d times, at %lu bytes", (unsigned long) expected,
+                      MOST_AGAIN, (unsigned long) received);
             answer_error("base64");
             return false;
         }
 
+        if (!sound) {
+            Serial.printf("FILE AGAIN %lu\n", (unsigned long) expected);
+            continue;
+        }
+
+        again = 0;
         const ssize_t written = write(fd, chunk, decoded);
 
         if (written != (ssize_t) decoded) {
@@ -156,6 +193,7 @@ static bool wrapReceive(const int fd, const uint32_t size, const uint32_t crc) {
 
         running = crc32_update(running, chunk, decoded);
         received += decoded;
+        expected++;
         Serial.printf("FILE ACK %lu\n", (unsigned long) received);
     }
 
@@ -299,7 +337,7 @@ static void wrapCommand() {
     unsigned long size = 0;
     unsigned long crc = 0;
 
-    if (!read_line(line, sizeof(line))) {
+    if (read_line(line, sizeof(line)) != LINE_READ) {
         LOG_ERROR("ER1710", "Serial files: no command line");
         answer_error("command");
         return;

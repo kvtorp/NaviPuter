@@ -3,7 +3,7 @@
 // number as the navigator's waypoints are. A light is never one of the navigator's own: chosen, it fills the origin or
 // the destination, registers for chart work, which take its position, its character and its provenance and keep their
 // own names; a route takes the origin or destination as a copy of its own. The map is OpenStreetMap's, under the ODbL:
-// the light's screen says so.
+// the attribution is in licenses/, where it goes on the device is still to be decided.
 //
 
 #ifndef NAVIPUTER_LIGHTS_UI_H
@@ -15,8 +15,8 @@
 
 /*
  * Find: the lights whose names or numbers begin with what is typed; Tab completes to where the names part, Del takes a
- * letter back. Enter shows the first: its name, its character, its position, and where the data comes from, with
- * 1 the origin, 2 the destination. Without the card, or with no copy of the lights to read, says so. Esc leaves
+ * letter back. Enter shows the first: its name, its character, its position, with 1 the origin, 2 the destination.
+ * A name is found by its own words, whatever its language: "Cabo de Formentor" by formentor (NaviMeris). Without the card, or with no copy of the lights to read, says so. Esc leaves
  */
 class FindLight : public Page {
 public:

@@ -58,14 +58,14 @@ rebuild it with a changed core.
 The card is part of the device: a correctly made card and the firmware are one whole, as the device runs in emergency
 mode without it. So what the card's files are made from is listed here as the firmware's parts are, keyed by its
 source in NaviFication's `sources.toml`; the check requires a row for every source there. Where the data's licence asks
-for attribution, the device gives it where the data is shown.
+for attribution, it is given here; where it goes on the device is still to be decided (2026-12-17).
 
 | Key | Data | Version | Licence | Text |
 |---|---|---|---|---|
 | `source:de440` | JPL Planetary and Lunar Ephemerides DE440 (Jet Propulsion Laboratory, Caltech, for NASA): the planets, the Sun and the Moon | DE440 | US Government work, no restriction | - |
 | `source:jup365` | JPL satellite ephemeris jup365: the moons of Jupiter, for their eclipses | jup365 | US Government work, no restriction | - |
 | `source:hipparcos` | The Hipparcos Catalogue (ESA, SP-1200, 1997), through the CDS, Strasbourg: the stars | I/239 | free for scientific and other use, with acknowledgement (below) | - |
-| `source:osm_lights` | OpenStreetMap, © OpenStreetMap contributors, through QLever (University of Freiburg): the lights of the world, `lights.bin` and `lights.idx`, derived databases offered under the same licence. The Lights screen says "(c) OpenStreetMap, ODbL" | the map of the day of the build | ODbL 1.0 | [odbl-1.0.txt](odbl-1.0.txt) |
+| `source:osm_lights` | OpenStreetMap, © OpenStreetMap contributors, through QLever (University of Freiburg): the lights of the world, `lights.bin` and `lights.idx`, derived databases offered under the same licence | the map of the day of the build | ODbL 1.0 | [odbl-1.0.txt](odbl-1.0.txt) |
 
 ## Installed, not in the firmware
 
