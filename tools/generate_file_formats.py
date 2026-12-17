@@ -10,7 +10,8 @@ written only when its text changes, so an unchanged definition costs no rebuild.
 - lib/0_records/src/file_formats_types.h, the definitions header of the record machinery, included by records.h:
   FILE_TYPE_<NAME> and FILE_NAME_<NAME> for every active file type, the size of each header and record, each
   format's constants, DATA_SET_<NAME>_COPIES and _HEADER_COPIES, the copies of each data set and of its headers
-  alone, and CHECK_<NAME>, how far the data may stray.
+  alone, CHECK_<NAME>, how far the data may stray, and the body numbers of decisions/bodies.toml, SOLAR_<NAME>, with
+  solar_used and solar_centre.
 - lib/1_file_formats/src/file_formats.h, a foundational header (info/layering.md): <Format>HeaderLayout and
   <Format>RecordLayout, on HeaderRecord and LineRecord. Each field has a named getter, and a record's getIndex() comes
   from its index rule; a header's fields have setters too, for a header the device makes, and so do a record's
@@ -305,6 +306,50 @@ def format_classes(file_format):
     return lines
 
 
+def bodies_lines(definitions):
+    """
+    The body numbers (decisions/bodies.toml), which index the solar catalogue and the ephemeris records: SOLAR_<NAME>
+    for each solar system body, their count, whether the navigator can choose one, and the body each is given relative
+    to in the ephemeris, its centre. A centre is found by its NAIF id among the bodies' targets; 0, the solar system's
+    barycentre, is none. The almanac adds a centre's series to its body's, one level deep: a centre that has a centre of
+    its own is refused here, as the device would place its body wrong.
+    """
+    from navification.load import FIRST_STAR, NO_BODY
+    bodies = definitions.bodies
+    by_target = {b.target: b for b in bodies}
+    names = {b.number: "SOLAR_" + upper(b.name) for b in bodies}
+    centres = {}
+
+    for body in bodies:
+        centre = by_target.get(body.center) if body.center != 0 else None
+
+        if body.center != 0 and centre is None:
+            raise GenerationError(f"decisions/bodies.toml: {body.name}: centre {body.center} is no body's target")
+
+        if centre is not None and centre.center != 0:
+            raise GenerationError(f"decisions/bodies.toml: {body.name}: its centre {centre.name} has a centre of its "
+                                  f"own, and the device adds one centre only")
+
+        centres[body.number] = names[centre.number] if centre else "NO_BODY"
+
+    lines = ["", "// The body numbers (decisions/bodies.toml): the solar system's below FIRST_STAR, star n as FIRST_STAR + n,",
+             "// NO_BODY for none. They index the solar catalogue and the ephemeris records",
+             f"constexpr uint8_t FIRST_STAR = {FIRST_STAR};",
+             f"constexpr uint8_t NO_BODY = {NO_BODY};",
+             f"constexpr uint8_t SOLAR_BODY_COUNT = {len(bodies)};"]
+    lines += [f"constexpr uint8_t {names[b.number]} = {b.number};" for b in bodies]
+    lines += ["", "// Whether the navigator can choose the body; the others are in the ephemeris for the calculations only",
+              "constexpr bool solar_used(const uint8_t body) {",
+              "    return " + " ||\n           ".join(f"body == {names[b.number]}" for b in bodies if b.used) + ";",
+              "}", "",
+              "// The body a body is given relative to in the ephemeris (center), NO_BODY for the solar system's barycentre",
+              "constexpr uint8_t solar_centre(const uint8_t body) {",
+              "    return " + "".join(f"body == {names[n]} ? {c} :\n           "
+                                     for n, c in centres.items() if c != "NO_BODY") + "NO_BODY;",
+              "}"]
+    return lines
+
+
 def types_header(definitions):
     lines = heading(definitions.revision)
     lines += ["#ifndef NAVIPUTER_FILE_FORMATS_TYPES_H", "#define NAVIPUTER_FILE_FORMATS_TYPES_H",
@@ -350,6 +395,8 @@ def types_header(definitions):
     for data_set in definitions.data_sets:
         lines.append(f"constexpr uint8_t DATA_SET_{upper(data_set.name)}_COPIES = {data_set.copies};")
         lines.append(f"constexpr uint8_t DATA_SET_{upper(data_set.name)}_HEADER_COPIES = {data_set.header_copies};")
+
+    lines += bodies_lines(definitions)
 
     checks = definitions.checks
     lines += ["", "// How far the data may stray (generation.toml, checks): the planet series' largest error, a",

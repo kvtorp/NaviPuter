@@ -25,7 +25,7 @@ typedef struct sky_body_place_t {
     Vector3D direction;             // Geocentric, apparent
 } sky_body_place_t;
 
-constexpr uint32_t TWILIGHT_MAX_BODIES = STAR_BIT - 1 + SOLAR_SATURN + 1;
+constexpr uint32_t TWILIGHT_MAX_BODIES = STAR_BIT - 1 + SOLAR_BODY_COUNT;
 constexpr uint8_t TWILIGHT_MOON_HOURS = 24;
 
 typedef struct twilight_sky_t {

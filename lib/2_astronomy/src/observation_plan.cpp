@@ -87,10 +87,11 @@ uint32_t list_bodies_above_horizon(const plan_situation_t &situation, const doub
         keep_if_above(placed, bodies, &count, capacity, kept, context);
     }
 
-    for (uint32_t n = 0; n < solar && n <= SOLAR_SATURN; n++) {
+    for (uint32_t n = 0; n < solar && n < SOLAR_BODY_COUNT; n++) {
         const uint8_t body = SOLAR((uint8_t) n);
 
-        if (body == SOLAR_EARTH || body == SOLAR_BEAM) {
+        // The Earth-Moon barycentre and the Earth are for the calculations only
+        if (!solar_used(body)) {
             continue;
         }
 

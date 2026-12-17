@@ -9,7 +9,11 @@ Makes the reference values of the self test, computed independently of the devic
 
 Run by hand when a reference is to change; the output is kept in git, so the build does not need this script:
 
-    python tools/make_test_references.py <folder with de440.bsp, hip_main.dat and hip_numbers.txt>
+    python tools/make_test_references.py
+
+The bodies, their numbers and NAIF ids, and the stars come from NaviFication (decisions/bodies.toml and stars.toml),
+as everything else does: no list of its own. DE440 and Hipparcos come from NaviFication's source cache, checked by
+their SHA-256, downloaded once if missing (navification.fetch).
 
 It needs skyfield and mpmath (pip install skyfield mpmath), which the Python of PlatformIO does not have.
 
@@ -20,16 +24,17 @@ Rigil Kentaurus, alpha Centauri A, follows its orbit around the A-B barycentre, 
 (navification/models/alpha_centauri.py), the one NaviMeris makes the card's star file with.
 """
 
-import csv
 import os
 import sys
 
 import mpmath
-from skyfield.api import Loader, Star, wgs84
+from skyfield.api import Star, load as skyfield, load_file, wgs84
 from skyfield.data import hipparcos
 
 # The shared definitions, the NaviFication submodule, however Python was started
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "NaviFication"))
+from navification.fetch import source_path  # noqa: E402
+from navification.load import FIRST_STAR, load as load_definitions  # noqa: E402
 from navification.models.alpha_centauri import rigil_kentaurus  # noqa: E402
 
 STARS_OUTPUT = os.path.join("lib", "2_astronomy", "src", "stars_references_test.cpp")
@@ -37,10 +42,7 @@ GEODESY_OUTPUT = os.path.join("lib", "0_geodesy", "src", "geodesy_references_tes
 
 TT_MINUS_UTC = 69.184
 
-# Body numbers as on the device: solar system bodies 0 to 7, star n as 128 + n in the order of hip_numbers.txt
-SOLAR = {0: "sun", 1: "venus barycenter", 4: "moon", 5: "mars barycenter", 6: "jupiter barycenter",
-         7: "saturn barycenter"}
-STAR_BIT = 128
+DEFINITIONS = load_definitions()
 
 TIMES = [
     (2026, 9, 13, 22, 0, 0),
@@ -49,7 +51,7 @@ TIMES = [
 ]
 
 ALMANAC_STARS = ["Sirius", "Vega", "Polaris", "Canopus", "Arcturus", "Rigil Kentaurus", "Achernar"]
-ALMANAC_SOLAR = [0, 1, 4, 5, 6, 7]
+ALMANAC_SOLAR = ["Sun", "Venus", "Moon", "Mars", "Jupiter", "Saturn"]
 
 OBSERVERS = [
     ("Copenhagen", 55.6761, 12.5683),
@@ -57,7 +59,7 @@ OBSERVERS = [
     ("Honolulu", 21.3069, -157.8583),
 ]
 HORIZON_STARS = ["Sirius", "Polaris", "Arcturus"]
-HORIZON_SOLAR = [0, 4, 1, 6]
+HORIZON_SOLAR = ["Sun", "Moon", "Venus", "Jupiter"]
 
 # WGS84
 mpmath.mp.dps = 30
@@ -246,33 +248,35 @@ def geodesy():
     write(GEODESY_OUTPUT, lines)
 
 
-def stars(folder):
-    load = Loader(folder, verbose=False)
-    ts = load.timescale(delta_t=TT_MINUS_UTC)
-    eph = load("de440.bsp")
+def stars():
+    ts = skyfield.timescale(delta_t=TT_MINUS_UTC)
+    eph = load_file(source_path("de440", DEFINITIONS))
     earth = eph["earth"]
 
-    with load.open("hip_main.dat") as f:
+    with open(source_path("hipparcos", DEFINITIONS), "rb") as f:
         catalogue = hipparcos.load_dataframe(f)
 
-    with open(os.path.join(folder, "hip_numbers.txt"), newline="") as f:
-        star_list = [(row[0], int(row[1])) for row in csv.reader(f)]
+    star_list = sorted(DEFINITIONS.stars, key=lambda s: s.index)
+    names = [star.name for star in star_list]
+    solar = {b.name: b for b in DEFINITIONS.bodies}
 
-    names = [name for name, _ in star_list]
-
-    # Alpha Centauri A with its orbit, as the pipeline makes it for the card: it differs for every time
+    # A planet by its NAIF id, the segment the ephemeris takes it from; a star by its model, alpha Centauri A with its
+    # orbit, as the pipeline makes it for the card: it differs for every time
     def body(number_, t):
-        if number_ < STAR_BIT:
-            return eph[SOLAR[number_]]
-        if star_list[number_ - STAR_BIT][0] == "Rigil Kentaurus":
+        if number_ < FIRST_STAR:
+            return eph[next(b for b in DEFINITIONS.bodies if b.number == number_).target]
+        star = star_list[number_ - FIRST_STAR]
+        if star.model == "alpha_centauri":
             return rigil_kentaurus(Star, ts, t.J)
-        return Star.from_dataframe(catalogue.loc[star_list[number_ - STAR_BIT][1]])
+        if star.model != "":
+            raise ValueError(f"{star.name}: no model {star.model!r} here")
+        return Star.from_dataframe(catalogue.loc[star.hip])
 
     def star_number(name):
-        return STAR_BIT + names.index(name)
+        return FIRST_STAR + star_list[names.index(name)].index
 
-    almanac_bodies = ALMANAC_SOLAR + [star_number(n) for n in ALMANAC_STARS]
-    horizon_bodies = HORIZON_SOLAR + [star_number(n) for n in HORIZON_STARS]
+    almanac_bodies = [solar[n].number for n in ALMANAC_SOLAR] + [star_number(n) for n in ALMANAC_STARS]
+    horizon_bodies = [solar[n].number for n in HORIZON_SOLAR] + [star_number(n) for n in HORIZON_STARS]
 
     lines = [
         "// Generated by tools/make_test_references.py: edit the script, never this file. By Skyfield from JPL DE440",
@@ -319,12 +323,12 @@ def stars(folder):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) != 1:
         print(__doc__)
         sys.exit(1)
 
     geodesy()
-    stars(sys.argv[1])
+    stars()
 
 
 if __name__ == "__main__":

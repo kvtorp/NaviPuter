@@ -66,10 +66,11 @@ static bool wrapComputeSky(twilight_sky_t *sky, const twilight_placed placed, vo
         tell(*sky, &place, placed, context);
     }
 
-    for (uint32_t n = 0; n < solar && n <= SOLAR_SATURN; n++) {
+    for (uint32_t n = 0; n < solar && n < SOLAR_BODY_COUNT; n++) {
         const uint8_t body = SOLAR((uint8_t) n);
 
-        if (body == SOLAR_SUN || body == SOLAR_EARTH || body == SOLAR_BEAM || body == SOLAR_MOON) {
+        // The planets: the Sun sets the frame, the Moon has its path, the rest are for the calculations only
+        if (body == SOLAR_SUN || body == SOLAR_MOON || !solar_used(body)) {
             continue;
         }
 

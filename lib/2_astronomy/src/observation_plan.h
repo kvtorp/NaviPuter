@@ -81,7 +81,7 @@ private:
 bool place_planned_body(const plan_situation_t &situation, uint8_t body, double heightOfEye, planned_body_t *placed);
 
 // The most bodies there can be: every star number, and the solar system's
-constexpr uint32_t SKY_MAX_BODIES = STAR_BIT - 1 + SOLAR_SATURN + 1;
+constexpr uint32_t SKY_MAX_BODIES = STAR_BIT - 1 + SOLAR_BODY_COUNT;
 
 /*
  * The bodies above the sea horizon from the situation's position at its time, for a height of eye in meters: every

@@ -672,7 +672,7 @@ void step1_compute_earth(almanac_t *almanac) {
     solarSystemEphemeris.begin();
 
     const RecordState beam_coefficients_read = load_solar_system_coefficients(
-        SOLAR_BEAM,
+        EARTH_CENTRE,
         almanac->step0.timepoint,
         &almanac->step1.beam);
 
@@ -741,7 +741,7 @@ void step2_compute_solar(almanac_t *almanac) {
         return;
     }
 
-    if (NEEDS_BEAM(almanac->step0.body)) {
+    if (NEEDS_CENTRE(almanac->step0.body)) {
         get_solar_vectors(
             almanac->step0.timepoint.chebyshevTime,
             almanac->step1.beam,
@@ -804,9 +804,9 @@ void step4_get_ls_chebyshev(almanac_t *almanac) {
     almanac->state = almanac_t::ERROR;
     RecordState beam_coefficients_read = RecordState::Synced;
 
-    if (NEEDS_BEAM(almanac->step0.body)) {
+    if (NEEDS_CENTRE(almanac->step0.body)) {
         beam_coefficients_read = load_solar_system_coefficients(
-            SOLAR_BEAM,
+            EARTH_CENTRE,
             almanac->step3.timepoint,
             &almanac->step4.beam);
     } else {

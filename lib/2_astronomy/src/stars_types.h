@@ -6,26 +6,33 @@
 
 // The definitions header of astronomy: constants, types and constexpr only, see info/layering.md
 
-constexpr uint8_t STAR_BIT = 128;
-constexpr uint8_t STAR_INVALID = 255;
-constexpr uint8_t SOLAR_INVALID = 255;
+// The body numbers, SOLAR_SUN and the rest, are NaviFication's (decisions/bodies.toml), generated into
+// file_formats_types.h with the count, which bodies the navigator can choose, and each one's centre
+constexpr uint8_t STAR_BIT = FIRST_STAR;
+constexpr uint8_t STAR_INVALID = NO_BODY;
+constexpr uint8_t SOLAR_INVALID = NO_BODY;
 
-constexpr uint8_t SOLAR(const uint8_t n) { return ((n) < 8 ? (n) : SOLAR_INVALID ); }
+constexpr uint8_t SOLAR(const uint8_t n) { return ((n) < SOLAR_BODY_COUNT ? (n) : SOLAR_INVALID ); }
 constexpr uint8_t STAR(const uint8_t n) { return ((n) < STAR_BIT - 1 ? (n) + STAR_BIT : STAR_INVALID); }
 
-
-constexpr uint8_t SOLAR_SUN = SOLAR(0);
-constexpr uint8_t SOLAR_VENUS = SOLAR(1);
-constexpr uint8_t SOLAR_BEAM = SOLAR(2);
-constexpr uint8_t SOLAR_EARTH = SOLAR(3);
-constexpr uint8_t SOLAR_MOON = SOLAR(4);
-constexpr uint8_t SOLAR_MARS = SOLAR(5);
-constexpr uint8_t SOLAR_JUPITER = SOLAR(6);
-constexpr uint8_t SOLAR_SATURN = SOLAR(7);
-
 constexpr bool IS_STAR(const uint8_t id) { return id >= STAR_BIT && id < STAR_INVALID; }
-constexpr bool IS_SOLAR(const uint8_t id) { return id <= SOLAR_SATURN; }
-constexpr bool NEEDS_BEAM(const uint8_t id) { return id == SOLAR_MOON || id == SOLAR_EARTH; }
+constexpr bool IS_SOLAR(const uint8_t id) { return id < SOLAR_BODY_COUNT; }
+
+/*
+ * The Earth and the Moon are in the ephemeris relative to their centre, the Earth-Moon barycentre, the others to the
+ * solar system's barycentre (bodies.toml, center). The almanac reads the Earth's centre's series and adds it to the
+ * Earth's, and to any body that shares that centre: so every centre must be the Earth's, itself on the barycentre
+ */
+constexpr uint8_t EARTH_CENTRE = solar_centre(SOLAR_EARTH);
+constexpr bool NEEDS_CENTRE(const uint8_t id) { return solar_centre(id) != NO_BODY; }
+
+constexpr bool centres_are_the_earths(const uint8_t from = 0) {
+    return from >= SOLAR_BODY_COUNT ||
+           ((solar_centre(from) == NO_BODY || solar_centre(from) == EARTH_CENTRE) && centres_are_the_earths(from + 1));
+}
+
+static_assert(EARTH_CENTRE != NO_BODY && solar_centre(EARTH_CENTRE) == NO_BODY && centres_are_the_earths(),
+              "bodies.toml: the almanac adds one centre, the Earth's, itself on the solar system's barycentre");
 constexpr uint8_t STAR_INDEX(const uint8_t id) { return IS_STAR(id) ? id - STAR_BIT : STAR_INVALID; }
 constexpr uint8_t SOLAR_INDEX(const uint8_t id) { return IS_SOLAR(id) ? id : SOLAR_INVALID; }
 
