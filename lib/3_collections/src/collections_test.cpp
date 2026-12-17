@@ -22,20 +22,40 @@ static bool finds(Collection &collection, const file_string &typed, const uint32
     return false;
 }
 
-// The word of a name at a place in it, the first 0; empty beyond its last
+// Whether c is a digit
+static bool digit(const char c) {
+    return c >= '0' && c <= '9';
+}
+
+/*
+ * The word of a name at a place in it, the first 0; empty beyond its last. Words as NaviMeris indexes them: apart at
+ * a space, and at a hyphen not between digits; a dot not between digits left out, St. is St (collections_osm.py,
+ * index_words)
+ */
 static file_string word_of(const file_string &name, const int place) {
     file_string word = {};
     int at = 0;
+    bool apart = true;
     size_t length = 0;
 
     for (size_t n = 0; n < FILE_STRING_LENGTH && name.buffer[n] != 0; n++) {
-        if (name.buffer[n] == ' ') {
-            at++;
+        const char c = name.buffer[n];
+        const bool numeric = n > 0 && digit(name.buffer[n - 1]) && digit(name.buffer[n + 1]);
+
+        if (c == ' ' || (c == '-' && !numeric)) {
+            at += apart ? 0 : 1;
+            apart = true;
             continue;
         }
 
+        if (c == '.' && !numeric) {
+            continue;
+        }
+
+        apart = false;
+
         if (at == place && length < FILE_STRING_LENGTH) {
-            word.buffer[length++] = name.buffer[n];
+            word.buffer[length++] = c;
         }
     }
 
