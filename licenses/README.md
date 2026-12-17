@@ -60,6 +60,10 @@ mode without it. So what the card's files are made from is listed here as the fi
 source in NaviFication's `sources.toml`; the check requires a row for every source there. Where the data's licence asks
 for attribution, it is given here; where it goes on the device is still to be decided (2026-12-17).
 
+The card carries its own: NaviMeris writes `/sd/navi/licenses/` with the set, `lights.csv` (the lights as CSV, the
+derived database in a form any program reads, as the ODbL asks of one given out), `README.txt` (the attribution, the
+licences, the snapshots it was made from) and `odbl-1.0.txt` (2026-12-18). The device does not read them.
+
 | Key | Data | Version | Licence | Text |
 |---|---|---|---|---|
 | `source:de440` | JPL Planetary and Lunar Ephemerides DE440 (Jet Propulsion Laboratory, Caltech, for NASA): the planets, the Sun and the Moon | DE440 | US Government work, no restriction | - |
