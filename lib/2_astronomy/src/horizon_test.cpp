@@ -105,17 +105,24 @@ static round_trip_t round_trip(self_test_t *test, const char *name, const timepo
 
     const double reading = sextant_reading(position, testAlmanac.step8.angularRadius, limb);
 
-    testObservation = observation_t();
-    step0_set_measurements(&testObservation, body, time, reading, limb, INDEX_COMPENSATION, HEIGHT_OF_EYE);
+    const std::unique_ptr<observation_t> held = test_observation();
 
-    for (int i = 0; i < reduce_sight.length && testObservation.state != observation_t::ERROR; i++) {
-        reduce_sight.bullets[i](&testObservation);
+    if (!held) {
+        check_true(test, "memory for an observation", false);
+        return ROUND_TRIP_FAILED;
+    }
+
+    observation_t &observation = *held;
+    step0_set_measurements(&observation, body, time, reading, limb, INDEX_COMPENSATION, HEIGHT_OF_EYE);
+
+    for (int i = 0; i < reduce_sight.length && observation.state != observation_t::ERROR; i++) {
+        reduce_sight.bullets[i](&observation);
     }
 
     // Twice, as the fix iterates: the first takes the azimuth from the geocentric reduction
-    const bool reduced = testObservation.state == observation_t::COMPLETE &&
-                         reduce_at_location(&testObservation, location) &&
-                         reduce_at_location(&testObservation, location);
+    const bool reduced = observation.state == observation_t::COMPLETE &&
+                         reduce_at_location(&observation, location) &&
+                         reduce_at_location(&observation, location);
 
     if (!reduced) {
         LOG_ERROR("ER1002", "Self test: the made-up sight of %s could not be reduced", name);
@@ -124,9 +131,9 @@ static round_trip_t round_trip(self_test_t *test, const char *name, const timepo
         return ROUND_TRIP_FAILED;
     }
 
-    const double computedZenithAngle = test_separation(location, testObservation.step8.groundLocation);
-    const double intercept = (computedZenithAngle - testObservation.step7.zenithAngle) / RADIANS_PER_NM;
-    const double azimuth = testObservation.step1.almanac.step0.trueAzimuth;
+    const double computedZenithAngle = test_separation(location, observation.step8.groundLocation);
+    const double intercept = (computedZenithAngle - observation.step7.zenithAngle) / RADIANS_PER_NM;
+    const double azimuth = observation.step1.almanac.step0.trueAzimuth;
 
     snprintf(check, sizeof(check), "round trip intercept, %s, altitude %.1f", name,
              position.geometricAltitude * RAD_TO_DEG);

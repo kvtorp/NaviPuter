@@ -73,6 +73,8 @@ public:
 protected:
     void enter() override;
 
+    void released() override;
+
 private:
     uint32_t julianDay = 0;
     bool computed = false;
@@ -408,10 +410,14 @@ public:
 protected:
     void enter() override;
 
+    void released() override;
+
 private:
     uint32_t first = 0;     // The body at the top of the page
     uint32_t count = 0;
     plan_situation_t situation;
+    // Some 3 KB, from the heap while the page is open: made on entering, turned through after
+    std::unique_ptr<planned_body_t[]> skyBodies;
 
     void draw();
 };
@@ -519,12 +525,16 @@ protected:
     // Back to the usual layout, and leaves
     void leaveView() override;
 
+    void released() override;
+
 private:
     const bool executing;
     const bool given;
     plan_situation_t situation;
     char givenHeading[24] = {};
     uint8_t choice = 0;
+    // The bodies above the horizon, by azimuth: some 3 KB, from the heap while the page is open
+    std::unique_ptr<planned_body_t[]> skyBodies;
     uint32_t count = 0;         // The bodies above the horizon
     uint32_t marked = 0;        // Their index in the list, by azimuth
     bool finished = false;

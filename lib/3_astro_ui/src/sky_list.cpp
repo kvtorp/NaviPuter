@@ -4,9 +4,6 @@
 #include <observation_plan.h>
 #include <persistence.h>
 
-// Kept off the stack; made on entering, turned through after
-static planned_body_t skyBodies[SKY_MAX_BODIES];
-
 // Under the time and the heading, a body a line
 static constexpr uint32_t SKY_WINDOW = SCREEN_LINES - 2;
 
@@ -23,11 +20,16 @@ void SkyList::enter() {
         return;
     }
 
+    if (!hold_page_memory(skyBodies, SKY_MAX_BODIES, name)) {
+        screen.message.show(parent, NO_MEMORY_TEXT);
+        return;
+    }
+
     screen.clearScreen();
     screen.println("Placing the bodies...");
     screen.update();
 
-    count = list_bodies_above_horizon(situation, Persistence.getHeightOfEye(), skyBodies, SKY_MAX_BODIES);
+    count = list_bodies_above_horizon(situation, Persistence.getHeightOfEye(), skyBodies.get(), SKY_MAX_BODIES);
     draw();
 }
 
@@ -40,6 +42,10 @@ bool SkyList::notifyCharacter(const char c) {
 }
 
 // The time and the count, the heading, then the bodies
+void SkyList::released() {
+    skyBodies.reset();
+}
+
 void SkyList::draw() {
     screen.clearScreen();
     screen.printf("%02lu:%02lu %lu above horizon\n", (unsigned long) situation.time.hour,

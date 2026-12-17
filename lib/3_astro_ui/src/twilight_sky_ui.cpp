@@ -7,8 +7,8 @@
 #include <stars_calc.h>
 #include <string.h>
 
-// Kept off the stack: the chart of the date
-static twilight_sky_t sky;
+// The chart of the date: some 5 KB, from the heap while the page is open (TwilightSky::released)
+static std::unique_ptr<twilight_sky_t> sky;
 
 /*
  * The sausage, under a line for the date: the sky cut in orange peels, the great circles through the Sun and the
@@ -67,6 +67,11 @@ static void read_planned() {
 
 // The sunset of the device's date: the more useful of the two, watched as it comes, the stars after
 void TwilightSky::enter() {
+    if (!hold_page_memory(sky, name)) {
+        screen.message.show(parent, NO_MEMORY_TEXT);
+        return;
+    }
+
     const timepoint_t now = get_now();
     julianDay = julian_day_number(now.year, now.month, now.day);
     sunrise = false;
@@ -119,7 +124,7 @@ void TwilightSky::compute() {
     uint32_t month = 0;
     uint32_t day = 0;
     calendar_date_of(julianDay, &year, &month, &day);
-    computed = compute_twilight_sky(year, month, day, &sky, draw_placed, nullptr);
+    computed = compute_twilight_sky(year, month, day, sky.get(), draw_placed, nullptr);
 }
 
 /*
@@ -181,7 +186,7 @@ typedef enum { BLOCK, SOUTH_CAP, NORTH_CAP } chart_part_t;
  * it at sunrise. So north is to the right and the sky is never seen mirrored
  */
 static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t *x, int32_t *y) {
-    const Vector3D zenith = peel_end(sky, cap == NORTH_CAP);
+    const Vector3D zenith = peel_end(*sky, cap == NORTH_CAP);
     const double cosine = dot(direction, zenith);
     const double fromZenith = rad2deg(acos(cosine > 1 ? 1 : cosine < -1 ? -1 : cosine));
 
@@ -189,8 +194,8 @@ static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t
         return false;
     }
 
-    const Vector3D east = rising ? sky.sun : sky.antisun;
-    const Vector3D out = rising ? sky.east * -1.0 : sky.east;
+    const Vector3D east = rising ? sky->sun : sky->antisun;
+    const Vector3D out = rising ? sky->east * -1.0 : sky->east;
     const Vector3D up = unit(east - dot(east, zenith) * zenith);
     const Vector3D across = direction - dot(direction, zenith) * zenith;
     const double length = norm(across);
@@ -212,7 +217,7 @@ static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t
 static bool chart_point(const Vector3D &direction, chart_part_t *part, int32_t *x, int32_t *y) {
     double along = 0;
     double above = 0;
-    peel_coordinates(sky, direction, &along, &above);
+    peel_coordinates(*sky, direction, &along, &above);
 
     if (rising ? along <= 0 : along >= 0) {
         *part = BLOCK;
@@ -266,11 +271,11 @@ static void draw_outline() {
         double along = 0;
         double above = 0;
 
-        if (!horizon_zenith(sky, deg2rad(latitude), rising, &zenith)) {
+        if (!horizon_zenith(*sky, deg2rad(latitude), rising, &zenith)) {
             continue;
         }
 
-        peel_coordinates(sky, zenith, &along, &above);
+        peel_coordinates(*sky, zenith, &along, &above);
         const int32_t x = BLOCK_RIGHT - (int32_t) lround(fabs(rad2deg(along)) * SCALE);
         const int32_t length = latitude == 0 ? 6 : 3;
         screen.canvas->drawFastVLine(x, MIDDLE_Y - RADIUS, length, OUTLINE_COLOUR);
@@ -405,16 +410,16 @@ static constexpr double PLANISPHERE_LATITUDES[] = { 0, -60, -40, -20, 0, 20, 40,
 void TwilightSky::openPlanisphere(const uint8_t digit) {
     Vector3D zenith = {};
     const bool end = digit == 1 || digit == 9;
-    const bool found = computed && (end || horizon_zenith(sky, deg2rad(PLANISPHERE_LATITUDES[digit - 1]), sunrise,
+    const bool found = computed && (end || horizon_zenith(*sky, deg2rad(PLANISPHERE_LATITUDES[digit - 1]), sunrise,
                                                           &zenith));
 
     if (!found) {
         return;
     }
 
-    zenith = end ? peel_end(sky, digit == 9) : zenith;
+    zenith = end ? peel_end(*sky, digit == 9) : zenith;
     plan_situation_t situation;
-    horizon_situation(sky, zenith, sunrise, &situation);
+    horizon_situation(*sky, zenith, sunrise, &situation);
     situation.place = PLAN_PLACE_ORIGIN;
     strncpy(situation.placeName.buffer, ORIGIN_WAYPOINT, FILE_STRING_LENGTH);
 
@@ -426,6 +431,10 @@ void TwilightSky::openPlanisphere(const uint8_t digit) {
     LOG_STATUS("Twilight sky: the %s at %ld%s, %02lu:%02lu UTC at longitude 0", sunrise ? "sunrise" : "sunset", degrees,
                side, (unsigned long) situation.time.hour, (unsigned long) situation.time.minute);
     horizonPlanisphere.openGiven(this, situation, heading);
+}
+
+void TwilightSky::released() {
+    sky.reset();
 }
 
 // Back from a sunset's or a sunrise's sky: on to the next if a digit was pressed there, else the chart as it was
@@ -445,14 +454,14 @@ void TwilightSky::resume() {
 static void draw_moon_path() {
     for (uint8_t hour = 0; hour <= TWILIGHT_MOON_HOURS; hour++) {
         if (hour > 0) {
-            draw_between(sky.moon[hour - 1], sky.moon[hour], MOON_COLOUR);
+            draw_between(sky->moon[hour - 1], sky->moon[hour], MOON_COLOUR);
         }
 
         chart_part_t part = BLOCK;
         int32_t x = 0;
         int32_t y = 0;
 
-        if (!chart_point(sky.moon[hour], &part, &x, &y)) {
+        if (!chart_point(sky->moon[hour], &part, &x, &y)) {
             continue;
         }
 
@@ -488,8 +497,8 @@ static void draw_body(const sky_body_place_t &place) {
 }
 
 static void draw_bodies() {
-    for (uint32_t n = 0; n < sky.bodyCount; n++) {
-        draw_body(sky.bodies[n]);
+    for (uint32_t n = 0; n < sky->bodyCount; n++) {
+        draw_body(sky->bodies[n]);
     }
 }
 
@@ -579,7 +588,7 @@ void TwilightSky::draw() {
     trace_asterism_lines(draw_asterism_line, &selected);
     trace_asterism_lines(draw_chosen_line, &selected);
 
-    if (sky.moonFound) {
+    if (sky->moonFound) {
         draw_moon_path();
     }
 

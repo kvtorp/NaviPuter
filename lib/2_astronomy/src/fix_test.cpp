@@ -122,19 +122,25 @@ static bool add_sight(const uint8_t body, const timepoint_t &time, const Vector3
         return false;
     }
 
-    testObservation = observation_t();
-    step0_set_measurements(&testObservation, body, time, position.sextantAltitude, LIMB_CENTER, 0, HEIGHT_OF_EYE);
+    const std::unique_ptr<observation_t> held = test_observation();
 
-    for (int i = 0; i < reduce_sight.length && testObservation.state != observation_t::ERROR; i++) {
-        reduce_sight.bullets[i](&testObservation);
+    if (!held) {
+        return false;
     }
 
-    if (testObservation.state != observation_t::COMPLETE) {
+    observation_t &observation = *held;
+    step0_set_measurements(&observation, body, time, position.sextantAltitude, LIMB_CENTER, 0, HEIGHT_OF_EYE);
+
+    for (int i = 0; i < reduce_sight.length && observation.state != observation_t::ERROR; i++) {
+        reduce_sight.bullets[i](&observation);
+    }
+
+    if (observation.state != observation_t::COMPLETE) {
         LOG_ERROR("ER1004", "Self test: the sight of body %u could not be reduced", (unsigned) body);
         return false;
     }
 
-    const bool added = observationList.addObservation(&testObservation);
+    const bool added = observationList.addObservation(&observation);
 
     if (!added) {
         LOG_ERROR("ER1005", "Self test: the sight of body %u could not be stored", (unsigned) body);
@@ -380,28 +386,41 @@ static bool add_entered_sight(const entered_sight_t &sight) {
         return false;
     }
 
-    testObservation = observation_t();
-    step0_set_measurements(&testObservation, body, test_timepoint(time), sight.altitude * DEG_TO_RAD, LIMB_CENTER, 0,
-                           0);
+    const std::unique_ptr<observation_t> held = test_observation();
 
-    for (int i = 0; i < reduce_sight.length && testObservation.state != observation_t::ERROR; i++) {
-        reduce_sight.bullets[i](&testObservation);
+    if (!held) {
+        return false;
     }
 
-    if (testObservation.state != observation_t::COMPLETE) {
+    observation_t &observation = *held;
+    step0_set_measurements(&observation, body, test_timepoint(time), sight.altitude * DEG_TO_RAD, LIMB_CENTER, 0,
+                           0);
+
+    for (int i = 0; i < reduce_sight.length && observation.state != observation_t::ERROR; i++) {
+        reduce_sight.bullets[i](&observation);
+    }
+
+    if (observation.state != observation_t::COMPLETE) {
         LOG_ERROR("ER1024", "Self test: the sight of %s could not be reduced", sight.body);
         return false;
     }
 
-    return observationList.addObservation(&testObservation);
+    return observationList.addObservation(&observation);
 }
 
 // The botched sight left out, as the navigator does from the observation screens
 static bool exclude_sight(const uint32_t number) {
-    const bool read = observationList.getObservation(number, &testObservation);
-    testObservation.state = observation_t::EXCLUDED;
+    const std::unique_ptr<observation_t> held = test_observation();
 
-    if (!read || !observationList.setObservation(number, &testObservation)) {
+    if (!held) {
+        return false;
+    }
+
+    observation_t &observation = *held;
+    const bool read = observationList.getObservation(number, &observation);
+    observation.state = observation_t::EXCLUDED;
+
+    if (!read || !observationList.setObservation(number, &observation)) {
         LOG_ERROR("ER1025", "Self test: observation %lu could not be excluded", (unsigned long) number);
         return false;
     }
@@ -453,10 +472,18 @@ static void run_entered_set(self_test_t *test, const entered_set_t &set) {
     const bool calculated = calculate_fix(DEFAULT_SHAPE_RATIO_THRESHOLD, set.course, set.speed, &result);
     check_entered_fix(test, set, "with the botched sight", truth, calculated, result);
 
+    const std::unique_ptr<observation_t> held = test_observation();
+
+    if (!check_true(test, "memory for an observation", held != nullptr)) {
+        return;
+    }
+
+    observation_t &observation = *held;
+
     // Caught: the botched sight, and only it, in no averaged intercept
-    const bool botchedRead = observationList.getObservation(set.botched, &testObservation);
+    const bool botchedRead = observationList.getObservation(set.botched, &observation);
     snprintf(name, sizeof(name), "%s: the botched sight, and no other, found suspect", set.name);
-    check_true(test, name, botchedRead && testObservation.state == observation_t::SUSPECT &&
+    check_true(test, name, botchedRead && observation.state == observation_t::SUSPECT &&
                            result.suspectCount == 1 && result.inaccurateCount == 0);
 
     snprintf(name, sizeof(name), "%s: the botched sight excluded", set.name);
@@ -515,15 +542,21 @@ static bool add_watch_sight(const char *name, const uint8_t minute, const watch_
         return false;
     }
 
-    testObservation = observation_t();
-    step0_set_measurements(&testObservation, body, test_timepoint(entered), position.sextantAltitude + error * DEG_TO_RAD,
-                           LIMB_CENTER, 0, HEIGHT_OF_EYE);
+    const std::unique_ptr<observation_t> held = test_observation();
 
-    for (int i = 0; i < reduce_sight.length && testObservation.state != observation_t::ERROR; i++) {
-        reduce_sight.bullets[i](&testObservation);
+    if (!held) {
+        return false;
     }
 
-    return testObservation.state == observation_t::COMPLETE && observationList.addObservation(&testObservation);
+    observation_t &observation = *held;
+    step0_set_measurements(&observation, body, test_timepoint(entered), position.sextantAltitude + error * DEG_TO_RAD,
+                           LIMB_CENTER, 0, HEIGHT_OF_EYE);
+
+    for (int i = 0; i < reduce_sight.length && observation.state != observation_t::ERROR; i++) {
+        reduce_sight.bullets[i](&observation);
+    }
+
+    return observation.state == observation_t::COMPLETE && observationList.addObservation(&observation);
 }
 
 static void test_watch(self_test_t *test) {

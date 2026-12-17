@@ -7,8 +7,7 @@
 #include <persistence.h>
 #include <math.h>
 
-// Kept off the stack: the bodies above the horizon, by azimuth, and which bodies are in the plan
-static planned_body_t skyBodies[SKY_MAX_BODIES];
+// Kept off the stack: which bodies are in the plan
 static bool planned[256] = {};
 
 // Executing: the plan's entries in its order, a body twice where it is planned twice, and what became of each
@@ -329,10 +328,10 @@ static void draw_name(const char *name, const uint16_t colour) {
 }
 
 // The place of a body in the list above the horizon; count if it is not there
-static uint32_t sky_index_of(const uint8_t body, const uint32_t count) {
+static uint32_t sky_index_of(const planned_body_t *bodies, const uint8_t body, const uint32_t count) {
     uint32_t n = 0;
 
-    while (n < count && skyBodies[n].body != body) {
+    while (n < count && bodies[n].body != body) {
         n++;
     }
 
@@ -372,7 +371,7 @@ void SkyPlanisphere::readPlanned() {
 // The planned bodies below the horizon skipped; the mark on the first waiting, or done
 void SkyPlanisphere::startExecuting() {
     for (uint32_t n = 0; n < entryCount; n++) {
-        if (sky_index_of(entryBody[n], count) == count) {
+        if (sky_index_of(skyBodies.get(), entryBody[n], count) == count) {
             entryState[n] = ENTRY_SKIPPED;
             LOG_STATUS("Planisphere: %s below the horizon, skipped", starNames.getName(entryBody[n]).buffer);
         }
@@ -395,7 +394,7 @@ bool SkyPlanisphere::markNextPlanned(const int32_t step, const bool waiting) {
     for (uint32_t i = 1; i <= entryCount; i++) {
         const uint32_t e = (uint32_t) (((int32_t) markedEntry + step * (int32_t) i) % (int32_t) entryCount +
                                        (int32_t) entryCount) % entryCount;
-        const bool inSky = sky_index_of(entryBody[e], count) < count;
+        const bool inSky = sky_index_of(skyBodies.get(), entryBody[e], count) < count;
 
         if (inSky && (!waiting || entryState[e] == ENTRY_WAITING)) {
             markedEntry = e;
@@ -566,6 +565,11 @@ void SkyPlanisphere::enter() {
         LOG_ERROR("ER0548", "Planisphere: no room for the name of the marked body");
     }
 
+    if (!hold_page_memory(skyBodies, SKY_MAX_BODIES, name)) {
+        screen.message.show(parent, NO_MEMORY_TEXT);
+        return;
+    }
+
     screen.clearFullScreen();
     zoomed = false;
     frame_whole(screen.canvas->width(), screen.canvas->height());
@@ -575,8 +579,8 @@ void SkyPlanisphere::enter() {
     printHeading(false, 0);
     screen.updateFullScreen();
 
-    count = list_bodies_above_horizon(situation, Persistence.getHeightOfEye(), skyBodies, SKY_MAX_BODIES, draw_placed,
-                                      nullptr);
+    count = list_bodies_above_horizon(situation, Persistence.getHeightOfEye(), skyBodies.get(), SKY_MAX_BODIES,
+                                      draw_placed, nullptr);
 
     if (executing) {
         startExecuting();
@@ -588,7 +592,7 @@ void SkyPlanisphere::enter() {
 
 void SkyPlanisphere::draw() {
     // Executing, the marked entry's body; it is above the horizon, or it would not be marked
-    const uint32_t shown = executing ? sky_index_of(entryBody[markedEntry], count) : marked;
+    const uint32_t shown = executing ? sky_index_of(skyBodies.get(), entryBody[markedEntry], count) : marked;
     const bool sliced = zoomed && shown < count;
     const uint8_t slice = sliced ? slice_of(skyBodies[shown]) : 0;
 
@@ -694,13 +698,13 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
         return false;
     }
 
-    const uint32_t from = executing ? sky_index_of(entryBody[markedEntry], count) : marked;
+    const uint32_t from = executing ? sky_index_of(skyBodies.get(), entryBody[markedEntry], count) : marked;
 
     if ((across == 0 && down == 0) || from >= count) {
         return false;
     }
 
-    const uint32_t next = body_towards(skyBodies, count, from, across, down, executing);
+    const uint32_t next = body_towards(skyBodies.get(), count, from, across, down, executing);
 
     if (next == count) {
         return false;
@@ -719,7 +723,7 @@ bool SkyPlanisphere::notifyCharacter(const char c) {
 // The next planned body above the horizon in the plan's order, back or on, stopping at the plan's ends
 void SkyPlanisphere::markInPlanOrder(const int32_t step) {
     for (int32_t e = (int32_t) markedEntry + step; e >= 0 && e < (int32_t) entryCount; e += step) {
-        if (sky_index_of(entryBody[e], count) < count) {
+        if (sky_index_of(skyBodies.get(), entryBody[e], count) < count) {
             markedEntry = (uint32_t) e;
             draw();
             return;
@@ -750,7 +754,7 @@ void SkyPlanisphere::notifyEnter() {
     }
 
     if (executing) {
-        const planned_body_t &body = skyBodies[sky_index_of(entryBody[markedEntry], count)];
+        const planned_body_t &body = skyBodies[sky_index_of(skyBodies.get(), entryBody[markedEntry], count)];
         sight.body = body;
         snprintf(sight.step, sizeof(sight.step), "%lu/%lu Alt %.0f Az %.0f\n", (unsigned long) markedEntry + 1,
                  (unsigned long) entryCount, rad2deg(body.altitude), whole_azimuth(body.azimuth));
@@ -830,6 +834,10 @@ void SkyPlanisphere::toggleBodiesOnly(const uint8_t body) {
     }
 
     togglePlanned(body);
+}
+
+void SkyPlanisphere::released() {
+    skyBodies.reset();
 }
 
 void SkyPlanisphere::leaveView() {

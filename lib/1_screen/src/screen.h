@@ -9,6 +9,8 @@
 #include <M5GFX.h>
 #include <basic_types.h>
 #include <logging.h>
+#include <memory>
+#include <new>
 
 /*
  * A page is opened with open(returnTo): it takes the keys, with an empty prompt, and starts afresh in enter(). When it
@@ -17,6 +19,34 @@
  *
  * Pages are allocated once, and reused every time they are opened.
  */
+
+// The message of a page that finds no memory for what it shows
+constexpr const char *NO_MEMORY_TEXT = "NOT enough memory";
+
+// Whether held: if not, logged with the bytes asked for
+bool page_memory_held(bool held, const char *page, size_t bytes);
+
+/*
+ * A page's buffer from the heap, for what is too large to keep for good: taken on the first use while the page is open,
+ * and given back by the page's released(), so that only the pages open hold theirs (2026-12-17). False, logged,
+ * when the heap has no room
+ */
+template<typename T> bool hold_page_memory(std::unique_ptr<T> &held, const char *page) {
+    if (!held) {
+        held.reset(new (std::nothrow) T());
+    }
+
+    return page_memory_held(held != nullptr, page, sizeof(T));
+}
+
+// The same, for count of them
+template<typename T> bool hold_page_memory(std::unique_ptr<T[]> &held, const size_t count, const char *page) {
+    if (!held) {
+        held.reset(new (std::nothrow) T[count]);
+    }
+
+    return page_memory_held(held != nullptr, page, count * sizeof(T));
+}
 
 class Page {
 public:
@@ -54,6 +84,16 @@ protected:
 
     // Shows the page from the start
     virtual void enter() = 0;
+
+    /*
+     * No longer open: it has left, or another page has opened in its place, as a message shown to its parent does.
+     * Gives back what the page holds only while open, such as a buffer from the heap; a page opened from this one
+     * keeps it open. Unless overridden, nothing
+     */
+    virtual void released() { }
+
+    // Whether page stays open while shown has the keys: it is shown, or a page shown was opened from
+    static bool openUnder(const Page *page, const Page *shown);
 
     // Back to the page this one was opened from, which resumes
     void leave();
@@ -273,6 +313,9 @@ public:
     void update();
 
     void setListener(Page *page);
+
+    // The page that has the keys
+    Page *current() const { return listener; }
 
     // Where Opt goes, from anywhere
     void setRoot(Page *page);

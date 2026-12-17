@@ -19,9 +19,6 @@ static constexpr uint32_t ROUTE_LIST_WINDOW = 6;
 // The points on a page of positions, two lines each, under its title line
 static constexpr uint32_t POSITIONS_PER_PAGE = 3;
 
-// The route followed, for the current leg
-static shown_route_t followed = {};
-
 // The mark moved by the arrows, and - and = a page; the window follows it. Whether the key was one of them
 static bool move_mark(const char c, uint32_t *marked, uint32_t *first, const uint32_t window, const uint32_t count) {
     const int32_t step = arrow_step(c) + page_step(c) * (int32_t) window;
@@ -188,11 +185,15 @@ void RouteView::enter() {
 }
 
 uint32_t RouteView::legCount() const {
-    return shown.count < 2 ? 0 : shown.count - 1;
+    return shown == nullptr || shown->count < 2 ? 0 : shown->count - 1;
 }
 
 bool RouteView::load() {
-    const bool loaded = load_route(routeSlot, &shown);
+    if (!hold_page_memory(shown, name)) {
+        return false;
+    }
+
+    const bool loaded = load_route(routeSlot, shown.get());
 
     marked = marked > legCount() ? legCount() : marked;
     first = marked > 0 && marked - 1 < first ? marked - 1 : first;
@@ -244,21 +245,21 @@ void RouteView::drawRows() {
     for (uint32_t n = 0; n < legCount(); n++) {
         double course = 0;
         double distance = 0;
-        total += leg_rhumb(shown, n, &course, &distance) ? distance : 0;
+        total += leg_rhumb(*shown, n, &course, &distance) ? distance : 0;
     }
 
-    screen.printf("%sR%lu %.12s %.1f nm\n", marked == 0 ? "▶" : " ", (unsigned long) shown.route.number,
-                  shown.route.name.buffer, total);
+    screen.printf("%sR%lu %.12s %.1f nm\n", marked == 0 ? "▶" : " ", (unsigned long) shown->route.number,
+                  shown->route.name.buffer, total);
 
     if (legCount() == 0) {
         char name[24];
 
-        for (uint32_t n = 0; n < shown.count; n++) {
-            point_name(name, sizeof(name), shown.points[n]);
+        for (uint32_t n = 0; n < shown->count; n++) {
+            point_name(name, sizeof(name), shown->points[n]);
             screen.printf(" %.20s\n", name);
         }
 
-        screen.println(shown.count == 0 ? "No points yet" : "One point, no leg yet");
+        screen.println(shown->count == 0 ? "No points yet" : "One point, no leg yet");
         screen.print("Enter: add points");
         return;
     }
@@ -266,14 +267,14 @@ void RouteView::drawRows() {
     for (uint32_t n = first; n < first + LEG_WINDOW && n < legCount(); n++) {
         char from[24];
         char to[24];
-        point_name(from, sizeof(from), shown.points[n]);
-        point_name(to, sizeof(to), shown.points[n + 1]);
+        point_name(from, sizeof(from), shown->points[n]);
+        point_name(to, sizeof(to), shown->points[n + 1]);
         screen.printf("%s%.10s - %.10s\n", marked == n + 1 ? "▶" : " ", from, to);
 
         double course = 0;
         double distance = 0;
-        const bool ends = leg_rhumb(shown, n, &course, &distance);
-        const bool current = shown.route.active && shown.route.heading == shown.points[n + 1].slot;
+        const bool ends = leg_rhumb(*shown, n, &course, &distance);
+        const bool current = shown->route.active && shown->route.heading == shown->points[n + 1].slot;
         char bearing[24];
         format_bearing(bearing, sizeof(bearing), course);
 
@@ -346,15 +347,15 @@ void RouteView::choose(const uint32_t after) {
 void RouteView::askRemove(const uint32_t point) {
     char name[24] = "the point";
 
-    for (uint32_t n = 0; n < shown.count; n++) {
-        if (shown.points[n].slot == point) {
-            point_name(name, sizeof(name), shown.points[n]);
+    for (uint32_t n = 0; n < shown->count; n++) {
+        if (shown->points[n].slot == point) {
+            point_name(name, sizeof(name), shown->points[n]);
         }
     }
 
     removing = point;
     state = REMOVING;
-    snprintf(questionText, sizeof(questionText), "Remove from %.12s\n%.20s?", shown.route.name.buffer, name);
+    snprintf(questionText, sizeof(questionText), "Remove from %.12s\n%.20s?", shown->route.name.buffer, name);
     question.question = questionText;
     question.keepLabel = "Keep";
     question.goLabel = "Remove";
@@ -363,7 +364,7 @@ void RouteView::askRemove(const uint32_t point) {
 
 // A digit of the route's actions; any other key nothing
 void RouteView::routeAction(const char c) {
-    const uint32_t last = shown.count == 0 ? ROUTE_NONE : shown.points[shown.count - 1].slot;
+    const uint32_t last = shown->count == 0 ? ROUTE_NONE : shown->points[shown->count - 1].slot;
 
     switch (c) {
         case '1':
@@ -380,21 +381,21 @@ void RouteView::routeAction(const char c) {
             return;
         case '5':
             state = ROWS;
-            positions.show(this, &shown);
+            positions.show(this, shown.get());
             return;
         case '6':
-            if (shown.count == 0) {
+            if (shown->count == 0) {
                 state = ROWS;
                 screen.message.show(this, "No point to remove");
                 return;
             }
 
-            askRemove(shown.points[0].slot);
+            askRemove(shown->points[0].slot);
             return;
         case '7':
             state = DELETING;
             snprintf(questionText, sizeof(questionText), "Delete route\n%.16s,\n%lu points?\nIts own waypoints go",
-                     shown.route.name.buffer, (unsigned long) shown.count);
+                     shown->route.name.buffer, (unsigned long) shown->count);
             question.question = questionText;
             question.keepLabel = "Keep";
             question.goLabel = "Delete";
@@ -412,14 +413,14 @@ void RouteView::legAction(const char c) {
     switch (c) {
         case '1':
             state = ROWS;
-            legView.show(this, &shown, from);
+            legView.show(this, shown.get(), from);
             return;
         case '2':
-            choose(shown.points[from].slot);
+            choose(shown->points[from].slot);
             return;
         case '3':
         case '4':
-            addPlace(c == '3', shown.points[from].slot);
+            addPlace(c == '3', shown->points[from].slot);
             return;
         case '5':
             split(from);
@@ -428,7 +429,7 @@ void RouteView::legAction(const char c) {
             follow(from);
             return;
         case '7':
-            askRemove(shown.points[marked].slot);
+            askRemove(shown->points[marked].slot);
             return;
         default:
             return;
@@ -456,7 +457,7 @@ void RouteView::split(const uint32_t from) {
     uint32_t parts = 0;
     state = ROWS;
 
-    const bool done = routeBook.splitLeg(shown.points[from].slot, &parts);
+    const bool done = routeBook.splitLeg(shown->points[from].slot, &parts);
 
     if (!done) {
         screen.message.show(this, parts > 1 ? "Split part way:\nsee the legs" : "NOT split");
@@ -478,14 +479,14 @@ void RouteView::follow(const uint32_t from) {
     char text[MESSAGE_LENGTH];
     state = ROWS;
 
-    const route_leg_t leg = routeBook.follow(routeSlot, shown.points[from].slot);
+    const route_leg_t leg = routeBook.follow(routeSlot, shown->points[from].slot);
 
     if (!leg.started) {
         screen.message.show(this, leg.waypointMissing ? "A waypoint of the\nleg is not there" : "NOT followed");
         return;
     }
 
-    snprintf(text, sizeof(text), "Following %.12s\nOrigin %.16s\nDestination\n%.16s%s", shown.route.name.buffer,
+    snprintf(text, sizeof(text), "Following %.12s\nOrigin %.16s\nDestination\n%.16s%s", shown->route.name.buffer,
              leg.from.name.buffer, leg.to.name.buffer, leg.saved ? "" : "\nNOT saved");
     screen.message.show(this, text);
 }
@@ -523,6 +524,10 @@ void RouteView::resume() {
     draw();
 }
 
+
+void RouteView::released() {
+    shown.reset();
+}
 
 // ************** The list
 
@@ -618,6 +623,15 @@ void NewRoute::resume() {
 // ************** The current leg
 
 void CurrentLeg::enter() {
+    // The route followed: some 5 KB, from the heap while the leg is drawn
+    std::unique_ptr<shown_route_t> held;
+
+    if (!hold_page_memory(held, name)) {
+        screen.message.show(parent, NO_MEMORY_TEXT);
+        return;
+    }
+
+    shown_route_t &followed = *held;
     route_t active;
     const bool following = routeBook.activeRoute(&active) && load_route(active.slot, &followed);
     uint32_t to = 0;

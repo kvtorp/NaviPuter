@@ -9,6 +9,7 @@
 
 #include <stars_types.h>
 #include <stddef.h>
+#include <memory>
 
 struct self_test_t;
 
@@ -108,9 +109,12 @@ double test_separation(const Vector3D &a, const Vector3D &b);
 // The body's name and the time, to name a check
 void test_describe(char *text, size_t size, uint8_t body, const reference_time_t &time);
 
-// One almanac and one observation for all the tests, used in turn: they are large, and kept off the stack
+// One almanac for all the tests, used in turn: it is large, and kept off the stack
 extern almanac_t testAlmanac;
-extern observation_t testObservation;
+
+// An observation for a test, on the heap while the test holds it: some 1.3 KB, kept off the stack and out of the static
+// RAM, whose margin the indexes built in memory need (ram_files.h). Empty, and logged, when the heap has no room
+std::unique_ptr<observation_t> test_observation();
 
 // The stars of the catalogue, in order: star n is body STAR(n)
 extern const char *const REFERENCE_STAR_NAMES[];

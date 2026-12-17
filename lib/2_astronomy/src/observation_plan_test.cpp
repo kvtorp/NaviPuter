@@ -9,6 +9,8 @@
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <memory>
+#include <new>
 
 /*
  * The observation plan in the self test's working files: made for a time and place, its bodies placed there and then
@@ -116,14 +118,19 @@ static void wrap_test_plan(self_test_t *test) {
                observationPlan.clear() && !observationPlan.begin());
 }
 
-// Kept off the stack
-static planned_body_t skyBodies[SKY_MAX_BODIES];
-
 /*
  * The bodies above the horizon off Mauritius: some, each at 0 or more, in azimuth order; Canopus among them where
  * Skyfield has it, Polaris, far below, not
  */
 static void test_sky(self_test_t *test) {
+    // From the heap while the test runs, some 3 KB: kept off the stack, and out of the static RAM (ram_files.h)
+    std::unique_ptr<planned_body_t[]> held(new (std::nothrow) planned_body_t[SKY_MAX_BODIES]);
+
+    if (!check_true(test, "sky: memory for the test", held != nullptr)) {
+        return;
+    }
+
+    planned_body_t *skyBodies = held.get();
     const uint8_t canopus = star_named("Canopus");
     const uint8_t polaris = star_named("Polaris");
     const uint32_t count = list_bodies_above_horizon(off_mauritius(), 0, skyBodies, SKY_MAX_BODIES);

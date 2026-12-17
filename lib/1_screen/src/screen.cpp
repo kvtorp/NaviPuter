@@ -49,7 +49,31 @@ KeyboardInput keys;
 
 // ************** Page
 
+bool page_memory_held(const bool held, const char *page, const size_t bytes) {
+    if (!held) {
+        LOG_ERROR("ER0611", "No memory for the page %s, %u bytes", page, (unsigned) bytes);
+    }
+
+    return held;
+}
+
+// The most pages open at once, one opened from the next: a guard against a loop of parents, which the root makes
+static constexpr int MOST_OPEN = 32;
+
 void Page::open(Page *returnTo) {
+    // The pages open until now that this one does not keep open are released, before their parents change
+    Page *was = keys.current();
+
+    for (int n = 0; was != nullptr && n < MOST_OPEN; n++) {
+        Page *const above = was->parent == was ? nullptr : was->parent;
+
+        if (was != this && !openUnder(was, returnTo)) {
+            was->released();
+        }
+
+        was = above;
+    }
+
     parent = returnTo;
     keys.setListener(this);
     keys.clearPrompt();
@@ -57,11 +81,24 @@ void Page::open(Page *returnTo) {
     enter();
 }
 
+bool Page::openUnder(const Page *page, const Page *shown) {
+    for (int n = 0; shown != nullptr && n < MOST_OPEN; n++) {
+        if (shown == page) {
+            return true;
+        }
+
+        shown = shown->parent == shown ? nullptr : shown->parent;
+    }
+
+    return false;
+}
+
 void Page::resume() {
     enter();
 }
 
 void Page::leave() {
+    released();
     keys.setListener(parent);
     keys.clearPrompt();
 

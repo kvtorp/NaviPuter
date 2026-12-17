@@ -91,9 +91,11 @@ public:
 protected:
     void enter() override;
 
+    void released() override;
+
 private:
     uint32_t routeSlot = 0;
-    shown_route_t shown = {};
+    std::unique_ptr<shown_route_t> shown;   // Some 5 KB, from the heap while the page is open
     uint32_t marked = 0;    // 0 the route, n the leg from point n - 1
     uint32_t first = 0;     // The first leg in the window, from 0
 

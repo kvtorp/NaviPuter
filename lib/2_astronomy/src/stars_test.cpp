@@ -12,7 +12,11 @@
 #include <vector.h>
 #include <Arduino.h>
 #include <logging.h>
+#include <new>
 #include <ram_files.h>
+#include <esp_heap_caps.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 // ************** Shared by the astronomy tests
 
@@ -63,7 +67,16 @@ void test_describe(char *text, const size_t size, const uint8_t body, const refe
 static constexpr double ALMANAC_TOLERANCE = 0.1;
 
 almanac_t testAlmanac;
-observation_t testObservation;
+
+std::unique_ptr<observation_t> test_observation() {
+    std::unique_ptr<observation_t> held(new (std::nothrow) observation_t());
+
+    if (!held) {
+        LOG_ERROR("ER1027", "Self test: no memory for an observation, %u bytes", (unsigned) sizeof(observation_t));
+    }
+
+    return held;
+}
 
 /*
  * Julian day numbers and dates, both ways: the span of the flash's planets is chosen in years and kept in day
@@ -324,6 +337,9 @@ static bool copy_file(const char *from, const char *to, size_t length);
 // Where the index built in memory is kept aside, to compare with the one built in place
 static const char *TEST_BODY_INDEX_ASIDE = "/sd/navi/test/body-in-memory.idx";
 
+// What the heap must hold beyond the body index built in memory, before the self test warns
+static constexpr double HEAP_MARGIN_KB = 8;
+
 static void wrap_test_body_index_rebuild(self_test_t *test) {
     // Missing: built from nothing
     unlink(TEST_BODY_INDEX);
@@ -351,6 +367,22 @@ static void wrap_test_body_index_rebuild(self_test_t *test) {
     check_true(test, "built in place: the same bytes as built in memory",
                aside && files_same(TEST_BODY_INDEX, TEST_BODY_INDEX_ASIDE));
     unlink(TEST_BODY_INDEX_ASIDE);
+
+    // The margin: the heap holds the index built in memory, in blocks of 4 KB, with room to spare. Without it the
+    // index is built in place, in the flash in minutes; a 5 KB static once ate all but a few hundred bytes (2026-12-17)
+    const int fd = open(TEST_BODY_INDEX, O_RDONLY);
+    const off_t length = fd >= 0 ? lseek(fd, 0, SEEK_END) : -1;
+    const bool sized = length >= 0;
+    const double neededKb = 4.0 * (double) ((length + 4095) / 4096);
+
+    if (fd >= 0) {
+        close(fd);
+    }
+
+    const double freeKb = heap_caps_get_free_size(MALLOC_CAP_8BIT) / 1024.0;
+    test_note(test, "the heap %.1f KB free, the body index takes %.0f KB in memory", freeKb, neededKb);
+    check_at_least(test, "the heap: room for the body index in memory, and 8 KB to spare",
+                   sized ? freeKb - neededKb : NAN, HEAP_MARGIN_KB, " KB");
 
     // In the flash, where built in place it took 218 s (LittleFS rewrites the rest of a file for every change in its
     // middle): built in memory, written out in a row
