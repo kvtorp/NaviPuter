@@ -66,6 +66,7 @@ for attribution, it is given here; where it goes on the device is still to be de
 | `source:jup365` | JPL satellite ephemeris jup365: the moons of Jupiter, for their eclipses | jup365 | US Government work, no restriction | - |
 | `source:hipparcos` | The Hipparcos Catalogue (ESA, SP-1200, 1997), through the CDS, Strasbourg: the stars | I/239 | free for scientific and other use, with acknowledgement (below) | - |
 | `source:osm_lights` | OpenStreetMap, © OpenStreetMap contributors, through QLever (University of Freiburg): the lights of the world, `lights.bin` and `lights.idx`, derived databases offered under the same licence | the map of the day of the build | ODbL 1.0 | [odbl-1.0.txt](odbl-1.0.txt) |
+| `source:wikidata_lights` | Wikidata (Wikimedia Foundation): the lights of the lighthouses the map shows no light for, in `lights.bin` | the day of the build | CC0 1.0, no attribution required | - |
 
 ## Installed, not in the firmware
 
