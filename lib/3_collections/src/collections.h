@@ -18,7 +18,12 @@ typedef BackgroundWaypointsRecordLayout CollectionRecord;
 typedef BackgroundIndexHeaderLayout CollectionIndexHeader;
 typedef BackgroundIndexRecordLayout CollectionIndexRecord;
 
-// The index of a collection's names, read through its copies: looked up and autocompleted, never written
+/*
+ * The index of a collection's names, read through its copies: looked up and autocompleted, never written, and never
+ * rebuilt here (info/lights.md, the user 2026-12-17): NaviMeris keys the names by NaviFication's word lists, which the
+ * device does not have. A damaged copy is repaired from the others (Collection::repairIndex); initialise() and
+ * rebuild() of an Index are not used for it
+ */
 class CollectionIndex : public Index {
 public:
     explicit CollectionIndex(const char *name);
