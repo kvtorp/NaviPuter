@@ -59,12 +59,13 @@ public:
      * after the route and its place there, "Med-3"
      */
     bool addPosition(uint32_t routeSlot, uint32_t after, const position_coords &position,
-                     waypoint_provenance_t provenance, route_point_t *point);
+                     waypoint_provenance_t provenance, route_point_t *point,
+                     const waypoint_description_t &description = {});
 
     /*
      * The origin or the destination into a route after a point, as a copy: a waypoint that lives only for routes, at
-     * its position, named after the route and its place there, "Med-3". ORIGIN and DESTINATION change as the navigator
-     * goes; a route cannot name them. False also if the place is not set
+     * its position, with its description, such as a light's, named after the route and its place there, "Med-3".
+     * ORIGIN and DESTINATION change as the navigator goes; a route cannot name them. False also if the place is not set
      */
     bool addPlace(uint32_t routeSlot, uint32_t after, bool origin, route_point_t *point);
 

@@ -34,7 +34,8 @@ public:
 
     // name: the file's name in every copy. recordCount: how many records a header says its file holds
     DataFile(const char *name, const uint8_t fileType, const size_t recordSize, const record_count_t recordCount)
-        : name(name), fileType(fileType), recordSize(recordSize), recordCount(recordCount) { }
+        : name(name), fileType(fileType), recordSize(recordSize), recordCount(recordCount),
+          copies(data_file_copies(fileType)) { }
 
     /*
      * Reads a record from the first copy holding it sound, the open copy first. locate gives the record's index in a
@@ -48,7 +49,7 @@ public:
         bool covered = false;
         const int first = openCopy;
 
-        for (int attempt = -1; attempt < DATA_COPIES; attempt++) {
+        for (int attempt = -1; attempt < copies; attempt++) {
             // The open copy first, then the copies in order
             const int copy = attempt < 0 ? first : attempt;
 
@@ -109,7 +110,7 @@ public:
             return true;
         }
 
-        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        for (uint8_t copy = 0; copy < copies; copy++) {
             const bool opened = open(copy);
 
             if (opened) {
@@ -132,7 +133,7 @@ public:
         close();
 
         // In flash-only mode the card's copies are not there to try: passed over, not reported, not marked
-        if (copy >= DATA_COPIES || (refused & (1u << copy)) != 0 || !data_copy_reachable(copy)) {
+        if (copy >= copies || (refused & (1u << copy)) != 0 || !data_copy_reachable(copy)) {
             return false;
         }
 
@@ -206,7 +207,7 @@ public:
         forgetIfCopiesChanged();
         close();
 
-        const bool pathMade = copy < DATA_COPIES && data_copy_reachable(copy) &&
+        const bool pathMade = copy < copies && data_copy_reachable(copy) &&
                               data_copy_path(copy, name, path, sizeof(path));
         if (!pathMade) {
             return false;
@@ -308,7 +309,7 @@ public:
 
         bool written = true;
 
-        for (uint8_t other = 0; other < DATA_COPIES && written; other++) {
+        for (uint8_t other = 0; other < copies && written; other++) {
             written = !same_data_set(copy, other) || writeHeaderAlone(other, span);
         }
 
@@ -325,7 +326,7 @@ public:
 
         bool rebuilt = repairHeaderCopies(copy);
 
-        for (uint8_t other = 0; other < DATA_COPIES; other++) {
+        for (uint8_t other = 0; other < copies; other++) {
             if (!same_data_set(copy, other)) {
                 continue;
             }
@@ -353,7 +354,7 @@ public:
     uint32_t allFirstReadsFailed() const {
         uint32_t total = 0;
 
-        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        for (uint8_t copy = 0; copy < copies; copy++) {
             total += copy_health(fileType, copy).firstReadsFailed;
         }
 
@@ -363,7 +364,7 @@ public:
     uint32_t allReadsAgainFailed() const {
         uint32_t total = 0;
 
-        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+        for (uint8_t copy = 0; copy < copies; copy++) {
             total += copy_health(fileType, copy).readsAgainFailed;
         }
 
@@ -381,6 +382,7 @@ private:
     const uint8_t fileType;
     const size_t recordSize;
     const record_count_t recordCount;
+    const uint8_t copies;           // The copies there are of it: the card's alone for background information
 
     int fileDescriptor = -1;
     int openCopy = -1;
@@ -532,7 +534,7 @@ private:
             return true;
         }
 
-        for (uint8_t other = 0; other < DATA_COPIES; other++) {
+        for (uint8_t other = 0; other < copies; other++) {
             const bool siblingFound = other != copy && same_data_set(copy, other) && data_copy_reachable(other) &&
                                       data_copy_path(other, name, path, sizeof(path)) && targetAt(path);
             if (siblingFound) {
@@ -663,7 +665,7 @@ private:
     // source's
     template<typename R, typename T>
     bool fetch(const uint8_t copy, const uint32_t index, R &record, const T translate) {
-        for (uint8_t source = 0; source < DATA_COPIES; source++) {
+        for (uint8_t source = 0; source < copies; source++) {
             const bool opened = source != copy && !copy_health(fileType, source).outOfOrder && open(source);
             if (!opened) {
                 continue;
@@ -752,7 +754,7 @@ private:
         char copyPath[DATA_PATH_LENGTH];
         bool found = false;
 
-        for (uint8_t source = 0; source < DATA_COPIES && !found; source++) {
+        for (uint8_t source = 0; source < copies && !found; source++) {
             found = same_data_set(copy, source) && data_copy_reachable(source) &&
                     data_copy_path(source, name, copyPath, sizeof(copyPath)) && targetAt(copyPath);
         }

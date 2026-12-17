@@ -29,11 +29,18 @@ public:
     // The last fix, the same way: CALCULATED where it did not converge
     position_p fix();
 
-    // The origin or destination set: CALCULATED kept as a calculated waypoint, PROVIDED with source, where it came from
+    /*
+     * The origin or destination set: CALCULATED kept as a calculated waypoint, PROVIDED with source, where it came from.
+     * They are registers for chart work: what they are set from fills them, its description too, such as a light's
+     * character; their names and numbers stay theirs (info/lights.md)
+     */
     bool setOrigin(const position_coords &position, provenance_option provenance,
-                   waypoint_provenance_t source = WAYPOINT_TYPED);
+                   waypoint_provenance_t source = WAYPOINT_TYPED, const waypoint_description_t &description = {});
     bool setDestination(const position_coords &position, provenance_option provenance,
-                        waypoint_provenance_t source = WAYPOINT_TYPED);
+                        waypoint_provenance_t source = WAYPOINT_TYPED, const waypoint_description_t &description = {});
+
+    // The description the origin or destination holds; empty where there is none
+    waypoint_description_t description(bool origin);
 
     // The waypoint deleted: none set
     bool clearOrigin();
@@ -51,7 +58,7 @@ private:
 
     position_p place(const char *name);
     bool setPlace(const char *name, const position_coords &position, provenance_option provenance,
-                  waypoint_provenance_t source);
+                  waypoint_provenance_t source, const waypoint_description_t &description = {});
 };
 
 // The navigator's places, in the main waypoint file

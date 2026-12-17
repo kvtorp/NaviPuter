@@ -1,4 +1,5 @@
 #include "waypoints.h"
+#include "location_hash.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -17,7 +18,9 @@ void waypoint_into_record(const waypoint_t &waypoint, WaypointRecord &record) {
     record.placeAt(waypoint.slot);
     record.setNumber(waypoint.number);
     record.setName(waypoint.name);
-    record.setLocationHash(waypoint.locationHash);
+    record.setDescription(waypoint.description);
+    // From the location, whatever the waypoint holds: a position changed changes its hash
+    record.setLocationHash(location_hash(waypoint.position.location));
     record.setLatitude(waypoint.position.latitude);
     record.setLongitude(waypoint.position.longitude);
     record.setLocation(0, waypoint.position.location.x);
@@ -40,6 +43,7 @@ void waypoint_from_record(const WaypointRecord &record, waypoint_t *waypoint) {
     waypoint->slot = record.getSlot();
     waypoint->number = record.getNumber();
     waypoint->name = record.getName();
+    waypoint->description = record.getDescription();
     waypoint->locationHash = record.getLocationHash();
     waypoint->position.latitude = record.getLatitude();
     waypoint->position.longitude = record.getLongitude();

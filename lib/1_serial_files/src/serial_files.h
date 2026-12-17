@@ -26,7 +26,4 @@
  */
 void serial_file_command();
 
-// The USB serial's buffers each way, set before Serial.begin in a debug build: room for a whole line and its answer
-constexpr size_t SERIAL_FILE_BUFFER = 2048;
-
 #endif //NAVIPUTER_SERIAL_FILES_H

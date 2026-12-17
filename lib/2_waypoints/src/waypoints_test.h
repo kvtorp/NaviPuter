@@ -11,4 +11,7 @@ struct self_test_t;
 // another device, compaction, and the copies on both media the same
 void test_waypoints(self_test_t *test);
 
+// The location hash against the values of NaviFication's model (location_hash.h)
+void test_location_hash(self_test_t *test);
+
 #endif //NAVIPUTER_WAYPOINTS_TEST_H

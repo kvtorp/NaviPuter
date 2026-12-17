@@ -1,6 +1,7 @@
 #include <navigation_values.h>
 #include <calculations.h>
 #include <waypoints_ui.h>
+#include <lights_ui.h>
 #include <routes_ui.h>
 #include <device_ui.h>
 #include <stars_ui.h>
@@ -94,6 +95,7 @@ Page *getRootMenu() {
     waypointsMenu->add(new NewWaypoint());
     waypointsMenu->add(new SavePositionWaypoint("Save the fix", true));
     waypointsMenu->add(new SavePositionWaypoint("Save the origin", false));
+    waypointsMenu->add(new FindLight());
 
     MenuBase *odometer = positions->add(new MenuBase("Odometer"));
     odometer->add(new DisplayOdometer());

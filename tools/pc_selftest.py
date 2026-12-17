@@ -36,7 +36,7 @@ BUILD = os.path.join(PROJECT, ".pio", "pc_selftest")
 # The libraries the self test reaches, the screens left out
 LIBRARIES = ["0_foundation", "0_geodesy", "0_records", "1_data_files", "1_file_formats", "2_index", "2_persistence",
              "2_astronomy", "2_astro_logging", "3_body_index", "3_file_check", "2_system", "2_waypoints", "3_waypoint_index",
-             "2_navigation", "2_routes", "3_routes"]
+             "2_navigation", "2_routes", "3_routes", "3_collections"]
 # The vendored libraries in C, compiled as C
 C_LIBRARIES = ["0_erfa", "0_geodesic"]
 
@@ -70,12 +70,16 @@ def generated_types():
         text = f.read()
 
     data_files = set(re.findall(r"// ([\w.-]+), made by the pipeline", text))
+    # Background information, on the card's copies alone
+    background_types = set(re.findall(r"FILE_STORAGE_(\w+) = STORAGE_BACKGROUND;", text))
+    names = dict(re.findall(r'FILE_NAME_(\w+) = "([\w.-]*)";', text))
+    background = {names[t] for t in background_types if names.get(t)}
     copies = {medium.lower(): int(count) for medium, count in re.findall(r"DATA_SET_([A-Z]+)_COPIES = (\d+);", text)}
     header_copies = {medium.lower(): int(count)
                      for medium, count in re.findall(r"DATA_SET_([A-Z]+)_HEADER_COPIES = (\d+);", text)}
     header_sizes = dict(re.findall(r"// ([\w.-]+): header and record.*\nconstexpr size_t \w+_HEADER_SIZE = (\d+);",
                                    text))
-    return data_files, copies, header_copies, {name: int(size) for name, size in header_sizes.items()}
+    return data_files, background, copies, header_copies, {name: int(size) for name, size in header_sizes.items()}
 
 
 def copy_card(card):
@@ -88,7 +92,7 @@ def copy_card(card):
     if not files:
         sys.exit(f"No card files (*.bin, *.idx) in {card}")
 
-    data_files, copies, header_copies, header_sizes = generated_types()
+    data_files, background, copies, header_copies, header_sizes = generated_types()
     folders = [os.path.join(copy, medium, "navi", str(n)) for medium in ("sd", "flash")
                for n in range(1, copies[medium] + 1)]
     header_folders = [os.path.join(copy, medium, "navi", "headers", str(n)) for medium in ("sd", "flash")
@@ -97,8 +101,14 @@ def copy_card(card):
     for folder in folders + header_folders:
         os.makedirs(folder)
 
+    card_folders = [f for f in folders if os.sep + os.path.join("sd", "navi") + os.sep in f]
+    card_header_folders = [f for f in header_folders if os.sep + os.path.join("sd", "navi") + os.sep in f]
+
     for f in files:
-        for folder in folders if os.path.basename(f) in data_files else [navi]:
+        name = os.path.basename(f)
+        targets = card_folders if name in background else folders if name in data_files else [navi]
+
+        for folder in targets:
             shutil.copy2(f, folder)
 
     # The header copies: each data file's header alone, as NaviMeris writes them
@@ -106,7 +116,7 @@ def copy_card(card):
         with open(f, "rb") as source:
             header = source.read(header_sizes[os.path.basename(f)])
 
-        for folder in header_folders:
+        for folder in card_header_folders if os.path.basename(f) in background else header_folders:
             with open(os.path.join(folder, os.path.basename(f)), "wb") as out:
                 out.write(header)
 

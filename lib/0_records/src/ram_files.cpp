@@ -20,6 +20,7 @@ void ram_files_refuse(const bool refused) {
 #ifdef ESP_PLATFORM
 
 #include <esp_vfs.h>
+#include <esp_heap_caps.h>
 
 /*
  * A few files, each a table of blocks taken from the heap as it is written: a block is never moved, so a file grows
@@ -330,7 +331,8 @@ bool ram_files_end() {
         file.used = false;
     }
 
-    LOG_STATUS("Files in memory: %u KB given back", (unsigned) (blocks * RAM_BLOCK / 1024));
+    LOG_STATUS("Files in memory: %u KB given back, the heap %u bytes free", (unsigned) (blocks * RAM_BLOCK / 1024),
+               (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT));
     return !outOfMemory;
 }
 

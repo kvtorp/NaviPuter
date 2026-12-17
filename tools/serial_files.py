@@ -5,6 +5,7 @@ build (NAVIPUTER_SERIAL_KEYS, info/release-checklist.md) and the port free: clos
     python tools/serial_files.py put LOCAL REMOTE [--port COM5]
     python tools/serial_files.py get REMOTE LOCAL [--port COM5]
     python tools/serial_files.py ls REMOTE [--port COM5]
+    python tools/serial_files.py rm REMOTE [--port COM5]
 
 REMOTE is the device's path: /sd/navi/... on the card, /flash/... in the flash (in Git Bash, set MSYS_NO_PATHCONV=1,
 or it makes them Windows paths). A put goes in lines of base64, each
@@ -23,7 +24,7 @@ import zlib
 import serial
 
 COMMAND = b"\x10"
-CHUNK = 384             # bytes in a line of base64, as the device takes them
+CHUNK = 128             # bytes in a line of base64, as the device takes them: a line fits its 256-byte buffers
 TIMEOUT = 15            # seconds for an answer
 LINE_WAIT = 2           # seconds for a line of a file being got, before asking for it again
 RESENDS = 5
@@ -160,13 +161,20 @@ def ls(port, remote):
         print(f"{name:32} {'folder' if size == '-1' else size}")
 
 
+def rm(port, remote):
+    command(port, f"RM {remote}")
+    line = answer(port, ("FILE OK", "FILE ERROR"))
+    print(line or "No answer")
+    return line is not None and line.startswith("FILE OK")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Files to and from the device over Serial")
-    parser.add_argument("verb", choices=("put", "get", "ls"))
+    parser.add_argument("verb", choices=("put", "get", "ls", "rm"))
     parser.add_argument("paths", nargs="+")
     parser.add_argument("--port", default="COM5")
     arguments = parser.parse_args()
-    wanted = 1 if arguments.verb == "ls" else 2
+    wanted = 1 if arguments.verb in ("ls", "rm") else 2
 
     if len(arguments.paths) != wanted:
         parser.error(f"{arguments.verb} takes {wanted} path{'s' if wanted > 1 else ''}")
@@ -185,6 +193,8 @@ def main():
             done = put(port, *arguments.paths)
         elif arguments.verb == "get":
             done = get(port, *arguments.paths)
+        elif arguments.verb == "rm":
+            done = rm(port, arguments.paths[0])
         else:
             done = ls(port, arguments.paths[0])
 

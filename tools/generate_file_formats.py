@@ -66,12 +66,15 @@ def getter(field):
     name = "get" + camel(field.name)
     unit = f"  // {field.unit}" if field.unit else ""
 
-    if field.base == "ascii":
-        if field.length != FILE_STRING_LENGTH:
-            raise GenerationError(f"field {field.name}: ascii[{field.length}], but file_string holds "
-                                  f"{FILE_STRING_LENGTH}")
+    # A name's length is a file_string; any other a file_text of its length
+    if field.base == "ascii" and field.length == FILE_STRING_LENGTH:
         return [f"    file_string {name}() const {{{unit}",
                 f"        return getString({field.offset});",
+                "    }"]
+
+    if field.base == "ascii":
+        return [f"    file_text_{field.length} {name}() const {{{unit}",
+                f"        return getText<file_text_{field.length}>({field.offset});",
                 "    }"]
 
     cpp_type = CPP_TYPES[field.base]
@@ -152,12 +155,13 @@ def field_setter(field):
     """A public setter for a field: a string as a file_string, an array element by element, a u24 as its three bytes."""
     name = "set" + camel(field.name)
 
-    if field.base == "ascii":
-        if field.length != FILE_STRING_LENGTH:
-            raise GenerationError(f"field {field.name}: ascii[{field.length}], but file_string holds "
-                                  f"{FILE_STRING_LENGTH}")
+    if field.base == "ascii" and field.length == FILE_STRING_LENGTH:
         return ["", f"    void {name}(const file_string &value) {{", f"        updateString({field.offset}, value);",
                 "    }"]
+
+    if field.base == "ascii":
+        return ["", f"    void {name}(const file_text_{field.length} &value) {{",
+                f"        updateText({field.offset}, value);", "    }"]
 
     cpp_type = CPP_TYPES[field.base]
 
@@ -266,6 +270,13 @@ def format_classes(file_format):
     prefix = upper(file_format.name)
     header_class = f"{name}HeaderLayout"
     record_class = f"{name}RecordLayout"
+
+    # The layout of another format under a file type of its own: the same classes, the file type told by the header
+    if file_format.layout_of:
+        base = camel(file_format.layout_of)
+        return [f"// {file_format.name}, file type {file_format.file_type.name}: the layout of {file_format.layout_of}",
+                f"typedef {base}HeaderLayout {header_class};",
+                f"typedef {base}RecordLayout {record_class};", ""]
     header_base = "MarkedHeader" if is_marked(file_format.header) else "HeaderRecord"
     lines = [f"// {file_format.file_type.file}: {file_format.name}, file type {file_format.file_type.name}",
              f"class {header_class} : public {header_base}<{prefix}_HEADER_SIZE> {{",
@@ -350,6 +361,53 @@ def bodies_lines(definitions):
     return lines
 
 
+def background_files(definitions):
+    """The file names of the background types, from the collection: BACKGROUND_WAYPOINTS its file, the index its index."""
+    if len(definitions.collections) > 1:
+        raise GenerationError("more than one collection: the device keeps its copies by the file type")
+
+    files = {}
+
+    for collection in definitions.collections:
+        files["BACKGROUND_WAYPOINTS"] = collection.file
+        files["BACKGROUND_INDEX"] = collection.index
+
+    return files
+
+
+def location_hash_lines(definitions):
+    """The location hash's length, and the values of its model for the device's self test (location_hash.py)."""
+    sys.path.insert(0, definitions.root)
+
+    try:
+        from navification.location_hash import LENGTH, test_values
+    finally:
+        sys.path.remove(definitions.root)
+
+    lines = ["", "// The location hash (NaviFication navification/location_hash.py): its length, and what its model gives for",
+             "// the places of its test, which the device's hash must give too",
+             f"constexpr size_t LOCATION_HASH_LENGTH = {LENGTH};",
+             "typedef struct location_hash_test_t {", "    double x;", "    double y;", "    double z;",
+             "    const char *hash;", "} location_hash_test_t;", "",
+             "constexpr location_hash_test_t LOCATION_HASH_TESTS[] = {"]
+    lines += [f'    {{ {x!r}, {y!r}, {z!r}, "{h}" }},' for x, y, z, h in test_values()]
+    return lines + ["};"]
+
+
+def text_lines(definitions):
+    """A struct for each length of text field other than a name's: file_text_<length>, its characters and a terminator."""
+    lengths = sorted({f.length for file_format in definitions.formats.values()
+                      for f in file_format.header.fields + file_format.record.fields
+                      if f.base == "ascii" and f.length != FILE_STRING_LENGTH})
+    lines = ["", "// The text fields of other lengths than a name's, such as a waypoint's description"]
+
+    for length in lengths:
+        lines += [f"typedef struct file_text_{length} {{", f"    char buffer[{length} + 1] = {{}};",
+                  f"}} file_text_{length};"]
+
+    return lines
+
+
 def types_header(definitions):
     lines = heading(definitions.revision)
     lines += ["#ifndef NAVIPUTER_FILE_FORMATS_TYPES_H", "#define NAVIPUTER_FILE_FORMATS_TYPES_H",
@@ -358,14 +416,18 @@ def types_header(definitions):
     retired = ", ".join(str(r.id) for r in definitions.retired)
     lines += [f"// File types, stored in the first byte of every file header. Retired, never to be used again: {retired}"]
 
+    background = background_files(definitions)
+
     for file_type in definitions.file_types:
         lines.append(f"constexpr uint8_t FILE_TYPE_{file_type.name} = {file_type.id};"
-                     f"  // {file_type.file}, made by the {file_type.made_by}")
+                     f"  // {file_type.file or background.get(file_type.name, '')}, made by the {file_type.made_by}")
 
-    lines += ["", "// File names, the same on every medium and in every copy"]
+    lines += ["", "// File names, the same on every medium and in every copy. A background file's is its collection's: one",
+              "// collection for now (decisions/collections.toml)"]
 
     for file_type in definitions.file_types:
-        lines.append(f'constexpr const char *FILE_NAME_{file_type.name} = "{file_type.file}";')
+        file_name = file_type.file or background.get(file_type.name, "")
+        lines.append(f'constexpr const char *FILE_NAME_{file_type.name} = "{file_name}";')
 
     # The storage classes, in NaviFication's order; a file type not in the registry is none of them
     from navification.load import STORAGE
@@ -397,6 +459,8 @@ def types_header(definitions):
         lines.append(f"constexpr uint8_t DATA_SET_{upper(data_set.name)}_HEADER_COPIES = {data_set.header_copies};")
 
     lines += bodies_lines(definitions)
+    lines += location_hash_lines(definitions)
+    lines += text_lines(definitions)
 
     checks = definitions.checks
     lines += ["", "// How far the data may stray (generation.toml, checks): the planet series' largest error, a",
@@ -407,7 +471,8 @@ def types_header(definitions):
 
     for file_format in definitions.formats.values():
         prefix = upper(file_format.name)
-        lines += ["", f"// {file_format.file_type.file}: header and record, checksum included",
+        file_name = file_format.file_type.file or background.get(file_format.file_type.name, "")
+        lines += ["", f"// {file_name}: header and record, checksum included",
                   f"constexpr size_t {prefix}_HEADER_SIZE = {file_format.header.size};",
                   f"constexpr size_t {prefix}_RECORD_SIZE = {file_format.record.size};"]
 

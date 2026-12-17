@@ -9,6 +9,8 @@ The tables of licenses/README.md give each component a key in the first column, 
 - Every vendored library, a folder in lib/ with a licence file of its own, has a row keyed lib/<folder>.
 - Every font in assets/fonts/ has a row keyed by its path.
 - The Arduino framework package has a row keyed by its package name, with the installed version.
+- Every source in NaviFication's sources.toml, what the card's files are made from, has a row keyed source:<key>: the
+  card is part of the device.
 - Every text file a table links to is in licenses/, and every text file in licenses/ is linked from a table.
 
 A library or framework not yet installed, on a fresh checkout before PlatformIO fetches it, is checked by name only.
@@ -106,6 +108,19 @@ def default_framework_dir():
     return os.path.join(core_dir, "packages", FRAMEWORK)
 
 
+def card_sources(project_dir):
+    """The keys of NaviFication's sources.toml: what the card's files are made from. None without the submodule."""
+    path = os.path.join(project_dir, "NaviFication", "sources.toml")
+
+    if not os.path.isfile(path):
+        return None
+
+    import tomllib
+
+    with open(path, "rb") as f:
+        return sorted(tomllib.load(f))
+
+
 def check(project_dir, framework_dir):
     versions, linked = read_index(project_dir)
     errors = []
@@ -129,6 +144,9 @@ def check(project_dir, framework_dir):
     for library_dir in sorted(glob.glob(os.path.join(project_dir, "lib", "*"))):
         if os.path.isdir(library_dir) and any(LICENCE_FILE.match(f) for f in os.listdir(library_dir)):
             require("lib/" + os.path.basename(library_dir), what="vendored library")
+
+    for source in card_sources(project_dir) or []:
+        require("source:" + source, what="source of the card's data")
 
     for font in sorted(glob.glob(os.path.join(project_dir, "assets", "fonts", "*.ttf"))):
         require("assets/fonts/" + os.path.basename(font), what="font")

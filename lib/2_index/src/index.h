@@ -57,6 +57,10 @@ public:
 
 };
 
+// The layout is NaviFication's (formats/index.toml); the classes here add the index's behaviour
+static_assert(INDEX_HEADER_SIZE == 11 && INDEX_RECORD_SIZE == 171 && INDEX_EDGES == 39,
+              "The index's layout is NaviFication's: the offsets below follow it");
+
 class IndexVertex : public LineRecord<171, IndexHeader::bufferLength> {
 public:
     // As the header's
@@ -153,8 +157,9 @@ public:
     static uint8_t getIndexEdge(char c);
     static char getCharForEdge(uint8_t);
 
-    void openFile(bool rw = false);
-    void closeFile();
+    // Virtual, as is reading a vertex: an index read through the copies of a data file opens and reads them its own way
+    virtual void openFile(bool rw = false);
+    virtual void closeFile();
 
     /*
      * Whether every write is synced as it is made. Off while an index is built in a row: a sync of every small write
@@ -185,6 +190,9 @@ protected:
     virtual bool addAll() {
         return true;
     }
+
+    // The vertex of a number read into target, from the file open: true if sound. Looking up reads through this
+    virtual bool readVertex(IndexVertex &target, uint32_t number);
 
 private:
 

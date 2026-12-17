@@ -27,6 +27,10 @@ static const char *data_file_label(const uint8_t fileType) {
             return "Solar cat";
         case FILE_TYPE_JUPITER_ECLIPSES:
             return "Eclipses";
+        case FILE_TYPE_BACKGROUND_WAYPOINTS:
+            return "Lights";
+        case FILE_TYPE_BACKGROUND_INDEX:
+            return "Light idx";
         default:
             return "?";
     }
@@ -201,8 +205,9 @@ static void show_copy(const uint8_t index, const char *end) {
     const bool onCard = copy < DATA_SET_SD_COPIES;
     const unsigned number = onCard ? copy + 1 : copy - DATA_SET_SD_COPIES + 1;
 
-    // Marked now first; then the last check; a copy never checked shows only its reads
-    const char *state = !data_copy_reachable(copy) ? "--" :
+    // Marked now first; then the last check; a copy never checked shows only its reads. Background information has no
+    // copy in the flash
+    const char *state = !data_copy_reachable(copy) || copy >= data_file_copies(fileType) ? "--" :
                         health.damaged ? "BAD" :
                         health.lastCheckBoot == 0 ? "?" :
                         health.lastCheckSound ? "OK" : "bad";

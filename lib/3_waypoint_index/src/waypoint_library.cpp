@@ -309,13 +309,15 @@ bool WaypointLibrary::makeRouteOnly(const uint32_t slot) {
 }
 
 bool WaypointLibrary::setReserved(const char *name, const position_coords &position,
-                                  const waypoint_provenance_t provenance) {
+                                  const waypoint_provenance_t provenance, const waypoint_description_t &description) {
     waypoint_t waypoint;
     strncpy(waypoint.name.buffer, name, FILE_STRING_LENGTH);
     const bool present = findName(waypoint.name, &waypoint);
 
+    // What it is set from replaces what it held, the description too: a register (info/lights.md)
     waypoint.position = position;
     waypoint.provenance = provenance;
+    waypoint.description = description;
 
     // A place has its number; one from before the numbers, or a dated fix, the sequence's
     const uint32_t placeNumber = strcmp(name, "ORIGIN") == 0 ? WAYPOINT_ORIGIN_NUMBER :

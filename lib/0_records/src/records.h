@@ -67,6 +67,12 @@ void data_before_read_again(const char *path);
  */
 constexpr uint8_t DATA_COPIES = DATA_SET_SD_COPIES + DATA_SET_FLASH_COPIES;
 
+// The copies of a data file of this type there are: background information (info/lights.md) on the card's alone, the
+// first DATA_SET_SD_COPIES; a master in every copy
+constexpr uint8_t data_file_copies(const uint8_t fileType) {
+    return file_storage(fileType) == STORAGE_BACKGROUND ? DATA_SET_SD_COPIES : DATA_COPIES;
+}
+
 // The longest path of a data file: the folder of a copy, and a file name
 constexpr size_t DATA_PATH_LENGTH = 64;
 
@@ -543,6 +549,22 @@ protected:
         return result;
     }
 
+    // A text field of another length than a name's, T a file_text_<length> (file_formats_types.h): its characters,
+    // the terminator left
+    template<typename T>
+    T getText(const size_t index) const {
+        T result = {};
+        constexpr size_t length = sizeof(result.buffer) - 1;
+
+        if (index + length + 2 > bufferLength) {
+            LOG_ERROR("ER0148", "Trying to read text beyond end of buffer");
+            return result;
+        }
+
+        memcpy(result.buffer, buffer + index, length);
+        return result;
+    }
+
     void setFloat(const size_t index, const float f) { setField<float>(index, f); }
     void setDouble(const size_t index, const double d) { setField<double>(index, d); }
     void setByte(const size_t index, const uint8_t b)  { setField<uint8_t>(index, b); }
@@ -591,6 +613,24 @@ protected:
         updateByte(index + 1, (i24 >> 8) & 0xff);
         updateByte(index + 2, (i24 >> 16) & 0xff);
     }
+    template<typename T>
+    void updateText(const size_t index, const T &text) {
+        constexpr size_t length = sizeof(text.buffer) - 1;
+
+        if (state != RecordState::New && state != RecordState::Updated && state != RecordState::Synced) {
+            LOG_ERROR("ER0149", "Wrong state for updateText");
+            return;
+        }
+
+        if (index + length + 2 > bufferLength) {
+            LOG_ERROR("ER0150", "Trying to update text beyond end of buffer");
+            return;
+        }
+
+        memcpy(buffer + index, text.buffer, length);
+        state = ( state == RecordState::New ? RecordState::New : RecordState::Updated );
+    }
+
     void updateString(size_t index, const file_string s) {
         if (state != RecordState::New && state != RecordState::Updated && state != RecordState::Synced) {
             LOG_ERROR("ER0116", "Wrong state for updateString");

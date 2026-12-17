@@ -14,8 +14,13 @@
 #endif
 
 static constexpr uint32_t LINE_TIMEOUT_MS = 10000;
-static constexpr size_t CHUNK = 384;                // Bytes in a line of base64: 512 characters
-static constexpr size_t LINE_LENGTH = 600;          // A command, or a line of base64, with room to spare
+/*
+ * Bytes in a line of base64, 172 characters: a whole line and its number fit the USB serial's 256 bytes each way.
+ * Larger buffers would take heap a release does not lose, and the self test measures the heap the indexes are built
+ * in: a debug build keeps a release's memory (2026-12-17, 2 KB each way cost the body index its build in memory)
+ */
+static constexpr size_t CHUNK = 128;
+static constexpr size_t LINE_LENGTH = 256;          // A command, or a line of base64, with room to spare
 static constexpr size_t PATH_LENGTH = 128;
 
 // zlib's CRC-32, as Python's zlib.crc32 gives it, carried on from crc
@@ -314,6 +319,20 @@ static void wrapCommand() {
 
     if (strcmp(verb, "LS") == 0 && fields >= 2) {
         list(path);
+        return;
+    }
+
+    if (strcmp(verb, "RM") == 0 && fields >= 2) {
+        const bool removed = remove(path) == 0;
+
+        if (!removed) {
+            LOG_ERROR("ER1714", "Serial files: %s could not be removed", path);
+            answer_error("remove");
+            return;
+        }
+
+        LOG_STATUS("Serial files: %s removed", path);
+        Serial.printf("FILE OK %s removed\n", path);
         return;
     }
 

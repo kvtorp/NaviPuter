@@ -7,14 +7,22 @@
 #include <basic_types.h>
 #include <records.h>
 
-// Where a waypoint came from
+// Where a waypoint came from: the values of NaviFication (formats/waypoints.toml)
 typedef enum waypoint_provenance_t : uint8_t {
-    WAYPOINT_TYPED = 0,
-    WAYPOINT_FROM_FIX = 1,
-    WAYPOINT_FROM_ORIGIN = 2,
-    WAYPOINT_MERGED = 3,
-    WAYPOINT_CALCULATED = 4         // Calculated, as a destination from a course and distance, or a fix not converged
+    WAYPOINT_TYPED = WAYPOINTS_PROVENANCE_TYPED,
+    WAYPOINT_FROM_FIX = WAYPOINTS_PROVENANCE_FROM_FIX,
+    WAYPOINT_FROM_ORIGIN = WAYPOINTS_PROVENANCE_FROM_ORIGIN,
+    WAYPOINT_MERGED = WAYPOINTS_PROVENANCE_MERGED,
+    // Calculated, as a destination from a course and distance, or a fix not converged
+    WAYPOINT_CALCULATED = WAYPOINTS_PROVENANCE_CALCULATED,
+    // A place of a collection, made by the pipeline (info/lights.md); a copy of one keeps it
+    WAYPOINT_COLLECTION = WAYPOINTS_PROVENANCE_COLLECTION
 } waypoint_provenance_t;
+
+// What the name does not tell, such as a light's character; empty for the navigator's own
+typedef file_text_32 waypoint_description_t;
+static_assert(sizeof(waypoint_description_t::buffer) == WAYPOINTS_DESCRIPTION_LENGTH + 1,
+              "The description is NaviFication's length");
 
 // What makes it the same waypoint on every device: the device that made it, its boot then, and the count of waypoints
 // made in that boot
@@ -48,7 +56,8 @@ typedef struct waypoint_t {
     uint32_t slot = 0;              // Its place in its file; moved by compaction
     uint32_t number = 0;            // Shown as WP<number>; given once in its file
     file_string name = {};
-    file_string locationHash = {};  // Empty until designed
+    waypoint_description_t description = {};
+    file_string locationHash = {};  // From the location, given when the waypoint is written (location_hash.h)
     position_coords position = {};
     waypoint_provenance_t provenance = WAYPOINT_TYPED;
     bool deleted = false;

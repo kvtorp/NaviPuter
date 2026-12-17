@@ -166,8 +166,7 @@ index_result_t Index::lookup(lookup_seq in) {
 index_result_t Index::wrapLookup(lookup_seq in) {
     index_result_t result = {};
 
-    vertex.reset();
-    vertex.readAt(0);
+    readVertex(vertex, 0);
 
     for (int i = 0; i < in.length; i++) {
         uint32_t next = vertex.getNext(in.buffer[i]);
@@ -177,8 +176,7 @@ index_result_t Index::wrapLookup(lookup_seq in) {
             return result;
         }
 
-        vertex.reset();
-        vertex.readAt(next);
+        readVertex(vertex, next);
     }
 
     if (vertex.isResult()) {
@@ -198,8 +196,7 @@ index_result_t Index::wrapLookup(lookup_seq in) {
             uint32_t next = vertex.getNext(i);
 
             if (next > 0) {
-                vertex.reset();
-                vertex.readAt(next);
+                readVertex(vertex, next);
 
                 if (vertex.isResult() && !already_found(result, vertex.getValue())) {
                     result.results[result.count] = vertex.getValue();
@@ -250,8 +247,7 @@ bool Index::exists(lookup_seq in) {
 }
 
 bool Index::wrapExists(lookup_seq in) {
-    vertex.reset();
-    vertex.readAt(0);
+    readVertex(vertex, 0);
 
     for (int i = 0; i < in.length; i++) {
         uint32_t next = vertex.getNext(in.buffer[i]);
@@ -261,8 +257,7 @@ bool Index::wrapExists(lookup_seq in) {
             return false;
         }
 
-        vertex.reset();
-        vertex.readAt(next);
+        readVertex(vertex, next);
     }
 
     return vertex.getFlags() & 1;
@@ -464,8 +459,7 @@ void Index::wrapAdd(const lookup_seq &in, uint32_t value) {
 
 
 bool Index::findFirstMatch(uint32_t root, index_result_t *result) {
-    nextVertex.reset();
-    nextVertex.readAt(root);
+    readVertex(nextVertex, root);
 
     if (nextVertex.getState() != RecordState::Synced) {
         LOG_ERROR("ER0208", "Failed to read node %lu", (unsigned long) root);
@@ -490,6 +484,13 @@ bool Index::findFirstMatch(uint32_t root, index_result_t *result) {
     }
 
     return false;
+}
+
+bool Index::readVertex(IndexVertex &target, const uint32_t number) {
+    target.reset();
+    target.readAt(number);
+
+    return target.getState() == RecordState::Synced;
 }
 
 void Index::openFile(const bool rw) {
@@ -560,8 +561,7 @@ void Index::autocomplete(file_string *input) {
 lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
     lookup_seq result;
 
-    vertex.reset();
-    vertex.readAt(0);
+    readVertex(vertex, 0);
 
     int lastResult = 0;
 
@@ -580,8 +580,7 @@ lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
         result.buffer[i] = lookup.buffer[i];
         result.length = i + 1;
 
-        vertex.reset();
-        vertex.readAt(next);
+        readVertex(vertex, next);
 
         if (vertex.isResult() || vertex.getEdgeCount() > 1) {
             lastResult = i+1;
@@ -623,8 +622,7 @@ lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
             result.buffer[result.length] = i;
             result.length++;
 
-            vertex.reset();
-            vertex.readAt(next);
+            readVertex(vertex, next);
             break;
         }
     }

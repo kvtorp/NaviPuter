@@ -1,5 +1,6 @@
 #include "waypoints_test.h"
 #include "waypoints.h"
+#include "location_hash.h"
 #include <self_test.h>
 #include <geodesy.h>
 #include <fcntl.h>
@@ -98,6 +99,16 @@ static void wrap_test_waypoints(self_test_t *test, WaypointFile &file) {
                read.position.longitude == a.position.longitude &&
                read.position.location.z == a.position.location.z && same_identity(read.creator, a.creator) &&
                read.version == 1 && !read.deleted);
+    check_text(test, "waypoints: its location hash, from its position", read.locationHash.buffer,
+               location_hash(a.position.location).buffer);
+
+    // A description, as a copy of a light carries
+    c.description = {};
+    strncpy(c.description.buffer, "Fl(3)W.15s49m19M E2061.5", WAYPOINTS_DESCRIPTION_LENGTH);
+    const bool described = file.change(&c) && file.get(2, &read);
+    check_text(test, "waypoints: a description written and read back", described ? read.description.buffer : "",
+               "Fl(3)W.15s49m19M E2061.5");
+
     check_true(test, "waypoints: made by this device, in this boot",
                read.creator.device == current_write_mark().device && read.creator.boot == current_write_mark().boot);
     check_true(test, "waypoints: the copies on the card and in the flash the same", copies_same(file.path()));
@@ -185,6 +196,27 @@ static void wrap_test_waypoints(self_test_t *test, WaypointFile &file) {
     check_true(test, "waypoints: merged from another device, its waypoint added, its place left out",
                merged && added == 1 && updated == 0 && file.count() == countBefore + 1);
     unlink(working_path(OTHER));
+}
+
+// The device's location hash against the values of NaviFication's model, and the hash's alphabet
+void test_location_hash(self_test_t *test) {
+    int agreed = 0;
+    const int count = (int) (sizeof(LOCATION_HASH_TESTS) / sizeof(LOCATION_HASH_TESTS[0]));
+
+    for (const location_hash_test_t &place : LOCATION_HASH_TESTS) {
+        const file_string hash = location_hash({ place.x, place.y, place.z });
+        const bool same = strcmp(hash.buffer, place.hash) == 0;
+
+        if (!same) {
+            test_note(test, "location hash of (%.6f, %.6f, %.6f): %s, the model %s", place.x, place.y, place.z,
+                      hash.buffer, place.hash);
+        }
+
+        agreed += same ? 1 : 0;
+    }
+
+    check_true(test, "location hash: as NaviFication's model, every test place", agreed == count);
+    check_text(test, "location hash: none for a position not set", location_hash({ 0, 0, 0 }).buffer, "");
 }
 
 void test_waypoints(self_test_t *test) {

@@ -22,9 +22,9 @@ position_p Places::place(const char *name) {
 }
 
 bool Places::setPlace(const char *name, const position_coords &position, const provenance_option provenance,
-                      const waypoint_provenance_t source) {
+                      const waypoint_provenance_t source, const waypoint_description_t &description) {
     const waypoint_provenance_t kept = provenance == CALCULATED ? WAYPOINT_CALCULATED : source;
-    const bool set = library.setReserved(name, position, kept);
+    const bool set = library.setReserved(name, position, kept, description);
 
     if (!set) {
         LOG_ERROR("ER1516", "Places: %s could not be set", name);
@@ -46,13 +46,22 @@ position_p Places::fix() {
 }
 
 bool Places::setOrigin(const position_coords &position, const provenance_option provenance,
-                       const waypoint_provenance_t source) {
-    return setPlace(ORIGIN_WAYPOINT, position, provenance, source);
+                       const waypoint_provenance_t source, const waypoint_description_t &description) {
+    return setPlace(ORIGIN_WAYPOINT, position, provenance, source, description);
 }
 
 bool Places::setDestination(const position_coords &position, const provenance_option provenance,
-                            const waypoint_provenance_t source) {
-    return setPlace(DESTINATION_WAYPOINT, position, provenance, source);
+                            const waypoint_provenance_t source, const waypoint_description_t &description) {
+    return setPlace(DESTINATION_WAYPOINT, position, provenance, source, description);
+}
+
+waypoint_description_t Places::description(const bool origin) {
+    waypoint_t waypoint;
+    file_string placeName = {};
+    strncpy(placeName.buffer, origin ? ORIGIN_WAYPOINT : DESTINATION_WAYPOINT, FILE_STRING_LENGTH);
+
+    const bool present = library.findName(placeName, &waypoint);
+    return present ? waypoint.description : waypoint_description_t();
 }
 
 bool Places::clearOrigin() {

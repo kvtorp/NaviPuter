@@ -98,7 +98,8 @@ bool RouteBook::addWaypoint(const uint32_t routeSlot, const uint32_t after, cons
 }
 
 bool RouteBook::addPosition(const uint32_t routeSlot, const uint32_t after, const position_coords &position,
-                            const waypoint_provenance_t provenance, route_point_t *point) {
+                            const waypoint_provenance_t provenance, route_point_t *point,
+                            const waypoint_description_t &description) {
     route_t held;
     const bool found = route(routeSlot, &held);
 
@@ -116,6 +117,7 @@ bool RouteBook::addPosition(const uint32_t routeSlot, const uint32_t after, cons
     strcat(own.name.buffer, ending);
     own.position = position;
     own.provenance = provenance;
+    own.description = description;
 
     const bool added = library.addRouteOnly(&own);
 
@@ -143,7 +145,8 @@ bool RouteBook::addPlace(const uint32_t routeSlot, const uint32_t after, const b
     }
 
     return addPosition(routeSlot, after, place.position,
-                       place.provenance == CALCULATED ? WAYPOINT_CALCULATED : WAYPOINT_FROM_ORIGIN, point);
+                       place.provenance == CALCULATED ? WAYPOINT_CALCULATED : WAYPOINT_FROM_ORIGIN, point,
+                       places.description(origin));
 }
 
 bool RouteBook::splitLeg(const uint32_t from, uint32_t *parts) {

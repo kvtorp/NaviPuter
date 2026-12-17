@@ -11,6 +11,7 @@
 #include <Arduino.h>
 #include <logging.h>
 #include <system_store.h>
+#include <collections.h>
 #include <fcntl.h>
 
 // What the last check found that the copies do not cover: the body index, rebuilt by repair, and the navigator's own
@@ -288,6 +289,7 @@ static InterceptRecord interceptRecord;
 static FixesHeader fixesHeader;
 static FixRecord fixRecord;
 
+
 static void tally(file_check_counts_t &counts, const file_check_t result, const bool working) {
     counts.ok += result == FILE_CHECK_OK ? 1 : 0;
     counts.absent += result == FILE_CHECK_ABSENT ? 1 : 0;
@@ -304,7 +306,7 @@ static void check_data_file(file_check_counts_t &counts, const char *label, cons
     char path[DATA_PATH_LENGTH];
     char name[DATA_PATH_LENGTH + 32];
 
-    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+    for (uint8_t copy = 0; copy < data_file_copies(fileType); copy++) {
         // In flash-only mode the card's copies are not checked: they are not there
         if (!data_copy_reachable(copy)) {
             continue;
@@ -382,11 +384,13 @@ static void check_header_copies(file_check_counts_t &counts, const char *label, 
     char copyPath[DATA_PATH_LENGTH];
     char name[DATA_PATH_LENGTH + 32];
 
-    // The first copy of each set: the card's, then the flash's
+    // The first copy of each set: the card's, then the flash's, where the file is carried
     const uint8_t firstCopies[] = { 0, DATA_SET_SD_COPIES };
 
     for (const uint8_t copy : firstCopies) {
-        for (uint8_t number = 0; number < data_header_copies(copy) && data_copy_reachable(copy); number++) {
+        const bool carried = copy < data_file_copies(fileType);
+
+        for (uint8_t number = 0; carried && number < data_header_copies(copy) && data_copy_reachable(copy); number++) {
             const bool pathMade = data_header_copy_path(copy, number, file, path, sizeof(path)) &&
                                   data_copy_path(copy, file, copyPath, sizeof(copyPath));
             snprintf(name, sizeof(name), "%s header in %s", label, pathMade ? path : "?");
@@ -438,6 +442,29 @@ file_check_counts_t check_data_files() {
         solarCatalogHeader, solarCatalogBody, solar_catalogue_records);
     check_data_file<EclipseOrder>(counts, "Eclipses", FILE_NAME_JUPITER_ECLIPSES, FILE_TYPE_JUPITER_ECLIPSES,
         eclipsesHeader, eclipseRecord, eclipses_records);
+
+    // Background information, on the card's copies alone (info/lights.md); the self test's own copies hold the masters
+    // only, made from the navigator's for its tests of the copies
+    const bool background = !data_copies_testing();
+
+    if (background) {
+        // On the stack, as they are used here alone: no RAM taken from the indexes built in memory
+        CollectionHeader collectionHeader;
+        CollectionRecord collectionRecord;
+        CollectionIndexHeader collectionIndexHeader;
+        CollectionIndexRecord collectionIndexRecord;
+
+        check_data_file<NoJoins>(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
+            collectionHeader, collectionRecord,
+            [](CollectionHeader &h) -> uint32_t { return h.getNumSlots(); });
+        check_data_file<NoJoins>(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
+            collectionIndexHeader, collectionIndexRecord,
+            [](CollectionIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+        check_header_copies(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
+            collectionHeader);
+        check_header_copies(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
+            collectionIndexHeader);
+    }
 
     check_header_copies(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
         starCatalogueHeader);
@@ -521,7 +548,7 @@ typedef bool (*copy_repair_t)(uint8_t copy);
 // Every copy of one data file marked damaged, and the header copies of each set marked damaged
 static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileType, const copy_repair_t repair,
                              const copy_repair_t repairHeaderCopies) {
-    for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+    for (uint8_t copy = 0; copy < data_file_copies(fileType); copy++) {
         // A card copy marked damaged waits for the card, in flash-only mode
         if (!copy_health(fileType, copy).damaged || !data_copy_reachable(copy)) {
             continue;
@@ -537,6 +564,10 @@ static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileTyp
 
     for (const uint8_t copy : firstCopies) {
         bool marked = false;
+
+        if (copy >= data_file_copies(fileType)) {
+            continue;
+        }
 
         for (const bool headerCopyDamaged : copy_health(fileType, copy).headerCopyDamaged) {
             marked = marked || headerCopyDamaged;
@@ -573,6 +604,14 @@ file_repair_counts_t repair_files() {
     repair_data_file(counts, FILE_TYPE_JUPITER_ECLIPSES,
                      [](const uint8_t copy) -> bool { return eclipseCalendar.repair(copy); },
                      [](const uint8_t copy) -> bool { return eclipseCalendar.repairHeaderCopies(copy); });
+
+    repair_data_file(counts, FILE_TYPE_BACKGROUND_WAYPOINTS,
+                     [](const uint8_t copy) -> bool { return lights().repairPlaces(copy); },
+                     [](const uint8_t copy) -> bool { return lights().repairPlacesHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_BACKGROUND_INDEX,
+                     [](const uint8_t copy) -> bool { return lights().repairIndex(copy); },
+                     [](const uint8_t copy) -> bool { return lights().repairIndexHeaderCopies(copy); });
+    lights_done();
 
     // The body index is derived: rebuilt from the catalogues
     if (bodyIndexDamaged) {
