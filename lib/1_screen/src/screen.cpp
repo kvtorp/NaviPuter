@@ -530,6 +530,13 @@ void KeyboardInput::updateFromSerial() {
     }
 
     const int c = Serial.read();
+
+    // A command, not a key: it reads the rest of its line itself
+    if (c == 0x10 && serialCommand != nullptr) {
+        serialCommand();
+        return;
+    }
+
     const bool feedAfterReturn = c == '\n' && lastSerial == '\r';
     lastSerial = c;
 

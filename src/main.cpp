@@ -10,6 +10,7 @@
 #include <esp_system.h>
 #include <esp_ota_ops.h>
 #include <screen.h>
+#include <serial_files.h>
 #include <menus.h>
 
 #include <persistence.h>
@@ -183,6 +184,8 @@ void setup() {
 #if NAVIPUTER_SERIAL_KEYS
     // Debug builds: time for the PC to reconnect after a reset, so that the startup lines are not lost
     delay(3000);
+    // and files to and from the card over Serial, from the start, the startup questions included
+    keys.setSerialCommand(serial_file_command);
 #endif
 
     SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);

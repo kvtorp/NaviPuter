@@ -298,6 +298,9 @@ public:
     // The page that has the keys takes typing: the layout has the prompt
     bool prompting() const;
 
+    // A debug build: what runs when Serial brings the command character, 0x10, in place of a key (serial_files.h)
+    void setSerialCommand(void (*command)()) { serialCommand = command; }
+
 private:
     // One press of the keys: the special keys, and the characters typed
     typedef struct key_press_t {
@@ -319,6 +322,7 @@ private:
     Page *listener = nullptr;
     bool capsLocked = false;
     int lastSerial = 0;
+    void (*serialCommand)() = nullptr;
 };
 
 

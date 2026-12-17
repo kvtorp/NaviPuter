@@ -31,6 +31,7 @@
  *     14 astro persistence, continued (result_log, body_index: the codes of 03 being used up)
  *     15 waypoints          (2_waypoints)
  *     16 routes             (2_routes, 3_routes, routes_ui.cpp)
+ *     17 serial files       (1_serial_files, development only)
  *
  * Codes are never reused; a deleted message leaves a hole in the sequence.
  * Both take printf style formats; the format must be a string literal. Named LOG_ so as not to clash with the
