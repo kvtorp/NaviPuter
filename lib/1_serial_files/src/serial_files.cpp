@@ -8,6 +8,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <memory>
+#include <new>
 
 #if NAVIPUTER_SERIAL_KEYS && defined(NAVIPUTER_RELEASE)
 #error "Serial files are for debug builds only: remove NAVIPUTER_SERIAL_KEYS from build_flags for a release"
@@ -16,8 +18,9 @@
 static constexpr uint32_t LINE_TIMEOUT_MS = 10000;
 /*
  * Bytes in a line of base64, 172 characters: a whole line and its number fit the USB serial's 256 bytes each way.
- * Larger buffers would take heap a release does not lose, and the self test measures the heap the indexes are built
- * in: a debug build keeps a release's memory (2026-12-17, 2 KB each way cost the body index its build in memory)
+ * Larger buffers kept for good would take heap a release does not lose, and the self test measures the heap the
+ * indexes are built in: a debug build keeps a release's memory (2026-12-17, 2 KB each way cost the body index its
+ * build in memory). A put enlarges the receive buffer while it runs, for its window
  */
 static constexpr size_t CHUNK = 128;
 static constexpr size_t LINE_LENGTH = 256;          // A command, or a line of base64, with room to spare
@@ -50,13 +53,15 @@ static line_read_t read_line(char *line, const size_t size) {
     bool overflowed = false;
     uint32_t last = millis();
 
+    // Each byte read as it comes, other tasks let run while none has: a millisecond's sleep for each would slow a put
     while (millis() - last < LINE_TIMEOUT_MS) {
-        if (Serial.available() <= 0) {
-            delay(1);
+        const int c = Serial.read();
+
+        if (c < 0) {
+            yield();
             continue;
         }
 
-        const int c = Serial.read();
         last = millis();
 
         if (c == '\r') {
@@ -132,20 +137,80 @@ static void make_folder(const char *path) {
 static constexpr int MOST_AGAIN = 20;
 
 /*
- * The numbered lines of base64, "<n> <base64>", into the open file, each answered "FILE ACK <bytes so far>". The USB
- * serial loses bytes now and then: a line garbled, of another number, or not base64 is asked for again, "FILE AGAIN
- * <n>"; one already had, come again, is answered as before and passed over. True if size bytes came, with the CRC
+ * A put's window: the PC sends this many lines ahead of the acknowledgements, so that it need not wait for each. The
+ * USB serial drops what comes when its receive buffer is full, so the window fits the buffer, which is enlarged for
+ * the put and given back after it: a debug build keeps a release's heap between commands (2026-12-17)
  */
-static bool wrapReceive(const int fd, const uint32_t size, const uint32_t crc) {
+static constexpr size_t PUT_WINDOW = 16;
+static constexpr size_t PUT_LINE_MOST = 184;        // "<n> ", 172 characters of base64, the line ending
+static constexpr size_t PUT_RX_BUFFER = 4096;       // The window's lines, and room for the device's slowest writes
+static constexpr size_t USUAL_RX_BUFFER = 256;      // The USB serial's own
+static constexpr size_t PUT_WRITE_BUFFER = 4096;    // Bytes collected before a write to the card, a cluster at once
+static constexpr uint32_t AGAIN_PAUSE_MS = 300;     // A line asked for again no sooner than this after the last ask
+
+static_assert(PUT_WINDOW * PUT_LINE_MOST <= PUT_RX_BUFFER, "the window must fit the receive buffer");
+
+/*
+ * What is still coming read and dropped, until nothing has come for QUIET_MS, at most QUIET_MOST_MS: after a put,
+ * lines of the window sent after an error, before the receive buffer is replaced, which the USB serial's interrupt
+ * must not be writing into
+ */
+static constexpr uint32_t QUIET_MS = 200;
+static constexpr uint32_t QUIET_MOST_MS = 3000;
+
+static void wait_for_quiet() {
+    const uint32_t start = millis();
+    uint32_t last = start;
+
+    while (millis() - last < QUIET_MS && millis() - start < QUIET_MOST_MS) {
+        if (Serial.available() > 0) {
+            Serial.read();
+            last = millis();
+            continue;
+        }
+
+        delay(1);
+    }
+}
+
+// The bytes collected written to the open file, and the count reset. False if the write failed
+static uint32_t writingMs = 0;     // The time a put has spent writing to the card, for its status line
+static uint32_t readingMs = 0;     // And waiting for and reading its lines
+
+static bool write_pending(const int fd, const uint8_t *pending, size_t *count) {
+    const uint32_t start = millis();
+    const ssize_t written = *count == 0 ? 0 : write(fd, pending, *count);
+    const bool whole = written == (ssize_t) *count;
+    *count = 0;
+    writingMs += millis() - start;
+    return whole;
+}
+
+/*
+ * The numbered lines of base64, "<n> <base64>", into the open file, each answered "FILE ACK <bytes so far>". The PC
+ * sends a window of lines ahead. The USB serial loses bytes now and then: a line garbled, or of a later number than
+ * the next, is asked for again, "FILE AGAIN <n>", after which the PC sends again from there; asked once until the PC
+ * has had time to answer, as the lines of the window already sent come after. One already had is passed over. True if
+ * size bytes came, with the CRC
+ */
+static bool wrapReceive(const int fd, uint8_t *pending, const uint32_t size, const uint32_t crc) {
     char line[LINE_LENGTH] = {};
     uint8_t chunk[CHUNK + 4] = {};
+    size_t pendingCount = 0;
     uint32_t received = 0;
     uint32_t running = 0;
     uint32_t expected = 0;
+    uint32_t askedAt = 0;
+    bool asked = false;
     int again = 0;
 
+    writingMs = 0;
+    readingMs = 0;
+
     while (received < size) {
+        const uint32_t reading = millis();
         const line_read_t got = read_line(line, sizeof(line));
+        readingMs += millis() - reading;
 
         if (got == LINE_TIMEOUT) {
             LOG_ERROR("ER1701", "Serial files: no line after %lu of %lu bytes", (unsigned long) received,
@@ -159,7 +224,6 @@ static bool wrapReceive(const int fd, const uint32_t size, const uint32_t crc) {
         const bool numbered = got == LINE_READ && sscanf(line, "%lu %n", &number, &start) == 1 && start > 0;
 
         if (numbered && number < expected) {
-            Serial.printf("FILE ACK %lu\n", (unsigned long) received);
             continue;
         }
 
@@ -170,6 +234,10 @@ static bool wrapReceive(const int fd, const uint32_t size, const uint32_t crc) {
             : -1;
         const bool sound = status == 0 && decoded > 0 && received + decoded <= size;
 
+        if (!sound && asked && millis() - askedAt < AGAIN_PAUSE_MS) {
+            continue;
+        }
+
         if (!sound && ++again > MOST_AGAIN) {
             LOG_ERROR("ER1702", "Serial files: line %lu asked for %d times, at %lu bytes", (unsigned long) expected,
                       MOST_AGAIN, (unsigned long) received);
@@ -179,22 +247,32 @@ static bool wrapReceive(const int fd, const uint32_t size, const uint32_t crc) {
 
         if (!sound) {
             Serial.printf("FILE AGAIN %lu\n", (unsigned long) expected);
+            asked = true;
+            askedAt = millis();
             continue;
         }
 
         again = 0;
-        const ssize_t written = write(fd, chunk, decoded);
+        asked = false;
 
-        if (written != (ssize_t) decoded) {
+        if (pendingCount + decoded > PUT_WRITE_BUFFER && !write_pending(fd, pending, &pendingCount)) {
             LOG_ERROR("ER1703", "Serial files: write failed at %lu bytes", (unsigned long) received);
             answer_error("write");
             return false;
         }
 
+        memcpy(pending + pendingCount, chunk, decoded);
+        pendingCount += decoded;
         running = crc32_update(running, chunk, decoded);
         received += decoded;
         expected++;
         Serial.printf("FILE ACK %lu\n", (unsigned long) received);
+    }
+
+    if (!write_pending(fd, pending, &pendingCount)) {
+        LOG_ERROR("ER1715", "Serial files: the last write failed, at %lu bytes", (unsigned long) received);
+        answer_error("write");
+        return false;
     }
 
     if (running != crc) {
@@ -206,11 +284,23 @@ static bool wrapReceive(const int fd, const uint32_t size, const uint32_t crc) {
     return true;
 }
 
+/*
+ * The file put into <path>.part, then renamed. The receive buffer enlarged and the write buffer taken from the heap
+ * for the put, both given back after it, with the PC quiet: it sends nothing between its last line and the answer
+ */
 static void put(const char *path, const uint32_t size, const uint32_t crc) {
     char part[PATH_LENGTH + 8] = {};
     snprintf(part, sizeof(part), "%s.part", path);
     make_folder(path);
     remove(part);
+
+    std::unique_ptr<uint8_t[]> pending(new (std::nothrow) uint8_t[PUT_WRITE_BUFFER]);
+
+    if (!pending) {
+        LOG_ERROR("ER1716", "Serial files: no memory for a write buffer of %u bytes", (unsigned) PUT_WRITE_BUFFER);
+        answer_error("memory");
+        return;
+    }
 
     const int fd = open(part, O_RDWR | O_CREAT | O_EXCL, 0644);
 
@@ -220,9 +310,20 @@ static void put(const char *path, const uint32_t size, const uint32_t crc) {
         return;
     }
 
-    Serial.println("FILE READY");
-    const bool received = wrapReceive(fd, size, crc);
+    // Without the larger buffer, a window of one line, as before windows
+    const bool enlarged = Serial.setRxBufferSize(PUT_RX_BUFFER) == PUT_RX_BUFFER;
+
+    if (!enlarged) {
+        LOG_ERROR("ER1717", "Serial files: no memory for a receive buffer of %u bytes", (unsigned) PUT_RX_BUFFER);
+        Serial.setRxBufferSize(USUAL_RX_BUFFER);
+    }
+
+    Serial.printf("FILE READY %u\n", (unsigned) (enlarged ? PUT_WINDOW : 1));
+    const bool received = wrapReceive(fd, pending.get(), size, crc);
     close(fd);
+    pending.reset();
+    wait_for_quiet();
+    Serial.setRxBufferSize(USUAL_RX_BUFFER);
 
     if (!received) {
         remove(part);
@@ -238,7 +339,8 @@ static void put(const char *path, const uint32_t size, const uint32_t crc) {
         return;
     }
 
-    LOG_STATUS("Serial files: %s put, %lu bytes", path, (unsigned long) size);
+    LOG_STATUS("Serial files: %s put, %lu bytes, %lu ms reading lines, %lu ms writing", path, (unsigned long) size,
+               (unsigned long) readingMs, (unsigned long) writingMs);
     Serial.printf("FILE OK %s %lu\n", path, (unsigned long) size);
 }
 

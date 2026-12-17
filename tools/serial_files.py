@@ -8,10 +8,9 @@ build (NAVIPUTER_SERIAL_KEYS, info/release-checklist.md) and the port free: clos
     python tools/serial_files.py rm REMOTE [--port COM5]
 
 REMOTE is the device's path: /sd/navi/... on the card, /flash/... in the flash (in Git Bash, set MSYS_NO_PATHCONV=1,
-or it makes them Windows paths). A put goes in lines of base64, each
-acknowledged, and the device checks the size and the CRC-32 before it renames the file into place; a get is checked by
-its CRC-32 here. The device's log lines in between are printed and otherwise ignored. Uses pyserial, which
-PlatformIO's Python has.
+or it makes them Windows paths). A put goes in lines of base64, a window of them ahead of the acknowledgements, and
+the device checks the size and the CRC-32 before it renames the file into place; a get is checked by its CRC-32 here. The device's log lines in between are printed and
+otherwise ignored. Uses pyserial, which PlatformIO's Python has.
 """
 
 import argparse
@@ -28,6 +27,7 @@ CHUNK = 128             # bytes in a line of base64, as the device takes them: a
 TIMEOUT = 15            # seconds for an answer
 LINE_WAIT = 2           # seconds for a line of a file being got, before asking for it again
 RESENDS = 5
+AGAIN_PAUSE = 0.5      # seconds: a FILE AGAIN for the line just gone back to, sooner, is passed over
 
 asked_again = 0         # lines of a get asked for again, or of a put sent again
 
@@ -72,52 +72,112 @@ def command(port, text):
     port.flush()
 
 
-def send_line(port, number, chunk, wanted):
+class Answers:
     """
-    Line number of a file being put, "<n> <base64>", sent until the device has it: its answer FILE ACK with the bytes
-    it then holds, wanted. FILE AGAIN, or no answer in LINE_WAIT, sends it again, as often as RESENDS; an ACK of fewer
-    bytes answers a line sent twice, and is passed over.
+    The device's lines while a put runs: what has come is split into lines, a part kept until its line ends. With
+    wait, and nothing come, the first byte is waited for, as long as the port's timeout: a read returns as it comes,
+    where a sleep on Windows lasts as long as the system's timer tick, many times the device's answer
+    """
+
+    def __init__(self, port):
+        self.port = port
+        self.part = b""
+
+    def lines(self, wait):
+        if wait and not self.port.in_waiting:
+            self.part += self.port.read(1)
+
+        waiting = self.port.in_waiting
+        self.part += self.port.read(waiting) if waiting else b""
+        *whole, self.part = self.part.split(b"\n")
+        return [line.decode("ascii", "replace").rstrip("\r") for line in whole]
+
+
+def put(port, local, remote, drop=0):
+    """
+    The file in numbered lines of base64, "<n> <base64>", as many ahead of the device's FILE ACKs as the window it
+    gives in FILE READY. FILE AGAIN n, or no ACK for LINE_WAIT, sends again from n, or from the first line not yet
+    acknowledged; a FILE AGAIN for the line just gone back to, within AGAIN_PAUSE, comes from the lines of the window
+    sent before it, and is passed over
     """
     global asked_again
-    text = f"{number} ".encode("ascii") + base64.b64encode(chunk) + b"\n"
-
-    for attempt in range(RESENDS * 4):
-        if attempt:
-            asked_again += 1
-
-        port.write(text)
-        end = time.monotonic() + LINE_WAIT
-
-        while time.monotonic() < end:
-            line = whole_line(port, end - time.monotonic())
-
-            if not line or not line.startswith("FILE "):
-                continue
-
-            if line.startswith("FILE ERROR"):
-                sys.exit(f"Stopped at line {number}: {line}")
-
-            if line.startswith("FILE ACK") and int(line.split()[2]) >= wanted:
-                return
-
-            if line.startswith("FILE AGAIN"):
-                break
-
-    sys.exit(f"Stopped at line {number}: sent {RESENDS * 4} times")
-
-
-def put(port, local, remote):
     data = open(local, "rb").read()
     command(port, f"PUT {remote} {len(data)} {zlib.crc32(data):08x}")
+    ready = answer(port, ("FILE READY", "FILE ERROR"))
 
-    if answer(port, ("FILE READY", "FILE ERROR")) != "FILE READY":
-        sys.exit("The device did not take the file")
+    if ready is None or not ready.startswith("FILE READY"):
+        sys.exit(f"The device did not take the file: {ready}")
 
-    for number, start in enumerate(range(0, len(data), CHUNK)):
-        send_line(port, number, data[start:start + CHUNK], min(start + CHUNK, len(data)))
+    fields = ready.split()
+    window = int(fields[2]) if len(fields) > 2 else 1
+    count = (len(data) + CHUNK - 1) // CHUNK
+    dropped = set()         # lines left out once, with drop
+    acknowledged = 0        # lines the device has
+    following = 0           # the next line to send
+    stalls = 0
+    progress = time.monotonic()
+    rewound_to, rewound_at = -1, 0.0
+    answers = Answers(port)
+    started = time.monotonic()
+    port.timeout = 0.1
 
-    again = f", {asked_again} lines sent again" if asked_again else ""
-    print(f"{len(data)} bytes sent{again}")
+    while acknowledged < count:
+        # The lines the window has room for in one write, once half of it is free: each write costs the USB serial's
+        # driver a millisecond or so on Windows, however short, and the ACKs free a line at a time
+        batch = []
+        room = acknowledged + window - following
+        refill = room >= (window + 1) // 2 or following + room >= count
+
+        while refill and following < count and following < acknowledged + window:
+            chunk = data[following * CHUNK:(following + 1) * CHUNK]
+
+            if drop and following % drop == drop - 1 and following not in dropped:
+                dropped.add(following)
+                following += 1
+                continue
+
+            batch.append(f"{following} ".encode("ascii") + base64.b64encode(chunk) + b"\n")
+            following += 1
+
+        if batch:
+            port.write(b"".join(batch))
+
+        for line in answers.lines(following >= min(count, acknowledged + window)):
+            if line.startswith("FILE ERROR"):
+                sys.exit(f"Stopped at line {acknowledged}: {line}")
+
+            if line.startswith("FILE ACK"):
+                had = int(line.split()[2])
+                lines = count if had >= len(data) else had // CHUNK
+
+                if lines > acknowledged:
+                    acknowledged, progress, stalls = lines, time.monotonic(), 0
+
+            elif line.startswith("FILE AGAIN"):
+                wanted = int(line.split()[2])
+                recent = wanted == rewound_to and time.monotonic() - rewound_at < AGAIN_PAUSE
+
+                if wanted >= acknowledged and not recent:
+                    following, rewound_to, rewound_at = wanted, wanted, time.monotonic()
+                    asked_again += 1
+
+            elif line:
+                print(f"  device: {line}")
+
+        if time.monotonic() - progress > LINE_WAIT:
+            stalls += 1
+
+            if stalls > RESENDS * 4:
+                sys.exit(f"Stopped at line {acknowledged}: no acknowledgement, {stalls} times")
+
+            following, progress = acknowledged, time.monotonic()
+            asked_again += 1
+
+    port.timeout = 1
+    seconds = time.monotonic() - started
+    again = f", {asked_again} times sent again" if asked_again else ""
+    print(f"{len(data)} bytes sent in {seconds:.1f} s, {len(data) / 1024 / max(seconds, 0.001):.0f} KB/s, "
+          f"window {window}{again}")
     line = answer(port, ("FILE OK", "FILE ERROR"))
     print(line or "No answer at the end")
     return line is not None and line.startswith("FILE OK")
@@ -205,6 +265,8 @@ def main():
     parser.add_argument("verb", choices=("put", "get", "ls", "rm"))
     parser.add_argument("paths", nargs="+")
     parser.add_argument("--port", default="COM5")
+    parser.add_argument("--drop", type=int, default=0,
+                        help="put: leave out every DROPth line the first time it is sent, to test sending again")
     arguments = parser.parse_args()
     wanted = 1 if arguments.verb in ("ls", "rm") else 2
 
@@ -222,7 +284,7 @@ def main():
         port.reset_input_buffer()
 
         if arguments.verb == "put":
-            done = put(port, *arguments.paths)
+            done = put(port, *arguments.paths, drop=arguments.drop)
         elif arguments.verb == "get":
             done = get(port, *arguments.paths)
         elif arguments.verb == "rm":
