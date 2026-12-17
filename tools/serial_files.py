@@ -15,6 +15,7 @@ PlatformIO's Python has.
 
 import argparse
 import base64
+import re
 import sys
 import time
 import zlib
@@ -24,6 +25,27 @@ import serial
 COMMAND = b"\x10"
 CHUNK = 384             # bytes in a line of base64, as the device takes them
 TIMEOUT = 15            # seconds for an answer
+LINE_WAIT = 2           # seconds for a line of a file being got, before asking for it again
+RESENDS = 5
+
+asked_again = 0         # lines of a get asked for again
+
+
+def whole_line(port, deadline=TIMEOUT):
+    """
+    The next whole line, its ending taken off. A readline that times out gives part of a line, as when the device is
+    slow to read the card: the parts are joined. None if no line ended in time.
+    """
+    end = time.monotonic() + deadline
+    line = b""
+
+    while not line.endswith(b"\n"):
+        if time.monotonic() > end:
+            return None
+
+        line += port.readline()
+
+    return line.decode("ascii", "replace").rstrip("\r\n")
 
 
 def answer(port, prefixes, deadline=TIMEOUT):
@@ -31,7 +53,7 @@ def answer(port, prefixes, deadline=TIMEOUT):
     end = time.monotonic() + deadline
 
     while time.monotonic() < end:
-        line = port.readline().decode("ascii", "replace").rstrip("\r\n")
+        line = whole_line(port, end - time.monotonic())
 
         if not line:
             continue
@@ -68,6 +90,36 @@ def put(port, local, remote):
     return line is not None and line.startswith("FILE OK")
 
 
+def next_line(port, number, received, size):
+    """
+    The base64 of line number of a file being got. The USB serial loses a whole line now and then: one late, or not a
+    numbered line of base64, is asked for again (R), as often as RESENDS; a line already had, come late after all, is
+    passed over.
+    """
+    for _ in range(RESENDS):
+        line = whole_line(port, LINE_WAIT) or ""
+        match = re.fullmatch(r"(\d+) ([A-Za-z0-9+/]+={0,2})", line)
+
+        if line.startswith("FILE ERROR"):
+            sys.exit(line)
+
+        if match and int(match.group(1)) < number:
+            continue
+
+        if match and int(match.group(1)) == number and len(match.group(2)) % 4 == 0:
+            return match.group(2)
+
+        # A fragment of base64 is a line whose start was lost: counted, not shown
+        if line and not re.fullmatch(r"[A-Za-z0-9+/= ]+", line):
+            print(f"  device: {line}")
+
+        global asked_again
+        asked_again += 1
+        port.write(b"R")
+
+    sys.exit(f"No line after {received} of {size} bytes, asked {RESENDS} times")
+
+
 def get(port, remote, local):
     command(port, f"GET {remote}")
     line = answer(port, ("FILE BEGIN", "FILE ERROR"))
@@ -79,11 +131,7 @@ def get(port, remote, local):
     data = bytearray()
 
     while len(data) < size:
-        line = port.readline().decode("ascii", "replace").strip()
-
-        if not line:
-            sys.exit(f"No more lines after {len(data)} of {size} bytes")
-
+        line = next_line(port, len(data) // CHUNK, len(data), size)
         data += base64.b64decode(line)
         port.write(b"A")
 
@@ -93,7 +141,8 @@ def get(port, remote, local):
         sys.exit(f"The file did not check: {end}")
 
     open(local, "wb").write(data)
-    print(f"{remote}: {size} bytes into {local}, CRC-32 checked")
+    again = f", {asked_again} lines asked for again" if asked_again else ""
+    print(f"{remote}: {size} bytes into {local}, CRC-32 checked{again}")
     return True
 
 

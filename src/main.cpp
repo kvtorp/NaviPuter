@@ -179,6 +179,11 @@ void setup() {
 
     WiFi.mode(WIFI_OFF);
 
+#if NAVIPUTER_SERIAL_KEYS
+    // Debug builds: room for a whole line of a serial file each way, 514 bytes; the USB serial's 256 drop the rest
+    Serial.setRxBufferSize(SERIAL_FILE_BUFFER);
+    Serial.setTxBufferSize(SERIAL_FILE_BUFFER);
+#endif
     Serial.begin(115200);
 
 #if NAVIPUTER_SERIAL_KEYS

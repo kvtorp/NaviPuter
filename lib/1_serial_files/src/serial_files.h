@@ -6,6 +6,8 @@
 #ifndef NAVIPUTER_SERIAL_FILES_H
 #define NAVIPUTER_SERIAL_FILES_H
 
+#include <stddef.h>
+
 /*
  * One command, read from Serial after the command character (0x10, which the keyboard hands over), and carried out
  * before anything else runs. Each is a line; the device answers in lines starting "FILE ", straight to Serial whatever
@@ -14,13 +16,17 @@
  *     PUT <path> <size> <crc32>   the file in lines of base64, each answered "FILE ACK <bytes so far>"; written to
  *                                 <path>.part, its size and CRC-32 (zlib's, in hex) checked, then renamed to <path>,
  *                                 replacing what was there. The folder is made if missing. "FILE OK" or "FILE ERROR"
- *     GET <path>                  "FILE BEGIN <size>", the file in lines of base64, each sent once the PC
- *                                 has answered the one before with a byte, then "FILE END <crc32>"
+ *     GET <path>                  "FILE BEGIN <size>", the file in numbered lines of base64, "<n> <base64>",
+ *                                 each sent once the PC has answered the one before with A, or sent again for R,
+ *                                 then "FILE END <crc32>"
  *     LS <folder>                 "FILE ENTRY <name> <size>" for each, a folder's size -1, then "FILE END"
  *
  * The paths are the device's: /sd/... for the card, /flash/... for the flash. A line not answered in 10 s ends the
  * command, and a file being put is then removed
  */
 void serial_file_command();
+
+// The USB serial's buffers each way, set before Serial.begin in a debug build: room for a whole line and its answer
+constexpr size_t SERIAL_FILE_BUFFER = 2048;
 
 #endif //NAVIPUTER_SERIAL_FILES_H

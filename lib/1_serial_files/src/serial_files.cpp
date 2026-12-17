@@ -66,20 +66,35 @@ static bool read_line(char *line, const size_t size) {
     return false;
 }
 
-// A byte from the PC, an acknowledgement; false if none came in time
-static bool wait_for_ack() {
+// The PC's answer to a line sent: 'A' it has it, 'R' send it again; 0 if none came in time
+static char wait_for_answer() {
     const uint32_t start = millis();
 
     while (Serial.available() <= 0) {
         if (millis() - start >= LINE_TIMEOUT_MS) {
-            return false;
+            return 0;
         }
 
         delay(1);
     }
 
-    Serial.read();
-    return true;
+    return (char) Serial.read();
+}
+
+/*
+ * A line to the PC, numbered, sent again for as long as the PC asks: the USB serial loses a whole line now and then,
+ * even with room for it, and the PC asks again when one is late. The number lets the PC drop a line it already has,
+ * when the late one comes after all. False if the PC stopped answering
+ */
+static bool send_line(const uint32_t number, const char *line) {
+    char answer = 'R';
+
+    for (int tries = 0; answer == 'R' && tries < 10; tries++) {
+        Serial.printf("%lu %s\n", (unsigned long) number, line);
+        answer = wait_for_answer();
+    }
+
+    return answer == 'A';
 }
 
 static void answer_error(const char *what) {
@@ -189,6 +204,7 @@ static void wrapSend(const int fd, const uint32_t size) {
     unsigned char line[LINE_LENGTH] = {};
     uint32_t running = 0;
     uint32_t sent = 0;
+    uint32_t number = 0;
 
     Serial.printf("FILE BEGIN %lu\n", (unsigned long) size);
 
@@ -204,12 +220,11 @@ static void wrapSend(const int fd, const uint32_t size) {
         size_t encoded = 0;
         mbedtls_base64_encode(line, sizeof(line), &encoded, chunk, (size_t) got);
         line[encoded] = '\0';
-        Serial.println((const char *) line);
         running = crc32_update(running, chunk, (size_t) got);
         sent += (uint32_t) got;
 
-        // The next line only once the PC has this one: the USB serial drops what does not fit its buffer
-        if (!wait_for_ack()) {
+        // The next line only once the PC has this one, this one again if it asks
+        if (!send_line(number++, (const char *) line)) {
             LOG_ERROR("ER1713", "Serial files: no acknowledgement after %lu bytes", (unsigned long) sent);
             answer_error("timeout");
             return;
@@ -267,7 +282,12 @@ static void list(const char *folder) {
     Serial.println("FILE END");
 }
 
-void serial_file_command() {
+// The USB serial waits this long for room before it drops what is written: longer while a file goes out, as the PC may
+// be slow to read; the usual 100 ms after, so that logging never waits long without a PC
+static constexpr uint32_t FILE_TX_TIMEOUT_MS = 2000;
+static constexpr uint32_t USUAL_TX_TIMEOUT_MS = 100;
+
+static void wrapCommand() {
     char line[LINE_LENGTH] = {};
     char verb[8] = {};
     char path[PATH_LENGTH] = {};
@@ -299,4 +319,10 @@ void serial_file_command() {
 
     LOG_ERROR("ER1711", "Serial files: no such command: %s", line);
     answer_error("command");
+}
+
+void serial_file_command() {
+    Serial.setTxTimeoutMs(FILE_TX_TIMEOUT_MS);
+    wrapCommand();
+    Serial.setTxTimeoutMs(USUAL_TX_TIMEOUT_MS);
 }
