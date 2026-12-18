@@ -10,21 +10,15 @@ static constexpr double FACE_NM = 90.0 * 60.0;
 bool nearby_start(nearby_t *nearby, const Vector3D &location) {
     // Cleared where it is: a fresh nearby_t to copy from would take its 6 KB of the loop's stack of 8
     memset(nearby->count, 0, sizeof(nearby->count));
+    memset(nearby->pending, 0, sizeof(nearby->pending));
     memset(nearby->keptCount, 0, sizeof(nearby->keptCount));
     nearby->location = location;
     nearby->hash = location_hash(location);
     return nearby->hash.buffer[0] != 0;
 }
 
-// The characters two hashes share at their start
-static int shared_start(const file_string &a, const file_string &b) {
-    int n = 0;
-
-    while (n < NEARBY_LEVELS - 1 && a.buffer[n] != 0 && a.buffer[n] == b.buffer[n]) {
-        n++;
-    }
-
-    return n;
+static double distance_from(const nearby_t &nearby, const Vector3D &location) {
+    return atan2(norm(cross(nearby.location, location)), dot(nearby.location, location));
 }
 
 // The point put among the nearest of one length, where it is near enough: the farther moved down, the farthest of a
@@ -48,18 +42,23 @@ static void keep(nearby_t *nearby, const int level, const nearby_point_t &point)
     count += count < NEARBY_KEPT ? 1 : 0;
 }
 
-void nearby_add(nearby_t *nearby, const nearby_kind_t kind, const uint32_t slot, const Vector3D &location) {
-    const file_string hash = location_hash(location);
-
-    if (hash.buffer[0] == 0) {
+void nearby_keep(nearby_t *nearby, const int level, const nearby_kind_t kind, const uint32_t slot,
+                 const Vector3D &location) {
+    if (level < 1 || level >= NEARBY_LEVELS) {
         return;
     }
 
-    const int shared = shared_start(nearby->hash, hash);
-    const double distance = atan2(norm(cross(nearby->location, location)), dot(nearby->location, location));
+    nearby->count[level]++;
+    keep(nearby, level, { slot, (float) distance_from(*nearby, location), kind });
+}
+
+void nearby_add_near(nearby_t *nearby, const nearby_kind_t kind, const uint32_t slot, const Vector3D &location,
+                     const int from) {
+    const double distance = distance_from(*nearby, location);
     const nearby_point_t point = { slot, (float) distance, kind };
 
-    for (int level = 0; level <= shared; level++) {
+    // The reach halves with every length: the first beyond it ends the place's lengths
+    for (int level = from < 1 ? 1 : from; level < NEARBY_LEVELS && distance <= nearby_reach(level); level++) {
         nearby->count[level]++;
         keep(nearby, level, point);
     }
@@ -68,7 +67,7 @@ void nearby_add(nearby_t *nearby, const nearby_kind_t kind, const uint32_t slot,
 int nearby_deepest(const nearby_t &nearby) {
     int level = NEARBY_LEVELS - 1;
 
-    while (level >= 0 && nearby.count[level] == 0) {
+    while (level >= 1 && nearby.count[level] + nearby.pending[level] == 0) {
         level--;
     }
 
@@ -77,16 +76,20 @@ int nearby_deepest(const nearby_t &nearby) {
 
 int nearby_fitting(const nearby_t &nearby, const uint32_t rows) {
     const int deepest = nearby_deepest(nearby);
-    int level = 0;
+    int level = 1;
 
-    // The counts only fall with a longer start, so the first that fits is the widest
-    while (level < deepest && nearby.count[level] > rows) {
+    // The counts only fall with a longer hash, so the first that fits is the widest
+    while (level < deepest && nearby.count[level] + nearby.pending[level] > rows) {
         level++;
     }
 
-    return deepest < 0 ? -1 : level;
+    return deepest < 1 ? 0 : level;
 }
 
 double nearby_cell_nm(const int level) {
-    return level <= 0 ? 4 * FACE_NM : FACE_NM / pow(2.0, level - 1);
+    return FACE_NM / pow(2.0, (level < 1 ? 1 : level) - 1);
+}
+
+double nearby_reach(const int level) {
+    return nearby_cell_nm(level) / 60.0 * M_PI / 180.0;
 }

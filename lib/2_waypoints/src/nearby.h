@@ -1,19 +1,23 @@
 //
-// Nearby (the user, 2026-12-18): the places near a position, by the location hash. Places near each other share the
-// start of their hashes; each character more is a quarter of the cell before. So the places near a position are those
-// whose hashes begin as its own does: found by taking characters off the end of its hash until some place shares
-// what is left, and zoomed by putting characters back on or taking more off.
+// Nearby (the user, 2026-12-18): the places near a position, by the location hash. Each character more of a hash is a
+// quarter of the cell before, and the zoom is the length of the position's hash taken.
 //
-// The places are given one at a time, read from wherever they are kept (the navigator's waypoints, the lights); kept
-// here, for every length of the shared start, are how many places share it and the nearest of them, so that zooming
-// needs no second reading. Nothing here reads a file: the self test gives it places of its own.
+// A collection's places come from its location index (info/lights.md, "The location index"), made on the PC: for
+// each cell of the position's hash it holds a list, the places within half a side of the cell, so that a place just
+// over the cell's edge is near too. The index's tree goes no deeper than a list fitting on a screen; a longer hash's
+// places are those of the deepest list within its reach. The navigator's own waypoints, a few hundred, have no index:
+// they are counted at each length by their distance, within the reach of its cell, one side, so that the cube's edges
+// are never dealt with here. So are a collection's places when the card holds no sound copy of its location index.
+//
+// Kept here, for every length, are how many places it lists and the nearest of them, so that zooming back needs no
+// second reading. Nothing here reads a file: the self test gives it places of its own.
 //
 
 #ifndef NAVIPUTER_NEARBY_H
 #define NAVIPUTER_NEARBY_H
 #include <basic_types.h>
 
-// The lengths of a shared start: 0, every place, to the whole hash
+// The lengths of a hash taken: 1, a face of the cube, to the whole hash; 0 not used
 constexpr int NEARBY_LEVELS = 17;
 // The nearest kept for each length: more than the screen shows, fewer than a page of memory
 constexpr int NEARBY_KEPT = 30;
@@ -33,26 +37,42 @@ typedef struct nearby_point_t {
 typedef struct nearby_t {
     file_string hash = {};                              // the position's
     Vector3D location = {};
-    uint32_t count[NEARBY_LEVELS] = {};                 // the places sharing at least so many characters
+    uint32_t count[NEARBY_LEVELS] = {};                 // the places listed at each length, of those read
+    uint32_t pending[NEARBY_LEVELS] = {};               // and those still to read: an index's run not yet read
     uint8_t keptCount[NEARBY_LEVELS] = {};
     nearby_point_t kept[NEARBY_LEVELS][NEARBY_KEPT] = {};   // the nearest of them, nearest first
 } nearby_t;
 
+// The cells of a position's hash a collection's location index has, one a length, as far down as it goes (NaviFication
+// formats/background_location_index.toml): each cell's run of places in the lists, its first record and its length,
+// 127 for that many or more
+typedef struct location_path_t {
+    int deepest = 0;                                    // the longest cell the index has on the way; 0 for none
+    uint32_t first[NEARBY_LEVELS] = {};
+    uint8_t length[NEARBY_LEVELS] = {};
+} location_path_t;
+
 // Started afresh around an earth-fixed location; false for a location not set
 bool nearby_start(nearby_t *nearby, const Vector3D &location);
 
-// One place, at its location: counted at every length its hash shares, and kept where it is among the nearest
-void nearby_add(nearby_t *nearby, nearby_kind_t kind, uint32_t slot, const Vector3D &location);
+// One place listed at one length: counted, and kept where it is among the nearest
+void nearby_keep(nearby_t *nearby, int level, nearby_kind_t kind, uint32_t slot, const Vector3D &location);
 
-// The longest start some place shares; -1 when no place was given
+// One place by its distance: listed at every length from the one given whose reach it is within
+void nearby_add_near(nearby_t *nearby, nearby_kind_t kind, uint32_t slot, const Vector3D &location, int from = 1);
+
+// The longest length listing some place, read or still to read; 0 when there is none
 int nearby_deepest(const nearby_t &nearby);
 
-// The widest view whose places all fit in so many rows (the user, 2026-12-18): the shortest start shared by no more
-// than that many; the longest start shared where even that has more; -1 when no place was given
+// The widest view whose places all fit in so many rows (the user, 2026-12-18): the shortest length listing no more
+// than that many, read or to read; the deepest where even that lists more; 0 when there is no place
 int nearby_fitting(const nearby_t &nearby, uint32_t rows);
 
-// The side of a cell of a start of so many characters, nautical miles: a face of the cube, a quarter of the Earth,
-// some 5400 nm, halved with every character after it; the whole Earth for none
+// The side of a cell of a hash of so many characters, nautical miles: a face of the cube, a quarter of the Earth,
+// some 5400 nm, halved with every character after it
 double nearby_cell_nm(int level);
+
+// How far a length reaches for a place listed by its distance: a side of its cell, radians
+double nearby_reach(int level);
 
 #endif //NAVIPUTER_NEARBY_H

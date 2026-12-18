@@ -4,7 +4,8 @@ static Collection *lightsInUse = nullptr;
 
 Collection &lights() {
     if (lightsInUse == nullptr) {
-        lightsInUse = new Collection("Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_NAME_BACKGROUND_INDEX);
+        lightsInUse = new Collection("Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_NAME_BACKGROUND_INDEX,
+                                     FILE_NAME_BACKGROUND_LOCATION_INDEX, FILE_NAME_BACKGROUND_LOCATION_LISTS);
     }
 
     return *lightsInUse;
@@ -24,6 +25,14 @@ static uint32_t places_records(const CollectionHeader &header) {
 
 static uint32_t index_records(const CollectionIndexHeader &header) {
     return header.getVertexCount();
+}
+
+static uint32_t location_index_records(const LocationIndexHeader &header) {
+    return header.getVertexCount();
+}
+
+static uint32_t location_lists_records(const LocationListsHeader &header) {
+    return header.getEntryCount();
 }
 
 
@@ -60,9 +69,14 @@ bool CollectionIndex::readVertex(IndexVertex &target, const uint32_t number) {
 
 // ************** The collection
 
-Collection::Collection(const char *label, const char *file, const char *indexFile)
+Collection::Collection(const char *label, const char *file, const char *indexFile, const char *locationIndexFile,
+                       const char *locationListsFile)
     : name(label), places(file, FILE_TYPE_BACKGROUND_WAYPOINTS, CollectionRecord::bufferLength, places_records),
-      index(indexFile) { }
+      index(indexFile),
+      locationIndex(locationIndexFile, FILE_TYPE_BACKGROUND_LOCATION_INDEX, LocationIndexRecord::bufferLength,
+                    location_index_records),
+      locationLists(locationListsFile, FILE_TYPE_BACKGROUND_LOCATION_LISTS, LocationListsRecord::bufferLength,
+                    location_lists_records) { }
 
 bool Collection::present() {
     const bool opened = card_mounted() && places.openAny();
@@ -113,6 +127,59 @@ void Collection::autocomplete(file_string *typed) {
     }
 }
 
+// One vertex of the location index, from the first copy holding it sound
+static bool read_vertex(DataFile<LocationIndexHeader> &file, LocationIndexRecord &vertex, const uint32_t number) {
+    return file.read(vertex, [number](const LocationIndexHeader &header) -> uint32_t {
+        return number < header.getVertexCount() ? number : NOT_IN_COPY;
+    }) == RecordState::Synced;
+}
+
+bool Collection::locationPath(const file_string &hash, location_path_t *path) {
+    *path = location_path_t();
+    LocationIndexRecord vertex;
+    const bool rootRead = card_mounted() && locationIndex.openAny() && read_vertex(locationIndex, vertex, 0);
+
+    // Down the tree by the hash's characters, from the root, as far as the index has its cells
+    for (int length = 1; rootRead && length < NEARBY_LEVELS && hash.buffer[length - 1] != 0; length++) {
+        const uint8_t edge = Index::getIndexEdge(hash.buffer[length - 1]);
+        const uint32_t cell = edge < BACKGROUND_LOCATION_INDEX_EDGES ? vertex.getNext(edge) : 0;
+
+        if (cell == 0) {
+            break;
+        }
+
+        if (!read_vertex(locationIndex, vertex, cell) || (vertex.getFlags() & 1) == 0) {
+            LOG_ERROR("ER1802", "%s: the location index's cell %lu could not be read, or holds no list", name,
+                      (unsigned long) cell);
+            break;
+        }
+
+        path->deepest = length;
+        path->first[length] = vertex.getValue();
+        path->length[length] = vertex.getFlags() >> 1;
+    }
+
+    locationIndex.close();
+    return path->deepest > 0;
+}
+
+bool Collection::runEntry(const uint32_t entry, uint32_t *slot, bool *last) {
+    LocationListsRecord record;
+
+    const RecordState read = card_mounted() ? locationLists.read(record, [entry](const LocationListsHeader &header)
+            -> uint32_t { return entry < header.getEntryCount() ? entry : NOT_IN_COPY; }) : RecordState::Corrupt;
+
+    if (read != RecordState::Synced) {
+        LOG_ERROR("ER1803", "%s: entry %lu of the location lists could not be read from any copy", name,
+                  (unsigned long) entry);
+        return false;
+    }
+
+    *slot = record.getValue();
+    *last = (record.getFlags() & 1) != 0;
+    return true;
+}
+
 bool Collection::repairPlaces(const uint8_t copy) {
     CollectionRecord record;
 
@@ -123,6 +190,26 @@ bool Collection::repairIndex(const uint8_t copy) {
     CollectionIndexRecord record;
 
     return index.file.repair(copy, record, DataFile<CollectionIndexHeader>::sameHeader);
+}
+
+bool Collection::repairLocationIndex(const uint8_t copy) {
+    LocationIndexRecord record;
+
+    return locationIndex.repair(copy, record, DataFile<LocationIndexHeader>::sameHeader);
+}
+
+bool Collection::repairLocationLists(const uint8_t copy) {
+    LocationListsRecord record;
+
+    return locationLists.repair(copy, record, DataFile<LocationListsHeader>::sameHeader);
+}
+
+bool Collection::repairLocationIndexHeaderCopies(const uint8_t copy) {
+    return locationIndex.repairHeaderCopies(copy);
+}
+
+bool Collection::repairLocationListsHeaderCopies(const uint8_t copy) {
+    return locationLists.repairHeaderCopies(copy);
 }
 
 bool Collection::repairPlacesHeaderCopies(const uint8_t copy) {
@@ -136,4 +223,6 @@ bool Collection::repairIndexHeaderCopies(const uint8_t copy) {
 void Collection::close() {
     places.close();
     index.file.close();
+    locationIndex.close();
+    locationLists.close();
 }

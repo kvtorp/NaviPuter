@@ -23,28 +23,52 @@ static bool finds(Collection &collection, const file_string &typed, const uint32
 }
 
 // Whether c is a digit
+// Whether the run of the deepest cell a hash leads to in the location index lists a slot; the run's length counted
+static bool near_itself(Collection &collection, const file_string &hash, const uint32_t slot, uint32_t *length) {
+    location_path_t path;
+    bool found = false;
+    bool last = false;
+    uint32_t listed = 0;
+    *length = 0;
+
+    if (!collection.locationPath(hash, &path)) {
+        return false;
+    }
+
+    for (uint32_t entry = path.first[path.deepest]; !last && collection.runEntry(entry, &listed, &last); entry++) {
+        found = found || listed == slot;
+        (*length)++;
+    }
+
+    collection.close();
+    return found && *length == path.length[path.deepest];
+}
+
 static bool digit(const char c) {
     return c >= '0' && c <= '9';
 }
 
 /*
  * The word of a name at a place in it, the first 0; empty beyond its last. Words as NaviMeris indexes them: apart at
- * a space, and at a hyphen not between digits; a dot not between digits left out, St. is St (collections_osm.py,
- * index_words)
+ * a space, at a hyphen not between digits, and at an apostrophe after a single letter, L'Armandeche is L and
+ * Armandeche; a dot not between digits left out, St. is St (collections_osm.py, index_words; an apostrophe after a
+ * filler word too, which the device has not the list of)
  */
 static file_string word_of(const file_string &name, const int place) {
     file_string word = {};
     int at = 0;
     bool apart = true;
     size_t length = 0;
+    size_t inWord = 0;
 
     for (size_t n = 0; n < FILE_STRING_LENGTH && name.buffer[n] != 0; n++) {
         const char c = name.buffer[n];
         const bool numeric = n > 0 && digit(name.buffer[n - 1]) && digit(name.buffer[n + 1]);
 
-        if (c == ' ' || (c == '-' && !numeric)) {
+        if (c == ' ' || (c == '-' && !numeric) || (c == '\'' && inWord == 1)) {
             at += apart ? 0 : 1;
             apart = true;
+            inWord = 0;
             continue;
         }
 
@@ -53,6 +77,7 @@ static file_string word_of(const file_string &name, const int place) {
         }
 
         apart = false;
+        inWord++;
 
         if (at == place && length < FILE_STRING_LENGTH) {
             word.buffer[length++] = c;
@@ -104,6 +129,8 @@ void test_collections(self_test_t *test) {
     uint32_t foundByNumber = 0;
     uint32_t hashesAgree = 0;
     uint32_t described = 0;
+    uint32_t nearItself = 0;
+    uint32_t longestRun = 0;
     waypoint_t light;
 
     for (uint32_t n = 0; n < SAMPLES && count > 0; n++) {
@@ -138,6 +165,16 @@ void test_collections(self_test_t *test) {
             test_note(test, "lights: %s, the pipeline's hash %s, the device's %s", light.name.buffer,
                       light.locationHash.buffer, hash.buffer);
         }
+
+        uint32_t run = 0;
+        const bool near = near_itself(lights(), hash, slot, &run);
+        nearItself += near ? 1 : 0;
+        longestRun = run > longestRun ? run : longestRun;
+
+        if (!near) {
+            test_note(test, "lights: %s not in the location index's list its own hash %s leads to", light.name.buffer,
+                      hash.buffer);
+        }
     }
 
     test_note(test, "lights: %lu places, %lu of %lu read described", (unsigned long) count, (unsigned long) described,
@@ -148,5 +185,10 @@ void test_collections(self_test_t *test) {
     check_true(test, "lights: each found by WP<number>, at its slot", foundByNumber == read);
     check_true(test, "lights: the pipeline's location hash the device's", hashesAgree == read);
     check_true(test, "lights: a collection's provenance", read > 0 && light.provenance == WAYPOINT_COLLECTION);
+    // The tree is cut where a list fits on a screen: the run a hash leads to is short, but where a cell's places are
+    // more than the next character's cells part
+    test_note(test, "lights: the longest run sampled of the location index %lu places", (unsigned long) longestRun);
+    check_true(test, "lights: each in the location index's list its own hash leads to, as long as its vertex says",
+               nearItself == read);
     lights_done();
 }

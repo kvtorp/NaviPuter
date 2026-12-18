@@ -1,7 +1,8 @@
 //
 // The collections (info/lights.md, NaviFication decisions/collections.toml): background information the pipeline
 // makes, the world's lights, on the card alone in every copy of the card's set. A collection is its places, in the
-// waypoints' layout, and the index of their names, in the autocomplete index's; both read from the first copy that
+// waypoints' layout, the index of their names, in the autocomplete index's, and the index of their location hashes
+// in the same layout, with the lists of places it leads to; all read from the first copy that
 // holds a record sound, and a damaged copy marked, as the data files are (DataFile). A place is never one of the
 // navigator's own: it is read, and copied where it is used. Without the card the collection is simply not there.
 //
@@ -12,11 +13,17 @@
 #include <file_formats.h>
 #include <index.h>
 #include <waypoints.h>
+#include <nearby.h>
 
 typedef BackgroundWaypointsHeaderLayout CollectionHeader;
 typedef BackgroundWaypointsRecordLayout CollectionRecord;
 typedef BackgroundIndexHeaderLayout CollectionIndexHeader;
 typedef BackgroundIndexRecordLayout CollectionIndexRecord;
+typedef BackgroundLocationIndexHeaderLayout LocationIndexHeader;
+typedef BackgroundLocationIndexRecordLayout LocationIndexRecord;
+typedef BackgroundLocationListsHeaderLayout LocationListsHeader;
+typedef BackgroundLocationListsRecordLayout LocationListsRecord;
+
 
 /*
  * The index of a collection's names, read through its copies: looked up and autocompleted, never written, and never
@@ -43,8 +50,9 @@ protected:
 
 class Collection {
 public:
-    // label: what the navigator calls it, "Lights"; file and index: their names in each copy folder
-    Collection(const char *label, const char *file, const char *index);
+    // label: what the navigator calls it, "Lights"; the files: their names in each copy folder
+    Collection(const char *label, const char *file, const char *index, const char *locationIndexFile,
+               const char *locationListsFile);
 
     const char *label() const {
         return name;
@@ -73,11 +81,29 @@ public:
         return index.sanitise(typed);
     }
 
-    // For the file check's repair: a copy of the places, or of the index, rebuilt from the others (DataFile::repair)
+    /*
+     * The location index (the user, 2026-12-18, info/lights.md): the position's hash followed down its tree as far as
+     * it goes, the cell of each length on the way with its run in the lists. False when no copy of the index can be
+     * read, or it holds nothing; then the places are read one by one, as before it
+     */
+    bool locationPath(const file_string &hash, location_path_t *path);
+
+    /*
+     * One place of a run in the location lists: its slot, and whether it is the run's last. The copy is kept open for
+     * the next, as a run is read through: close() after
+     */
+    bool runEntry(uint32_t entry, uint32_t *slot, bool *last);
+
+    // For the file check's repair: a copy of the places, of an index or of the lists, rebuilt from the others
+    // (DataFile::repair)
     bool repairPlaces(uint8_t copy);
     bool repairIndex(uint8_t copy);
+    bool repairLocationIndex(uint8_t copy);
+    bool repairLocationLists(uint8_t copy);
     bool repairPlacesHeaderCopies(uint8_t copy);
     bool repairIndexHeaderCopies(uint8_t copy);
+    bool repairLocationIndexHeaderCopies(uint8_t copy);
+    bool repairLocationListsHeaderCopies(uint8_t copy);
 
     // Every copy closed: the card may go, or the copies in use change
     void close();
@@ -86,10 +112,13 @@ private:
     const char *name;
     DataFile<CollectionHeader> places;
     CollectionIndex index;
+    DataFile<LocationIndexHeader> locationIndex;
+    DataFile<LocationListsHeader> locationLists;
 };
 
 /*
- * The lights of the world (FILE_NAME_BACKGROUND_WAYPOINTS, FILE_NAME_BACKGROUND_INDEX): made on the heap when first
+ * The lights of the world (FILE_NAME_BACKGROUND_WAYPOINTS, FILE_NAME_BACKGROUND_INDEX, and the location index and
+ * lists): made on the heap when first
  * used, and given back by lights_done(). Their buffers take some 1 KB, which the indexes built in memory need while
  * nothing reads the lights (ram_files.h); what the data files know of the copies' health is kept apart (copy_health),
  * so nothing is lost by it

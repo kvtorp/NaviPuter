@@ -38,43 +38,109 @@ void NearbyPlaces::enter() {
     waypoint_t waypoint;
     const uint32_t slots = waypointLibrary.slotCount();
 
-    // The navigator's own: not those kept only for routes, nor the device's places, ORIGIN among them
+    // The navigator's own, by their distance: not those kept only for routes, nor the device's places, ORIGIN among
+    // them
     for (uint32_t slot = 0; slot < slots; slot++) {
         const bool got = waypointLibrary.get(slot, &waypoint);
 
         if (got && !waypoint.deleted && !waypoint.routeOnly && !is_place_number(waypoint.number)) {
-            nearby_add(nearby.get(), NEARBY_WAYPOINT, slot, waypoint.position.location);
+            nearby_add_near(nearby.get(), NEARBY_WAYPOINT, slot, waypoint.position.location);
         }
     }
 
-    // The lights, where the card has them: their copy kept open from one to the next
-    const uint32_t lightCount = lights().present() ? lights().count() : 0;
+    // The lights by their location index, each length's run read when it is shown; without a sound copy of it, every
+    // light read, by its distance
+    indexed = lights().locationPath(nearby->hash, &path);
+    uint32_t lightsRead = 0;
+
+    for (int length = 1; indexed && length <= path.deepest; length++) {
+        nearby->pending[length] = path.length[length];
+    }
+
+    if (indexed) {
+        lightsRead = readRun(path.deepest);
+    }
+
+    const uint32_t lightCount = !indexed && lights().present() ? lights().count() : 0;
 
     for (uint32_t slot = 0; slot < lightCount; slot++) {
         if (lights().get(slot, &waypoint, true)) {
-            nearby_add(nearby.get(), NEARBY_LIGHT, slot, waypoint.position.location);
+            nearby_add_near(nearby.get(), NEARBY_LIGHT, slot, waypoint.position.location);
+            lightsRead++;
         }
     }
 
     lights_done();
     // Opened at the widest view that fits on the screen: a place itself, alone at the deepest, is not the answer
     level = nearby_fitting(*nearby, NEARBY_WINDOW);
-    LOG_STATUS("Nearby: %lu waypoint slots and %lu lights read in %lu ms, opened at a start of %d characters",
-               (unsigned long) slots, (unsigned long) lightCount, millis() - started, level);
+    LOG_STATUS("Nearby: %lu waypoint slots and %lu lights read in %lu ms, %s, opened at %d characters", (unsigned long)
+               slots, (unsigned long) lightsRead, millis() - started, indexed ? "by the location index" :
+               "every light, no location index", level);
 
-    if (level < 0) {
+    if (level < 1) {
         screen.message.show(parent, "Nothing near:\nno waypoints,\nno lights");
         return;
     }
 
+    readLevel();
     draw();
+}
+
+/*
+ * The run of the location index at a length, read and listed there. The deepest run lists, too, its places within the
+ * reach of each longer length, as the tree goes no deeper: a longer hash's list is a part of the deepest's. The
+ * number of lights read
+ */
+uint32_t NearbyPlaces::readRun(const int length) {
+    waypoint_t waypoint;
+    uint32_t entry = path.first[length];
+    uint32_t slot = 0;
+    bool last = false;
+    uint32_t read = 0;
+
+    nearby->pending[length] = 0;
+
+    while (!last && lights().runEntry(entry, &slot, &last)) {
+        if (lights().get(slot, &waypoint, true)) {
+            nearby_keep(nearby.get(), length, NEARBY_LIGHT, slot, waypoint.position.location);
+
+            if (length == path.deepest) {
+                nearby_add_near(nearby.get(), NEARBY_LIGHT, slot, waypoint.position.location, length + 1);
+            }
+
+            read++;
+        }
+
+        entry++;
+    }
+
+    return read;
+}
+
+// The level shown read, where its run is still to read: a wide one, of thousands, takes some seconds
+void NearbyPlaces::readLevel() {
+    if (!indexed || level < 1 || level > path.deepest || nearby->pending[level] == 0) {
+        return;
+    }
+
+    const unsigned long started = millis();
+
+    if (nearby->pending[level] > NEARBY_WINDOW) {
+        screen.clearScreen();
+        screen.println("Looking wider...");
+        screen.update();
+    }
+
+    const uint32_t read = readRun(level);
+    lights_done();
+    LOG_STATUS("Nearby: %lu lights of %d characters read in %lu ms", (unsigned long) read, level, millis() - started);
 }
 
 void NearbyPlaces::released() {
     nearby.reset();
 }
 
-// The places listed at the zoom: those kept of the start shared
+// The places listed at the zoom: those kept of its cell
 uint32_t NearbyPlaces::shown() const {
     return nearby->keptCount[level];
 }
@@ -94,17 +160,13 @@ void NearbyPlaces::draw() {
     const double cell = nearby_cell_nm(level);
     snprintf(size, sizeof(size), cell < 1 ? "%.1fnm" : "%.0fnm", cell);
 
-    // The start shared, as the eye counts it, how many share it, and the cell's side where there is room
-    if (level == 0) {
-        snprintf(heading, sizeof(heading), "Earth %lu", (unsigned long) nearby->count[0]);
-    } else {
-        snprintf(heading, sizeof(heading), "%.*s %lu ~%s", level, nearby->hash.buffer,
-                 (unsigned long) nearby->count[level], size);
+    // The cell, as the eye counts it, how many it lists, and its side where there is room
+    snprintf(heading, sizeof(heading), "%.*s %lu ~%s", level, nearby->hash.buffer,
+             (unsigned long) nearby->count[level], size);
 
-        if (strlen(heading) > 20) {
-            snprintf(heading, sizeof(heading), "%.*s %lu", level, nearby->hash.buffer,
-                     (unsigned long) nearby->count[level]);
-        }
+    if (strlen(heading) > 20) {
+        snprintf(heading, sizeof(heading), "%.*s %lu", level, nearby->hash.buffer,
+                 (unsigned long) nearby->count[level]);
     }
 
     screen.clearScreen();
@@ -134,14 +196,15 @@ bool NearbyPlaces::notifyCharacter(const char c) {
         return false;
     }
 
-    // q a character more, as far as the longest start a place shares; w a character less, as far as the whole Earth
+    // q a character more, as far as the longest a place is listed at; w a character less, as far as a face of the cube
     const bool in = (c == 'q' || c == 'Q') && level < nearby_deepest(*nearby);
-    const bool out = (c == 'w' || c == 'W') && level > 0;
+    const bool out = (c == 'w' || c == 'W') && level > 1;
 
     if (in || out) {
         level += in ? 1 : -1;
         marked = 0;
         first = 0;
+        readLevel();
         draw();
         return false;
     }

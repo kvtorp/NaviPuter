@@ -31,6 +31,10 @@ static const char *data_file_label(const uint8_t fileType) {
             return "Lights";
         case FILE_TYPE_BACKGROUND_INDEX:
             return "Light idx";
+        case FILE_TYPE_BACKGROUND_LOCATION_INDEX:
+            return "Light loc";
+        case FILE_TYPE_BACKGROUND_LOCATION_LISTS:
+            return "Light lst";
         default:
             return "?";
     }

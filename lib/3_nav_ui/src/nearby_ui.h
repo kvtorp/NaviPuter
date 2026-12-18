@@ -12,8 +12,8 @@
 #include <waypoint_types.h>
 
 /*
- * Nearby: the places whose location hashes begin as the origin's (or destination's) does, as far as the longest start
- * any place shares, nearest first. The heading line gives the start shared and how many share it, a light is marked *,
+ * Nearby: the places listed at a cell of the origin's (or destination's) hash, nearest first, from the widest view
+ * that fits on the screen. The heading line gives the cell and how many it lists, a light is marked *,
  * each place has its distance in nautical miles. q zooms in, a character more, w out, a character less; the arrows
  * move the mark, - and = a page. Enter shows the place marked: its name, its character, its position, its course and
  * distance from the origin, with 1 the origin, 2 the destination, as Find does; Esc back to the list, and from the
@@ -38,6 +38,8 @@ private:
     const bool fromOrigin;
     position_coords around = {};
     std::unique_ptr<nearby_t> nearby;   // Some 6 KB, from the heap while the page is open
+    location_path_t path;   // The cells of the hash in the lights' location index
+    bool indexed = false;   // Whether the lights come by it
     int level = 0;          // The characters of the hash shared
     uint32_t marked = 0;
     uint32_t first = 0;     // The first in the window
@@ -51,6 +53,8 @@ private:
     waypoint_t chosen;
 
     uint32_t shown() const;
+    uint32_t readRun(int length);
+    void readLevel();
     bool read(const nearby_point_t &point, waypoint_t *waypoint);
     void draw();
     void drawChosen();

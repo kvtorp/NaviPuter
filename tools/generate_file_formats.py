@@ -362,7 +362,7 @@ def bodies_lines(definitions):
 
 
 def background_files(definitions):
-    """The file names of the background types, from the collection: BACKGROUND_WAYPOINTS its file, the index its index."""
+    """The file names of the background types, from the collection: BACKGROUND_WAYPOINTS its file, the indexes and lists theirs."""
     if len(definitions.collections) > 1:
         raise GenerationError("more than one collection: the device keeps its copies by the file type")
 
@@ -371,6 +371,8 @@ def background_files(definitions):
     for collection in definitions.collections:
         files["BACKGROUND_WAYPOINTS"] = collection.file
         files["BACKGROUND_INDEX"] = collection.index
+        files["BACKGROUND_LOCATION_INDEX"] = collection.location_index
+        files["BACKGROUND_LOCATION_LISTS"] = collection.location_lists
 
     return files
 

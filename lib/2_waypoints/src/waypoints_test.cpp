@@ -245,8 +245,10 @@ void test_waypoints(self_test_t *test) {
 }
 
 /*
- * Nearby, off Tarifa: a place a mile away, one some 30 miles off, one across the ocean, and the far side of the Earth.
- * The mile shares the longest start and is the one found first; zooming out takes in the others in order of distance
+ * Nearby, off Tarifa: a place a mile away, one some 15 miles off, one across the ocean, and the far side of the Earth,
+ * listed by their distance as the navigator's waypoints are. The mile reaches the longest length and is the one found
+ * first; zooming out takes in the others in order of distance. Then a run of a location index: listed at its length,
+ * and a run still to read counted where the view is chosen
  */
 void test_nearby(self_test_t *test) {
     const position_coords tarifa = position_at_lat_lon(36.0, -5.6);
@@ -266,37 +268,50 @@ void test_nearby(self_test_t *test) {
 
     check_true(test, "nearby: none around a position not set", !nearby_start(&nearby, { 0, 0, 0 }));
     check_true(test, "nearby: started around Tarifa", nearby_start(&nearby, tarifa.location));
-    check_true(test, "nearby: nothing given, nothing found", nearby_deepest(nearby) == -1);
+    check_true(test, "nearby: nothing given, nothing found",
+               nearby_deepest(nearby) == 0 && nearby_fitting(nearby, 6) == 0);
 
-    nearby_add(&nearby, NEARBY_LIGHT, 7, antipode.location);
-    nearby_add(&nearby, NEARBY_WAYPOINT, 3, ceuta.location);
-    nearby_add(&nearby, NEARBY_LIGHT, 5, azores.location);
-    nearby_add(&nearby, NEARBY_WAYPOINT, 1, mile.location);
+    nearby_add_near(&nearby, NEARBY_LIGHT, 7, antipode.location);
+    nearby_add_near(&nearby, NEARBY_WAYPOINT, 3, ceuta.location);
+    nearby_add_near(&nearby, NEARBY_LIGHT, 5, azores.location);
+    nearby_add_near(&nearby, NEARBY_WAYPOINT, 1, mile.location);
 
+    // A mile is within the reach of 13 characters, 1.3 nm, not of 14, 0.66 nm
     const int deepest = nearby_deepest(nearby);
     const nearby_point_t &first = nearby.kept[deepest][0];
-    check_true(test, "nearby: the mile found first, alone at the longest start",
-               deepest > 5 && nearby.count[deepest] == 1 && first.kind == NEARBY_WAYPOINT && first.slot == 1);
+    check_true(test, "nearby: the mile found first, alone at the longest length, 13 characters",
+               deepest == 13 && nearby.count[deepest] == 1 && first.kind == NEARBY_WAYPOINT && first.slot == 1);
     check_near(test, "nearby: its distance", first.distance / RADIANS_PER_NM, 0.97, 0.05, " nm");
 
     bool fewer = true;
 
-    for (int level = 1; level < NEARBY_LEVELS; level++) {
+    for (int level = 2; level < NEARBY_LEVELS; level++) {
         fewer = fewer && nearby.count[level] <= nearby.count[level - 1];
     }
 
-    const nearby_point_t *all = nearby.kept[0];
-    check_true(test, "nearby: fewer places at every longer start, all four at none", fewer && nearby.count[0] == 4);
-    check_true(test, "nearby: all of them in order of distance",
-               nearby.keptCount[0] == 4 && all[0].slot == 1 && all[1].slot == 3 && all[2].slot == 5 &&
-               all[3].slot == 7);
+    const nearby_point_t *all = nearby.kept[1];
+    check_true(test, "nearby: fewer places at every longer length; the far side of the Earth at none",
+               fewer && nearby.count[1] == 3);
+    check_true(test, "nearby: a face of the cube's reach, all three in order of distance",
+               nearby.keptCount[1] == 3 && all[0].slot == 1 && all[1].slot == 3 && all[2].slot == 5);
 
-    // Opened where the places fit: all four in four rows, fewer rows a longer start, one row the mile alone
+    // Opened where the places fit: all three in three rows, two rows a longer length, one row the mile alone
     const int fitTwo = nearby_fitting(nearby, 2);
     check_true(test, "nearby: opened at the widest view that fits",
-               nearby_fitting(nearby, 4) == 0 && fitTwo > 0 && nearby.count[fitTwo] <= 2 &&
-               nearby.count[fitTwo - 1] > 2 && nearby_fitting(nearby, 1) <= deepest &&
-               nearby.count[nearby_fitting(nearby, 1)] == 1);
+               nearby_fitting(nearby, 3) == 1 && fitTwo > 1 && nearby.count[fitTwo] == 2 &&
+               nearby.count[fitTwo - 1] == 3 && nearby.count[nearby_fitting(nearby, 1)] == 1);
+
+    // A location index's run: listed at its length alone; still to read, counted where the view is chosen
+    nearby_keep(&nearby, 9, NEARBY_LIGHT, 11, ceuta.location);
+    nearby.pending[1] = 4;
+    nearby.pending[2] = 4;
+    check_true(test, "nearby: a run of the location index listed at its length alone",
+               nearby.count[9] == 3 && nearby.count[8] == 2 && nearby.kept[9][1].slot == 3);
+    check_true(test, "nearby: a run still to read keeps the view wider than it from fitting",
+               nearby_fitting(nearby, 3) == 3);
+    nearby_add_near(&nearby, NEARBY_LIGHT, 12, ceuta.location, 10);
+    check_true(test, "nearby: a place of the deepest run, listed from the length after it, beyond its reach",
+               nearby.count[10] == 1);
     check_near(test, "nearby: a cell of one character, a face of the cube", nearby_cell_nm(1), 5400, 0, " nm");
     check_near(test, "nearby: of the whole hash", nearby_cell_nm(NEARBY_LEVELS - 1), 5400.0 / 32768, 1e-9, " nm");
 }

@@ -453,6 +453,10 @@ file_check_counts_t check_data_files() {
         CollectionRecord collectionRecord;
         CollectionIndexHeader collectionIndexHeader;
         CollectionIndexRecord collectionIndexRecord;
+        LocationIndexHeader locationIndexHeader;
+        LocationIndexRecord locationIndexRecord;
+        LocationListsHeader locationListsHeader;
+        LocationListsRecord locationListsRecord;
 
         check_data_file<NoJoins>(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
             collectionHeader, collectionRecord,
@@ -464,6 +468,16 @@ file_check_counts_t check_data_files() {
             collectionHeader);
         check_header_copies(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
             collectionIndexHeader);
+        check_data_file<NoJoins>(counts, "Light locations", FILE_NAME_BACKGROUND_LOCATION_INDEX,
+            FILE_TYPE_BACKGROUND_LOCATION_INDEX, locationIndexHeader, locationIndexRecord,
+            [](LocationIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+        check_data_file<NoJoins>(counts, "Light lists", FILE_NAME_BACKGROUND_LOCATION_LISTS,
+            FILE_TYPE_BACKGROUND_LOCATION_LISTS, locationListsHeader, locationListsRecord,
+            [](LocationListsHeader &h) -> uint32_t { return h.getEntryCount(); });
+        check_header_copies(counts, "Light locations", FILE_NAME_BACKGROUND_LOCATION_INDEX,
+            FILE_TYPE_BACKGROUND_LOCATION_INDEX, locationIndexHeader);
+        check_header_copies(counts, "Light lists", FILE_NAME_BACKGROUND_LOCATION_LISTS,
+            FILE_TYPE_BACKGROUND_LOCATION_LISTS, locationListsHeader);
     }
 
     check_header_copies(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
@@ -611,6 +625,12 @@ file_repair_counts_t repair_files() {
     repair_data_file(counts, FILE_TYPE_BACKGROUND_INDEX,
                      [](const uint8_t copy) -> bool { return lights().repairIndex(copy); },
                      [](const uint8_t copy) -> bool { return lights().repairIndexHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_BACKGROUND_LOCATION_INDEX,
+                     [](const uint8_t copy) -> bool { return lights().repairLocationIndex(copy); },
+                     [](const uint8_t copy) -> bool { return lights().repairLocationIndexHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_BACKGROUND_LOCATION_LISTS,
+                     [](const uint8_t copy) -> bool { return lights().repairLocationLists(copy); },
+                     [](const uint8_t copy) -> bool { return lights().repairLocationListsHeaderCopies(copy); });
     lights_done();
 
     // The body index is derived: rebuilt from the catalogues
