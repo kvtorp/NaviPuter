@@ -155,15 +155,20 @@ uint32_t medium_misreads(medium_t medium);
 // The count as kept, at startup
 void set_medium_misreads(medium_t medium, uint32_t misreads);
 
-// The health of a copy of the data file of fileType, 0 to DATA_COPIES - 1: of the copies in use, the navigator's or
-// the self test's
-copy_health_t &copy_health(uint8_t fileType, uint8_t copy);
+// The health of a copy, 0 to DATA_COPIES - 1, of the data file at slot of DATA_FILES (data_file_slot): of the copies
+// in use, the navigator's or the self test's. Kept by the file, as a background type has a file for each collection
+// (the user, 2026-12-18)
+copy_health_t &file_copy_health(uint8_t slot, uint8_t copy);
 
 // The health of a copy of the navigator's, whichever copies are in use: for the system store, which keeps it
-copy_health_t &navigator_copy_health(uint8_t fileType, uint8_t copy);
+copy_health_t &navigator_file_health(uint8_t slot, uint8_t copy);
 
-// The place of a data file in DATA_FILE_TYPES; DATA_FILE_COUNT if it is not a data file
-uint8_t data_file_slot(uint8_t fileType);
+// The place in DATA_FILES of the data file of fileType and number among the files of the type, a collection's number
+// for a background file, else 0; DATA_FILE_COUNT if there is none
+uint8_t data_file_slot(uint8_t fileType, uint8_t number = 0);
+
+// The place in DATA_FILES of the data file of fileType so named; DATA_FILE_COUNT if there is none
+uint8_t data_file_slot_named(uint8_t fileType, const char *name);
 
 /*
  * Whether the card mounted at startup: a decision point of the whole device (info/file-hardening.md). Without it the

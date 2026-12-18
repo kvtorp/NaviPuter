@@ -1200,7 +1200,7 @@ static void test_respan(self_test_t *test) {
         return;
     }
 
-    const copy_health_t before = copy_health(FILE_TYPE_SOLAR_EPHEMERIS, flash);
+    const copy_health_t before = file_copy_health(data_file_slot(FILE_TYPE_SOLAR_EPHEMERIS), flash);
     const bool rebuilt = solarSystemEphemeris.respan(flash, cardStart + RESPAN_FIRST_DAY, RESPAN_DAYS);
     check_true(test, "flash span: the flash copy rebuilt with days of its own, every record sound", rebuilt);
 
@@ -1214,7 +1214,7 @@ static void test_respan(self_test_t *test) {
                       files_same(path, RESPAN_EXPECTED);
     check_true(test, "flash span: the flash copy the same as made from the card's, every record rebased", same);
 
-    const copy_health_t &after = copy_health(FILE_TYPE_SOLAR_EPHEMERIS, flash);
+    const copy_health_t &after = file_copy_health(data_file_slot(FILE_TYPE_SOLAR_EPHEMERIS), flash);
     check_true(test, "flash span: the health counts of the flash copy as before, nothing marked",
                after.recordsRepaired == before.recordsRepaired && after.repairsFailed == before.repairsFailed &&
                !after.damaged);

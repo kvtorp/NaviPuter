@@ -69,17 +69,19 @@ def generated_types():
     with open(os.path.join(PROJECT, "lib", "0_records", "src", "file_formats_types.h"), encoding="utf-8") as f:
         text = f.read()
 
-    data_files = set(re.findall(r"// ([\w.-]+), made by the pipeline", text))
-    # Background information, on the card's copies alone
-    background_types = set(re.findall(r"FILE_STORAGE_(\w+) = STORAGE_BACKGROUND;", text))
-    names = dict(re.findall(r'FILE_NAME_(\w+) = "([\w.-]*)";', text))
-    background = {names[t] for t in background_types if names.get(t)}
+    # Each data file by its name, of DATA_FILES: its type; background information, on the card's copies alone, is a
+    # collection's, with a label
+    entries = re.findall(r'\{ FILE_TYPE_(\w+), \d+, "([\w.-]+)", "(\w*)" \},', text)
+    types = {name: file_type for file_type, name, label in entries}
+    data_files = set(types)
+    background = {name for file_type, name, label in entries if label}
     copies = {medium.lower(): int(count) for medium, count in re.findall(r"DATA_SET_([A-Z]+)_COPIES = (\d+);", text)}
     header_copies = {medium.lower(): int(count)
                      for medium, count in re.findall(r"DATA_SET_([A-Z]+)_HEADER_COPIES = (\d+);", text)}
-    header_sizes = dict(re.findall(r"// ([\w.-]+): header and record.*\nconstexpr size_t \w+_HEADER_SIZE = (\d+);",
-                                   text))
-    return data_files, background, copies, header_copies, {name: int(size) for name, size in header_sizes.items()}
+    type_sizes = dict(re.findall(r"\(FILE_TYPE_(\w+)\): header and record.*\nconstexpr size_t \w+_HEADER_SIZE = (\d+);",
+                                 text))
+    header_sizes = {name: int(type_sizes[file_type]) for name, file_type in types.items()}
+    return data_files, background, copies, header_copies, header_sizes
 
 
 def copy_card(card):

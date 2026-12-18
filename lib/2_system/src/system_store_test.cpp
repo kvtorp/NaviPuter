@@ -154,7 +154,45 @@ static void wrap_test_medium(self_test_t *test) {
                damaged && !read_medium_health(TEST_MEDIUM, &misreads) && misreads == 0);
 }
 
+// Each data file its own place, where its health is kept (the user, 2026-12-18): found by its type and number, and by
+// its type and name; each collection's four files in four places of their own
+static void test_health_by_file(self_test_t *test) {
+    uint32_t wrong = 0;
+
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
+        const data_file_t &file = DATA_FILES[slot];
+        wrong += data_file_slot(file.fileType, file.number) == slot ? 0 : 1;
+        wrong += data_file_slot_named(file.fileType, file.name) == slot ? 0 : 1;
+    }
+
+    check_near(test, "health by file: every data file found at its place, by its number and by its name", wrong, 0, 0,
+               " wrong");
+
+    uint32_t shared = 0;
+
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        const collection_files_t &files = COLLECTIONS[number];
+        const uint8_t slots[] = {
+            data_file_slot_named(FILE_TYPE_BACKGROUND_WAYPOINTS, files.places),
+            data_file_slot_named(FILE_TYPE_BACKGROUND_INDEX, files.index),
+            data_file_slot_named(FILE_TYPE_BACKGROUND_LOCATION_INDEX, files.locationIndex),
+            data_file_slot_named(FILE_TYPE_BACKGROUND_LOCATION_LISTS, files.locationLists),
+        };
+
+        for (const uint8_t slot : slots) {
+            shared += slot < DATA_FILE_COUNT && DATA_FILES[slot].number == number ? 0 : 1;
+        }
+    }
+
+    check_near(test, "health by file: each collection's files at places of their own, of its number", shared, 0, 0,
+               " wrong");
+    check_true(test, "health by file: a name of no data file has no place",
+               data_file_slot_named(FILE_TYPE_BACKGROUND_WAYPOINTS, "none.bin") == DATA_FILE_COUNT);
+}
+
 void test_system_store(self_test_t *test) {
+    test_health_by_file(test);
+
     const bool folderMade = use_self_test_files(true);
     use_self_test_files(false);
 

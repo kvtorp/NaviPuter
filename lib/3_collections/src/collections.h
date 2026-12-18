@@ -117,12 +117,15 @@ private:
 };
 
 /*
- * The lights of the world (FILE_NAME_BACKGROUND_WAYPOINTS, FILE_NAME_BACKGROUND_INDEX, and the location index and
- * lists): made on the heap when first
- * used, and given back by lights_done(). Their buffers take some 1 KB, which the indexes built in memory need while
- * nothing reads the lights (ram_files.h); what the data files know of the copies' health is kept apart (copy_health),
- * so nothing is lost by it
+ * The collection of number, of COLLECTIONS (file_formats_types.h): made on the heap when first used, and given back by
+ * collections_done(). Their buffers take some 1 KB each, which the indexes built in memory need while nothing reads
+ * the collections (ram_files.h); what the data files know of the copies' health is kept apart (file_copy_health), so
+ * nothing is lost by it
  */
+Collection &collection(uint8_t number);
+void collections_done();
+
+// The lights of the world, COLLECTION_LIGHTS; lights_done() gives back every collection
 Collection &lights();
 void lights_done();
 

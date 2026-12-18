@@ -324,7 +324,7 @@ static void check_data_file(file_check_counts_t &counts, const char *label, cons
         tally(counts, result, false);
         counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
 
-        copy_health_t &health = copy_health(fileType, copy);
+        copy_health_t &health = file_copy_health(data_file_slot_named(fileType, file), copy);
         health.damaged = health.damaged || result == FILE_CHECK_BAD;
         health.outOfOrder = health.outOfOrder || joins.broken > 0;
         health.lastCheckBoot = boot_number();
@@ -397,7 +397,7 @@ static void check_header_copies(file_check_counts_t &counts, const char *label, 
 
             const int fileDescriptor = pathMade ? open_file(path, O_RDONLY) : -1;
 
-            copy_health_t &health = copy_health(fileType, copy);
+            copy_health_t &health = file_copy_health(data_file_slot_named(fileType, file), copy);
 
             if (fileDescriptor < 0) {
                 LOG_ERROR("ER0541", "%s: missing", name);
@@ -475,27 +475,35 @@ file_check_counts_t check_background_files() {
     LocationIndexRecord locationIndexRecord;
     LocationListsHeader locationListsHeader;
     LocationListsRecord locationListsRecord;
+    char label[32];
 
-    check_data_file<NoJoins>(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
-        collectionHeader, collectionRecord,
-        [](CollectionHeader &h) -> uint32_t { return h.getNumSlots(); });
-    check_data_file<NoJoins>(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
-        collectionIndexHeader, collectionIndexRecord,
-        [](CollectionIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
-    check_header_copies(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
-        collectionHeader);
-    check_header_copies(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
-        collectionIndexHeader);
-    check_data_file<NoJoins>(counts, "Light locations", FILE_NAME_BACKGROUND_LOCATION_INDEX,
-        FILE_TYPE_BACKGROUND_LOCATION_INDEX, locationIndexHeader, locationIndexRecord,
-        [](LocationIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
-    check_data_file<NoJoins>(counts, "Light lists", FILE_NAME_BACKGROUND_LOCATION_LISTS,
-        FILE_TYPE_BACKGROUND_LOCATION_LISTS, locationListsHeader, locationListsRecord,
-        [](LocationListsHeader &h) -> uint32_t { return h.getEntryCount(); });
-    check_header_copies(counts, "Light locations", FILE_NAME_BACKGROUND_LOCATION_INDEX,
-        FILE_TYPE_BACKGROUND_LOCATION_INDEX, locationIndexHeader);
-    check_header_copies(counts, "Light lists", FILE_NAME_BACKGROUND_LOCATION_LISTS,
-        FILE_TYPE_BACKGROUND_LOCATION_LISTS, locationListsHeader);
+    for (const collection_files_t &files : COLLECTIONS) {
+        snprintf(label, sizeof(label), "%s places", files.label);
+        check_data_file<NoJoins>(counts, label, files.places, FILE_TYPE_BACKGROUND_WAYPOINTS,
+            collectionHeader, collectionRecord,
+            [](CollectionHeader &h) -> uint32_t { return h.getNumSlots(); });
+        check_header_copies(counts, label, files.places, FILE_TYPE_BACKGROUND_WAYPOINTS, collectionHeader);
+
+        snprintf(label, sizeof(label), "%s index", files.label);
+        check_data_file<NoJoins>(counts, label, files.index, FILE_TYPE_BACKGROUND_INDEX,
+            collectionIndexHeader, collectionIndexRecord,
+            [](CollectionIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+        check_header_copies(counts, label, files.index, FILE_TYPE_BACKGROUND_INDEX, collectionIndexHeader);
+
+        snprintf(label, sizeof(label), "%s locations", files.label);
+        check_data_file<NoJoins>(counts, label, files.locationIndex, FILE_TYPE_BACKGROUND_LOCATION_INDEX,
+            locationIndexHeader, locationIndexRecord,
+            [](LocationIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+        check_header_copies(counts, label, files.locationIndex, FILE_TYPE_BACKGROUND_LOCATION_INDEX,
+            locationIndexHeader);
+
+        snprintf(label, sizeof(label), "%s lists", files.label);
+        check_data_file<NoJoins>(counts, label, files.locationLists, FILE_TYPE_BACKGROUND_LOCATION_LISTS,
+            locationListsHeader, locationListsRecord,
+            [](LocationListsHeader &h) -> uint32_t { return h.getEntryCount(); });
+        check_header_copies(counts, label, files.locationLists, FILE_TYPE_BACKGROUND_LOCATION_LISTS,
+            locationListsHeader);
+    }
 
     LOG_STATUS("Background check done: %d OK, %d absent, %d bad", counts.ok, counts.absent, counts.bad);
 
@@ -566,18 +574,22 @@ bool files_marked() {
     return copies_damaged() || bodyIndexDamaged || own_copies_marked();
 }
 
-typedef bool (*copy_repair_t)(uint8_t copy);
+// A repair of a copy of a data file: of the file of number among those of its type (the collection's), copy
+typedef bool (*copy_repair_t)(uint8_t number, uint8_t copy);
 
-// Every copy of one data file marked damaged, and the header copies of each set marked damaged
-static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileType, const copy_repair_t repair,
-                             const copy_repair_t repairHeaderCopies) {
+// Every copy of one data file marked damaged, and the header copies of each set marked damaged: the file of fileType and
+// number among the files of the type
+static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileType, const uint8_t number,
+                             const copy_repair_t repair, const copy_repair_t repairHeaderCopies) {
+    const uint8_t slot = data_file_slot(fileType, number);
+
     for (uint8_t copy = 0; copy < data_file_copies(fileType); copy++) {
         // A card copy marked damaged waits for the card, in flash-only mode
-        if (!copy_health(fileType, copy).damaged || !data_copy_reachable(copy)) {
+        if (!file_copy_health(slot, copy).damaged || !data_copy_reachable(copy)) {
             continue;
         }
 
-        const bool repaired = repair(copy);
+        const bool repaired = repair(number, copy);
         counts.copiesRepaired += repaired ? 1 : 0;
         counts.copiesFailed += repaired ? 0 : 1;
     }
@@ -592,7 +604,7 @@ static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileTyp
             continue;
         }
 
-        for (const bool headerCopyDamaged : copy_health(fileType, copy).headerCopyDamaged) {
+        for (const bool headerCopyDamaged : file_copy_health(slot, copy).headerCopyDamaged) {
             marked = marked || headerCopyDamaged;
         }
 
@@ -600,7 +612,7 @@ static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileTyp
             continue;
         }
 
-        const bool repaired = repairHeaderCopies(copy);
+        const bool repaired = repairHeaderCopies(number, copy);
         counts.headerSetsRepaired += repaired ? 1 : 0;
         counts.headerSetsFailed += repaired ? 0 : 1;
     }
@@ -610,37 +622,51 @@ file_repair_counts_t repair_files() {
     file_repair_counts_t counts;
     LOG_STATUS("File repair started");
 
-    repair_data_file(counts, FILE_TYPE_STAR_CATALOGUE,
-                     [](const uint8_t copy) -> bool { return starNames.repairStars(copy); },
-                     [](const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
-    repair_data_file(counts, FILE_TYPE_STAR_POSITIONS,
-                     [](const uint8_t copy) -> bool { return starPositions.repair(copy); },
-                     [](const uint8_t copy) -> bool { return starPositions.repairHeaderCopies(copy); });
-    repair_data_file(counts, FILE_TYPE_SOLAR_EPHEMERIS,
-                     [](const uint8_t copy) -> bool { return solarSystemEphemeris.repair(copy); },
-                     [](const uint8_t copy) -> bool { return solarSystemEphemeris.repairHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_STAR_CATALOGUE, 0,
+                     [](uint8_t, const uint8_t copy) -> bool { return starNames.repairStars(copy); },
+                     [](uint8_t, const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_STAR_POSITIONS, 0,
+                     [](uint8_t, const uint8_t copy) -> bool { return starPositions.repair(copy); },
+                     [](uint8_t, const uint8_t copy) -> bool { return starPositions.repairHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_SOLAR_EPHEMERIS, 0,
+                     [](uint8_t, const uint8_t copy) -> bool { return solarSystemEphemeris.repair(copy); },
+                     [](uint8_t, const uint8_t copy) -> bool { return solarSystemEphemeris.repairHeaderCopies(copy); });
     // The solar catalogue's header copies are repaired with the star catalogue's, by HeavenlyBodies
-    repair_data_file(counts, FILE_TYPE_SOLAR_CATALOGUE,
-                     [](const uint8_t copy) -> bool { return starNames.repairSolar(copy); },
-                     [](const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_SOLAR_CATALOGUE, 0,
+                     [](uint8_t, const uint8_t copy) -> bool { return starNames.repairSolar(copy); },
+                     [](uint8_t, const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
 
-    repair_data_file(counts, FILE_TYPE_JUPITER_ECLIPSES,
-                     [](const uint8_t copy) -> bool { return eclipseCalendar.repair(copy); },
-                     [](const uint8_t copy) -> bool { return eclipseCalendar.repairHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_JUPITER_ECLIPSES, 0,
+                     [](uint8_t, const uint8_t copy) -> bool { return eclipseCalendar.repair(copy); },
+                     [](uint8_t, const uint8_t copy) -> bool { return eclipseCalendar.repairHeaderCopies(copy); });
 
-    repair_data_file(counts, FILE_TYPE_BACKGROUND_WAYPOINTS,
-                     [](const uint8_t copy) -> bool { return lights().repairPlaces(copy); },
-                     [](const uint8_t copy) -> bool { return lights().repairPlacesHeaderCopies(copy); });
-    repair_data_file(counts, FILE_TYPE_BACKGROUND_INDEX,
-                     [](const uint8_t copy) -> bool { return lights().repairIndex(copy); },
-                     [](const uint8_t copy) -> bool { return lights().repairIndexHeaderCopies(copy); });
-    repair_data_file(counts, FILE_TYPE_BACKGROUND_LOCATION_INDEX,
-                     [](const uint8_t copy) -> bool { return lights().repairLocationIndex(copy); },
-                     [](const uint8_t copy) -> bool { return lights().repairLocationIndexHeaderCopies(copy); });
-    repair_data_file(counts, FILE_TYPE_BACKGROUND_LOCATION_LISTS,
-                     [](const uint8_t copy) -> bool { return lights().repairLocationLists(copy); },
-                     [](const uint8_t copy) -> bool { return lights().repairLocationListsHeaderCopies(copy); });
-    lights_done();
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        repair_data_file(counts, FILE_TYPE_BACKGROUND_WAYPOINTS, number,
+                         [](const uint8_t n, const uint8_t copy) -> bool { return collection(n).repairPlaces(copy); },
+                         [](const uint8_t n, const uint8_t copy) -> bool {
+                             return collection(n).repairPlacesHeaderCopies(copy);
+                         });
+        repair_data_file(counts, FILE_TYPE_BACKGROUND_INDEX, number,
+                         [](const uint8_t n, const uint8_t copy) -> bool { return collection(n).repairIndex(copy); },
+                         [](const uint8_t n, const uint8_t copy) -> bool {
+                             return collection(n).repairIndexHeaderCopies(copy);
+                         });
+        repair_data_file(counts, FILE_TYPE_BACKGROUND_LOCATION_INDEX, number,
+                         [](const uint8_t n, const uint8_t copy) -> bool {
+                             return collection(n).repairLocationIndex(copy);
+                         },
+                         [](const uint8_t n, const uint8_t copy) -> bool {
+                             return collection(n).repairLocationIndexHeaderCopies(copy);
+                         });
+        repair_data_file(counts, FILE_TYPE_BACKGROUND_LOCATION_LISTS, number,
+                         [](const uint8_t n, const uint8_t copy) -> bool {
+                             return collection(n).repairLocationLists(copy);
+                         },
+                         [](const uint8_t n, const uint8_t copy) -> bool {
+                             return collection(n).repairLocationListsHeaderCopies(copy);
+                         });
+    }
+    collections_done();
 
     // The body index is derived: rebuilt from the catalogues
     if (bodyIndexDamaged) {

@@ -9,7 +9,7 @@ static bool testDataCopies = false;
 static uint32_t switches = 0;
 static data_read_again_hook_t readAgainHook = nullptr;
 
-// The health of every copy of every data file, in the order of DATA_FILE_TYPES: the navigator's copies, then the self
+// The health of every copy of every data file, in the order of DATA_FILES: the navigator's copies, then the self
 // test's
 static copy_health_t health[2][DATA_FILE_COUNT][DATA_COPIES] = {};
 static copy_health_t healthOverflow = {};
@@ -215,21 +215,30 @@ uint8_t data_set_first_copy(const uint8_t copy) {
     return copy < DATA_SET_SD_COPIES ? 0 : DATA_SET_SD_COPIES;
 }
 
-uint8_t data_file_slot(const uint8_t fileType) {
+uint8_t data_file_slot(const uint8_t fileType, const uint8_t number) {
     uint8_t slot = 0;
 
-    while (slot < DATA_FILE_COUNT && DATA_FILE_TYPES[slot] != fileType) {
+    while (slot < DATA_FILE_COUNT && (DATA_FILES[slot].fileType != fileType || DATA_FILES[slot].number != number)) {
         slot++;
     }
 
     return slot;
 }
 
-static copy_health_t &health_in(const uint8_t bank, const uint8_t fileType, const uint8_t copy) {
-    const uint8_t slot = data_file_slot(fileType);
+uint8_t data_file_slot_named(const uint8_t fileType, const char *name) {
+    uint8_t slot = 0;
 
-    if (slot == DATA_FILE_COUNT || copy >= DATA_COPIES) {
-        LOG_ERROR("ER0133", "No health kept for file type %u, copy %u", (unsigned) fileType, (unsigned) copy + 1);
+    while (slot < DATA_FILE_COUNT &&
+           (DATA_FILES[slot].fileType != fileType || strcmp(DATA_FILES[slot].name, name) != 0)) {
+        slot++;
+    }
+
+    return slot;
+}
+
+static copy_health_t &health_in(const uint8_t bank, const uint8_t slot, const uint8_t copy) {
+    if (slot >= DATA_FILE_COUNT || copy >= DATA_COPIES) {
+        LOG_ERROR("ER0133", "No health kept for data file %u, copy %u", (unsigned) slot, (unsigned) copy + 1);
         healthOverflow = {};
         return healthOverflow;
     }
@@ -237,12 +246,12 @@ static copy_health_t &health_in(const uint8_t bank, const uint8_t fileType, cons
     return health[bank][slot][copy];
 }
 
-copy_health_t &copy_health(const uint8_t fileType, const uint8_t copy) {
-    return health_in(testDataCopies ? 1 : 0, fileType, copy);
+copy_health_t &file_copy_health(const uint8_t slot, const uint8_t copy) {
+    return health_in(testDataCopies ? 1 : 0, slot, copy);
 }
 
-copy_health_t &navigator_copy_health(const uint8_t fileType, const uint8_t copy) {
-    return health_in(0, fileType, copy);
+copy_health_t &navigator_file_health(const uint8_t slot, const uint8_t copy) {
+    return health_in(0, slot, copy);
 }
 
 void set_card_mounted(const bool mounted) {

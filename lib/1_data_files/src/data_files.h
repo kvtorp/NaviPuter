@@ -18,7 +18,7 @@ constexpr uint32_t NOT_IN_COPY = UINT32_MAX;
  * sound, its file type, and its length what its header says, so a torn or truncated copy is caught before any record
  * is read. A header that is not sound is taken from a header copy of the copy's set, where it has one, and must then
  * fit the length as well. A copy that does not check out is passed over until the copies in use change
- * (use_test_data_copies), or it is repaired. Whatever is found wrong marks the copy damaged (copy_health).
+ * (use_test_data_copies), or it is repaired. Whatever is found wrong marks the copy damaged (file_copy_health).
  */
 template<typename H>
 class DataFile {
@@ -34,8 +34,8 @@ public:
 
     // name: the file's name in every copy. recordCount: how many records a header says its file holds
     DataFile(const char *name, const uint8_t fileType, const size_t recordSize, const record_count_t recordCount)
-        : name(name), fileType(fileType), recordSize(recordSize), recordCount(recordCount),
-          copies(data_file_copies(fileType)) { }
+        : name(name), fileType(fileType), slot(data_file_slot_named(fileType, name)), recordSize(recordSize),
+          recordCount(recordCount), copies(data_file_copies(fileType)) { }
 
     /*
      * Reads a record from the first copy holding it sound, the open copy first. locate gives the record's index in a
@@ -76,7 +76,7 @@ public:
                 return RecordState::Synced;
             }
 
-            copy_health_t &health = copy_health(fileType, copy);
+            copy_health_t &health = file_copy_health(slot, copy);
             health.firstReadsFailed++;
             LOG_ERROR("ER1110", "%s: record %lu of copy %d is not sound, reading it again", name,
                       (unsigned long) index, copy + 1);
@@ -213,7 +213,7 @@ public:
             return false;
         }
 
-        copy_health_t &health = copy_health(fileType, copy);
+        copy_health_t &health = file_copy_health(slot, copy);
         const bool targetFound = findTarget(copy);
 
         if (!targetFound) {
@@ -272,7 +272,7 @@ public:
      */
     bool repairHeaderCopies(const uint8_t copy) {
         char path[DATA_PATH_LENGTH];
-        copy_health_t &health = copy_health(fileType, data_set_first_copy(copy));
+        copy_health_t &health = file_copy_health(slot, data_set_first_copy(copy));
         bool allRepaired = true;
 
         // The header is used for writing: no copy stays open under it
@@ -318,7 +318,7 @@ public:
         }
 
         // The header copies, from the new header of the set's copies
-        copy_health_t &first = copy_health(fileType, data_set_first_copy(copy));
+        copy_health_t &first = file_copy_health(slot, data_set_first_copy(copy));
 
         for (uint8_t number = 0; number < data_header_copies(copy); number++) {
             first.headerCopyDamaged[number] = true;
@@ -331,7 +331,7 @@ public:
                 continue;
             }
 
-            copy_health_t &health = copy_health(fileType, other);
+            copy_health_t &health = file_copy_health(slot, other);
             const copy_health_t before = health;
             const bool repaired = repair(other, record, translate);
 
@@ -350,12 +350,12 @@ public:
         return target.sameContent(source) ? index : NOT_IN_COPY;
     }
 
-    // The counts of every copy together, since the device started (copy_health)
+    // The counts of every copy together, since the device started (file_copy_health)
     uint32_t allFirstReadsFailed() const {
         uint32_t total = 0;
 
         for (uint8_t copy = 0; copy < copies; copy++) {
-            total += copy_health(fileType, copy).firstReadsFailed;
+            total += file_copy_health(slot, copy).firstReadsFailed;
         }
 
         return total;
@@ -365,7 +365,7 @@ public:
         uint32_t total = 0;
 
         for (uint8_t copy = 0; copy < copies; copy++) {
-            total += copy_health(fileType, copy).readsAgainFailed;
+            total += file_copy_health(slot, copy).readsAgainFailed;
         }
 
         return total;
@@ -380,6 +380,7 @@ public:
 private:
     const char *name;
     const uint8_t fileType;
+    const uint8_t slot;             // Its place in DATA_FILES, where its copies' health is kept (file_copy_health)
     const size_t recordSize;
     const record_count_t recordCount;
     const uint8_t copies;           // The copies there are of it: the card's alone for background information
@@ -480,7 +481,7 @@ private:
 
     // Once for each copy, as a copy refused is: the copy is opened again for every read outside a session
     void reportHeaderTaken(const uint8_t copy, const uint8_t number, const char *path) {
-        copy_health(fileType, copy).damaged = true;
+        file_copy_health(slot, copy).damaged = true;
 
         if ((headersTaken & (1u << copy)) != 0) {
             return;
@@ -493,7 +494,7 @@ private:
     void refuse(const uint8_t copy) {
         refused |= 1u << copy;
         copiesRefused++;
-        copy_health(fileType, copy).damaged = true;
+        file_copy_health(slot, copy).damaged = true;
     }
 
     // After a switch between the navigator's copies and the self test's, the copies are others: what was refused is
@@ -666,7 +667,7 @@ private:
     template<typename R, typename T>
     bool fetch(const uint8_t copy, const uint32_t index, R &record, const T translate) {
         for (uint8_t source = 0; source < copies; source++) {
-            const bool opened = source != copy && !copy_health(fileType, source).outOfOrder && open(source);
+            const bool opened = source != copy && !file_copy_health(slot, source).outOfOrder && open(source);
             if (!opened) {
                 continue;
             }

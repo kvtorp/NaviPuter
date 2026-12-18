@@ -866,14 +866,14 @@ static void test_routes_merged(self_test_t *test) {
 // ************** Flash-only mode
 
 static void test_flash_only(self_test_t *test) {
-    const copy_health_t cardBefore = copy_health(FILE_TYPE_STAR_CATALOGUE, 0);
+    const copy_health_t cardBefore = file_copy_health(data_file_slot(FILE_TYPE_STAR_CATALOGUE), 0);
 
     set_card_mounted(false);
     const file_string name = starNames.getName(STAR(0));
     const file_check_counts_t counts = check_data_files();
     set_card_mounted(true);
 
-    const copy_health_t &cardAfter = copy_health(FILE_TYPE_STAR_CATALOGUE, 0);
+    const copy_health_t &cardAfter = file_copy_health(data_file_slot(FILE_TYPE_STAR_CATALOGUE), 0);
     check_true(test, "flash-only mode: a star read by its name, from the flash's copy", strcmp(name.buffer, "?") != 0);
     check_true(test, "flash-only mode: the card's copy not tried, not marked",
                cardAfter.firstReadsFailed == cardBefore.firstReadsFailed && cardAfter.damaged == cardBefore.damaged);

@@ -5,10 +5,14 @@
 
 
 // The first page, and where Opt goes: the splash image, full screen. Any key opens the main menu
+/*
+ * The way in: the splash, or, when damage to the files is recorded (files_marked), a word of it instead, and Enter to
+ * the file check, which repairs what it finds (the user, 2026-12-18). Any other key goes on to the menu
+ */
 class Welcome : public View {
 public:
-    explicit Welcome(Page *main)
-        : View(""), mainMenu(main) {
+    Welcome(Page *main, Page *check)
+        : View(""), mainMenu(main), fileCheck(check) {
     }
 
 protected:
@@ -25,7 +29,12 @@ protected:
     void leaveView() override;
 
 private:
+    // Damage told at the way in, instead of the splash
+    void showDamage();
+
     Page *const mainMenu;
+    Page *const fileCheck;
+    bool damageShown = false;
 };
 
 

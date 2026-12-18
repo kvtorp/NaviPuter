@@ -1,22 +1,39 @@
 #include "collections.h"
 
-static Collection *lightsInUse = nullptr;
+static Collection *inUse[COLLECTION_COUNT] = {};
 
-Collection &lights() {
-    if (lightsInUse == nullptr) {
-        lightsInUse = new Collection("Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_NAME_BACKGROUND_INDEX,
-                                     FILE_NAME_BACKGROUND_LOCATION_INDEX, FILE_NAME_BACKGROUND_LOCATION_LISTS);
+Collection &collection(const uint8_t number) {
+    // A number of no collection is a fault of the code: the first stands in, so that nothing reads out of bounds
+    const uint8_t taken = number < COLLECTION_COUNT ? number : 0;
+
+    if (number >= COLLECTION_COUNT) {
+        LOG_ERROR("ER1804", "No collection %u, of %u", (unsigned) number, (unsigned) COLLECTION_COUNT);
     }
 
-    return *lightsInUse;
+    if (inUse[taken] == nullptr) {
+        const collection_files_t &files = COLLECTIONS[taken];
+        inUse[taken] = new Collection(files.label, files.places, files.index, files.locationIndex, files.locationLists);
+    }
+
+    return *inUse[taken];
+}
+
+void collections_done() {
+    for (Collection *&used : inUse) {
+        if (used != nullptr) {
+            used->close();
+            delete used;
+            used = nullptr;
+        }
+    }
+}
+
+Collection &lights() {
+    return collection(COLLECTION_LIGHTS);
 }
 
 void lights_done() {
-    if (lightsInUse != nullptr) {
-        lightsInUse->close();
-        delete lightsInUse;
-        lightsInUse = nullptr;
-    }
+    collections_done();
 }
 
 static uint32_t places_records(const CollectionHeader &header) {

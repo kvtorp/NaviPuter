@@ -64,12 +64,12 @@ static constexpr uint8_t MARK_HEADER_COPY = 4;    // Shifted left by the number 
 
 copy_health_t HealthLine::get() const {
     copy_health_t health = {};
-    health.firstReadsFailed = getInteger(2);
-    health.readsAgainFailed = getInteger(6);
-    health.recordsRepaired = getInteger(10);
-    health.repairsFailed = getInteger(14);
+    health.firstReadsFailed = getInteger(3);
+    health.readsAgainFailed = getInteger(7);
+    health.recordsRepaired = getInteger(11);
+    health.repairsFailed = getInteger(15);
 
-    const uint8_t marks = getByte(18);
+    const uint8_t marks = getByte(19);
     health.damaged = (marks & MARK_DAMAGED) != 0;
     health.outOfOrder = (marks & MARK_OUT_OF_ORDER) != 0;
 
@@ -77,13 +77,13 @@ copy_health_t HealthLine::get() const {
         health.headerCopyDamaged[number] = (marks & (MARK_HEADER_COPY << number)) != 0;
     }
 
-    health.lastCheckBoot = getInteger(19);
-    health.lastCheckSound = getByte(23) != 0;
+    health.lastCheckBoot = getInteger(20);
+    health.lastCheckSound = getByte(24) != 0;
 
     return health;
 }
 
-void HealthLine::set(const uint8_t fileType, const uint8_t copy, const copy_health_t &health) {
+void HealthLine::set(const uint8_t slot, const uint8_t copy, const copy_health_t &health) {
     uint8_t marks = (health.damaged ? MARK_DAMAGED : 0) | (health.outOfOrder ? MARK_OUT_OF_ORDER : 0);
 
     for (uint8_t number = 0; number < MOST_HEADER_COPIES; number++) {
@@ -91,15 +91,16 @@ void HealthLine::set(const uint8_t fileType, const uint8_t copy, const copy_heal
     }
 
     reset();
-    setField<uint8_t>(0, fileType);
-    setField<uint8_t>(1, copy);
-    setField<uint32_t>(2, health.firstReadsFailed);
-    setField<uint32_t>(6, health.readsAgainFailed);
-    setField<uint32_t>(10, health.recordsRepaired);
-    setField<uint32_t>(14, health.repairsFailed);
-    setField<uint8_t>(18, marks);
-    setField<uint32_t>(19, health.lastCheckBoot);
-    setField<uint8_t>(23, health.lastCheckSound ? 1 : 0);
+    setField<uint8_t>(0, DATA_FILES[slot].fileType);
+    setField<uint8_t>(1, DATA_FILES[slot].number);
+    setField<uint8_t>(2, copy);
+    setField<uint32_t>(3, health.firstReadsFailed);
+    setField<uint32_t>(7, health.readsAgainFailed);
+    setField<uint32_t>(11, health.recordsRepaired);
+    setField<uint32_t>(15, health.repairsFailed);
+    setField<uint8_t>(19, marks);
+    setField<uint32_t>(20, health.lastCheckBoot);
+    setField<uint8_t>(24, health.lastCheckSound ? 1 : 0);
 }
 
 
@@ -276,7 +277,7 @@ static bool wrap_write_health(const int fd, const system_store_t &store) {
         const uint8_t slot = index / DATA_COPIES;
         const uint8_t copy = index % DATA_COPIES;
 
-        healthLine.set(DATA_FILE_TYPES[slot], copy, store.health[slot][copy]);
+        healthLine.set(slot, copy, store.health[slot][copy]);
         written = write_line(fd, index, healthLine, healthOnFile);
     }
 
@@ -455,7 +456,7 @@ void system_store_begin() {
 
     for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-            navigator_copy_health(DATA_FILE_TYPES[slot], copy) = live.health[slot][copy];
+            navigator_file_health(slot, copy) = live.health[slot][copy];
         }
     }
 
@@ -484,7 +485,7 @@ void system_store_begin() {
 void save_system_store() {
     for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-            live.health[slot][copy] = navigator_copy_health(DATA_FILE_TYPES[slot], copy);
+            live.health[slot][copy] = navigator_file_health(slot, copy);
         }
     }
 
@@ -498,6 +499,41 @@ void save_system_store() {
 
     write_system_store(FLASH_SYSTEM_FILE, FLASH_HEALTH_FILE, live);
     save_medium_health();
+}
+
+// Whether two healths of a copy say the same, field by field
+static bool same_health(const copy_health_t &a, const copy_health_t &b) {
+    bool same = a.firstReadsFailed == b.firstReadsFailed && a.readsAgainFailed == b.readsAgainFailed &&
+                a.recordsRepaired == b.recordsRepaired && a.repairsFailed == b.repairsFailed &&
+                a.damaged == b.damaged && a.outOfOrder == b.outOfOrder && a.lastCheckBoot == b.lastCheckBoot &&
+                a.lastCheckSound == b.lastCheckSound;
+
+    for (uint8_t number = 0; number < MOST_HEADER_COPIES; number++) {
+        same = same && a.headerCopyDamaged[number] == b.headerCopyDamaged[number];
+    }
+
+    return same;
+}
+
+void save_changed_health() {
+    bool changed = false;
+
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
+        for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
+            changed = changed || !same_health(live.health[slot][copy], navigator_file_health(slot, copy));
+        }
+    }
+
+    for (uint8_t slot = 0; slot < MULTI_COPY_COUNT; slot++) {
+        changed = changed || live.record.ownMarks[slot] != navigator_own_marks(slot);
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    LOG_STATUS("The health of the files changed: the system store saved");
+    save_system_store();
 }
 
 // A medium.bin written only when its count is another than last written, or tried

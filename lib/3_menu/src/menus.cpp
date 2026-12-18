@@ -6,13 +6,35 @@
 #include <routes_ui.h>
 #include <device_ui.h>
 #include <stars_ui.h>
+#include <file_check.h>
 #include "menus.h"
 #include "splash.h"
 
 
 
-// The splash image, on the whole display
+void Welcome::showDamage() {
+    screen.restoreLayout();
+    screen.clearScreen();
+    screen.println("Files: damage recorded");
+    screen.println(copies_damaged() ? "Data copies marked" : "Own file copies marked");
+    screen.println("");
+    screen.println("Enter: File check, and");
+    screen.println("repair what it finds");
+    screen.println("");
+    screen.print("Other key: on to menu");
+    screen.update();
+}
+
+// The splash image, on the whole display; a word of damage instead, when some is recorded
 void Welcome::enter() {
+    damageShown = files_marked();
+
+    if (damageShown) {
+        LOG_STATUS("Damage to the files recorded: File check offered at the way in");
+        showDamage();
+        return;
+    }
+
     screen.clearFullScreen();
     screen.canvas->pushImage(0, 0, SPLASH_WIDTH, SPLASH_HEIGHT, SPLASH_PIXELS);
     screen.updateFullScreen();
@@ -38,6 +60,12 @@ void Welcome::notifyEsc() {
 }
 
 void Welcome::notifyEnter() {
+    if (damageShown) {
+        screen.restoreLayout();
+        fileCheck->open(mainMenu);
+        return;
+    }
+
     leaveView();
 }
 
@@ -155,7 +183,7 @@ Page *getRootMenu() {
     MenuBase *health = device->add(new MenuBase("Health"));
     health->add(new HealthScreen());
     health->add(new SelfTest());
-    health->add(new FileCheck());
+    Page *fileCheck = health->add(new FileCheck());
     health->add(new BackgroundCheck());
     health->add(new FileRepair());
     MenuBase *maintenance = device->add(new MenuBase("Maintenance"));
@@ -166,5 +194,5 @@ Page *getRootMenu() {
     // A plain place until the menu redesign
     device->add(new NightChoice());
 
-    return new Welcome(mainMenu);
+    return new Welcome(mainMenu, fileCheck);
 }

@@ -8,14 +8,23 @@
  * the navigator's, in pages of six lines. the arrows and - and = turn the pages; Esc leaves
  */
 
-static constexpr uint8_t COPY_PAGES_FIRST = 4;
+// The distinct file types of DATA_FILES, in their order: a background type once, for all its collections' files
+static constexpr uint8_t count_data_types(const uint8_t slot = 0) {
+    return slot == DATA_FILE_COUNT ? 0 : (DATA_FILES[slot].number == 0 ? 1 : 0) + count_data_types(slot + 1);
+}
+
+static constexpr uint8_t DATA_TYPE_COUNT = count_data_types();
+static constexpr uint8_t TYPE_LINES = SCREEN_LINES - 2;    // Under the heading and the columns' names
+static constexpr uint8_t TYPE_PAGES_FIRST = 4;
+static constexpr uint8_t TYPE_PAGES = (DATA_TYPE_COUNT + TYPE_LINES - 1) / TYPE_LINES;
+static constexpr uint8_t COPY_PAGES_FIRST = TYPE_PAGES_FIRST + TYPE_PAGES;
 static constexpr uint8_t COPY_LINES = SCREEN_LINES - 1;
 static constexpr uint8_t COPY_COUNT = DATA_FILE_COUNT * DATA_COPIES;
 static constexpr uint8_t COPY_PAGES = (COPY_COUNT + COPY_LINES - 1) / COPY_LINES;
 static constexpr uint8_t HEALTH_PAGES = COPY_PAGES_FIRST + COPY_PAGES;
 
-// Short names, for a line of the copies page
-static const char *data_file_label(const uint8_t fileType) {
+// Short names of the file types, for a line of the page by type
+static const char *data_type_label(const uint8_t fileType) {
     switch (fileType) {
         case FILE_TYPE_SOLAR_EPHEMERIS:
             return "Planets";
@@ -28,16 +37,28 @@ static const char *data_file_label(const uint8_t fileType) {
         case FILE_TYPE_JUPITER_ECLIPSES:
             return "Eclipses";
         case FILE_TYPE_BACKGROUND_WAYPOINTS:
-            return "Lights";
+            return "Places";
         case FILE_TYPE_BACKGROUND_INDEX:
-            return "Light idx";
+            return "Name idx";
         case FILE_TYPE_BACKGROUND_LOCATION_INDEX:
-            return "Light loc";
+            return "Loc idx";
         case FILE_TYPE_BACKGROUND_LOCATION_LISTS:
-            return "Light lst";
+            return "Loc lists";
         default:
             return "?";
     }
+}
+
+// The short name of a data file, for a line of the copies page: a master's by its type, a collection's file by the
+// collection's label, Light idx
+static void data_file_label(const uint8_t slot, char *label, const size_t size) {
+    const data_file_t &file = DATA_FILES[slot];
+    const char *kind = file.fileType == FILE_TYPE_BACKGROUND_INDEX ? " idx" :
+                       file.fileType == FILE_TYPE_BACKGROUND_LOCATION_INDEX ? " loc" :
+                       file.fileType == FILE_TYPE_BACKGROUND_LOCATION_LISTS ? " lst" : "";
+
+    snprintf(label, size, "%s%s", file.label[0] != 0 ? file.label : data_type_label(file.fileType),
+             file.label[0] != 0 ? kind : "");
 }
 
 // The totals of every copy of every data file
@@ -55,9 +76,9 @@ typedef struct health_totals_t {
 static health_totals_t health_totals() {
     health_totals_t totals = {};
 
-    for (const uint8_t fileType : DATA_FILE_TYPES) {
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-            const copy_health_t &health = navigator_copy_health(fileType, copy);
+            const copy_health_t &health = navigator_file_health(slot, copy);
             totals.firstReadsFailed += health.firstReadsFailed;
             totals.readsAgainFailed += health.readsAgainFailed;
             totals.recordsRepaired += health.recordsRepaired;
@@ -70,9 +91,9 @@ static health_totals_t health_totals() {
     }
 
     // Of the copies the latest check looked at, those not sound
-    for (const uint8_t fileType : DATA_FILE_TYPES) {
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
         for (uint8_t copy = 0; copy < DATA_COPIES; copy++) {
-            const copy_health_t &health = navigator_copy_health(fileType, copy);
+            const copy_health_t &health = navigator_file_health(slot, copy);
             const bool checkedLast = totals.lastCheckBoot > 0 && health.lastCheckBoot == totals.lastCheckBoot;
             totals.lastCheckBad += checkedLast && !health.lastCheckSound ? 1 : 0;
         }
@@ -201,13 +222,63 @@ static void show_reads(const health_totals_t &totals) {
     screen.printf("Out of order   %lu", (unsigned long) totals.outOfOrder);
 }
 
+/*
+ * The reads of every file of a type together, every copy of every collection's: failed once, failed again, records
+ * fixed, fixes failed (the user, 2026-12-18: statistics by file type as well as by file). Summed from the files', so
+ * that the two never disagree
+ */
+static void show_type(const uint8_t fileType, const char *end) {
+    uint32_t once = 0;
+    uint32_t again = 0;
+    uint32_t fixed = 0;
+    uint32_t failed = 0;
+
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
+        for (uint8_t copy = 0; DATA_FILES[slot].fileType == fileType && copy < DATA_COPIES; copy++) {
+            const copy_health_t &health = navigator_file_health(slot, copy);
+            once += health.firstReadsFailed;
+            again += health.readsAgainFailed;
+            fixed += health.recordsRepaired;
+            failed += health.repairsFailed;
+        }
+    }
+
+    screen.printf("%-9s %4lu %3lu %3lu %3lu%s", data_type_label(fileType), (unsigned long) once, (unsigned long) again,
+                  (unsigned long) fixed, (unsigned long) failed, end);
+}
+
+static void show_types(const uint8_t page) {
+    const uint8_t first = (page - TYPE_PAGES_FIRST) * TYPE_LINES;
+
+    screen.printf("Health %u/%u: by type\n", (unsigned) (page + 1), (unsigned) HEALTH_PAGES);
+    // As the data reads page: failed once, failed again, records fixed, fixes failed
+    screen.println("Reads:    once agn fix bad");
+
+    // The type of each file numbered 0: every type once
+    uint8_t type = 0;
+
+    for (uint8_t slot = 0; slot < DATA_FILE_COUNT; slot++) {
+        const bool shown = DATA_FILES[slot].number == 0 && type >= first && type < first + TYPE_LINES;
+        const bool last = type + 1 == first + TYPE_LINES || type + 1 == DATA_TYPE_COUNT;
+
+        if (shown) {
+            show_type(DATA_FILES[slot].fileType, last ? "" : "\n");
+        }
+
+        type += DATA_FILES[slot].number == 0 ? 1 : 0;
+    }
+}
+
 // One copy: its file, its medium and number, and what is known of it
 static void show_copy(const uint8_t index, const char *end) {
-    const uint8_t fileType = DATA_FILE_TYPES[index / DATA_COPIES];
+    const uint8_t slot = index / DATA_COPIES;
+    const uint8_t fileType = DATA_FILES[slot].fileType;
     const uint8_t copy = index % DATA_COPIES;
-    const copy_health_t &health = navigator_copy_health(fileType, copy);
+    const copy_health_t &health = navigator_file_health(slot, copy);
     const bool onCard = copy < DATA_SET_SD_COPIES;
     const unsigned number = onCard ? copy + 1 : copy - DATA_SET_SD_COPIES + 1;
+    char label[16];
+    data_file_label(slot, label, sizeof(label));
 
     // Marked now first; then the last check; a copy never checked shows only its reads. Background information has no
     // copy in the flash
@@ -216,7 +287,7 @@ static void show_copy(const uint8_t index, const char *end) {
                         health.lastCheckBoot == 0 ? "?" :
                         health.lastCheckSound ? "OK" : "bad";
 
-    screen.printf("%-9s %s%u %-3s r%lu%s", data_file_label(fileType), onCard ? "SD" : "FL", number, state,
+    screen.printf("%-9s %s%u %-3s r%lu%s", label, onCard ? "SD" : "FL", number, state,
                           (unsigned long) health.firstReadsFailed, end);
 }
 
@@ -248,6 +319,11 @@ void HealthScreen::draw() {
             show_reads(health_totals());
             break;
         default:
+            if (page < COPY_PAGES_FIRST) {
+                show_types(page);
+                break;
+            }
+
             show_copies(page);
             break;
     }

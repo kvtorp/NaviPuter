@@ -65,32 +65,39 @@ protected:
 
 /***
  * A health line, one for each copy of each data file:
- * File type 1 byte, copy 1 byte: its place, by DATA_FILE_TYPES and the copy (law 3)
+ * File type 1 byte, number 1 byte, copy 1 byte: its place, by the file in DATA_FILES, its type and its number among
+ *   the files of the type, and the copy (law 3)
  * First reads failed, reads again failed, records repaired, repairs failed: 4 bytes each
  * Marks 1 byte: damaged, out of order, then the header copies damaged, one bit each
  * Last check: its boot 4 bytes, sound 1 byte
  * Checksum 2 bytes
  */
-class HealthLine : public LineRecord<26, StoreHeader::bufferLength> {
+class HealthLine : public LineRecord<27, StoreHeader::bufferLength> {
 public:
     uint8_t getFileType() const {
         return getByte(0);
     }
 
-    uint8_t getCopy() const {
+    uint8_t getNumber() const {
         return getByte(1);
     }
 
+    uint8_t getCopy() const {
+        return getByte(2);
+    }
+
     copy_health_t get() const;
-    void set(uint8_t fileType, uint8_t copy, const copy_health_t &health);
+    // The line of the copy of the data file at slot of DATA_FILES
+    void set(uint8_t slot, uint8_t copy, const copy_health_t &health);
 
 protected:
     uint32_t getIndex() const override {
-        return (uint32_t) data_file_slot(getFileType()) * DATA_COPIES + getCopy();
+        return (uint32_t) data_file_slot(getFileType(), getNumber()) * DATA_COPIES + getCopy();
     }
 
     bool isAt(const uint32_t index) const override {
-        return getIndex() == index && getCopy() < DATA_COPIES && data_file_slot(getFileType()) < DATA_FILE_COUNT;
+        return getIndex() == index && getCopy() < DATA_COPIES &&
+               data_file_slot(getFileType(), getNumber()) < DATA_FILE_COUNT;
     }
 };
 
@@ -161,6 +168,11 @@ void save_system_store();
 
 // Each medium's misreads to its medium.bin, if they grew since last saved: cheap, for the main loop to call
 void save_medium_health();
+
+// The system store saved when what is known of the copies' health, or of the own files' copies, is other than last
+// saved: a mark made by a read survives a restart, so that the way in can tell of it (the user, 2026-12-18). Nothing
+// is written otherwise
+void save_changed_health();
 
 // Keeps the outcome of a self test, and saves
 void record_self_test(uint32_t passed, uint32_t failed);

@@ -361,20 +361,49 @@ def bodies_lines(definitions):
     return lines
 
 
-def background_files(definitions):
-    """The file names of the background types, from the collection: BACKGROUND_WAYPOINTS its file, the indexes and lists theirs."""
-    if len(definitions.collections) > 1:
-        raise GenerationError("more than one collection: the device keeps its copies by the file type")
+# The background types, each a file of every collection: the attribute of the collection that names it
+BACKGROUND_FILES = (("BACKGROUND_WAYPOINTS", "file"), ("BACKGROUND_INDEX", "index"),
+                    ("BACKGROUND_LOCATION_INDEX", "location_index"), ("BACKGROUND_LOCATION_LISTS", "location_lists"))
 
-    files = {}
 
-    for collection in definitions.collections:
-        files["BACKGROUND_WAYPOINTS"] = collection.file
-        files["BACKGROUND_INDEX"] = collection.index
-        files["BACKGROUND_LOCATION_INDEX"] = collection.location_index
-        files["BACKGROUND_LOCATION_LISTS"] = collection.location_lists
+def data_files(definitions):
+    """
+    The data files, the ones the pipeline makes, in a fixed order, as (type name, number, file name, collection label):
+    a master file once, of number 0; a background type once for each collection, numbered as the collections are.
+    """
+    by_attribute = dict(BACKGROUND_FILES)
+    files = []
+
+    for file_type in definitions.file_types:
+        if file_type.made_by != "pipeline":
+            continue
+
+        if file_type.name not in by_attribute:
+            files.append((file_type.name, 0, file_type.file, ""))
+            continue
+
+        files += [(file_type.name, number, getattr(collection, by_attribute[file_type.name]), collection.label)
+                  for number, collection in enumerate(definitions.collections)]
 
     return files
+
+
+def collection_lines(definitions):
+    """The collections (decisions/collections.toml): each its label and its four files, and a number for each by name."""
+    lines = ["", "// The collections (decisions/collections.toml), numbered in their order: each its short name on the screen",
+             "// and its four files, the same in every copy folder of the card",
+             "typedef struct collection_files_t {", "    const char *label;", "    const char *places;",
+             "    const char *index;", "    const char *locationIndex;", "    const char *locationLists;",
+             "} collection_files_t;", "",
+             f"constexpr uint8_t COLLECTION_COUNT = {len(definitions.collections)};"]
+
+    for number, collection in enumerate(definitions.collections):
+        lines.append(f"constexpr uint8_t COLLECTION_{upper(collection.name)} = {number};")
+
+    lines.append("constexpr collection_files_t COLLECTIONS[COLLECTION_COUNT] = {")
+    lines += [f'    {{ "{c.label}", "{c.file}", "{c.index}", "{c.location_index}", "{c.location_lists}" }},'
+              for c in definitions.collections]
+    return lines + ["};"]
 
 
 def location_hash_lines(definitions):
@@ -418,18 +447,19 @@ def types_header(definitions):
     retired = ", ".join(str(r.id) for r in definitions.retired)
     lines += [f"// File types, stored in the first byte of every file header. Retired, never to be used again: {retired}"]
 
-    background = background_files(definitions)
+    background = dict(BACKGROUND_FILES)
 
     for file_type in definitions.file_types:
+        made = file_type.file or ("a collection's" if file_type.name in background else "")
         lines.append(f"constexpr uint8_t FILE_TYPE_{file_type.name} = {file_type.id};"
-                     f"  // {file_type.file or background.get(file_type.name, '')}, made by the {file_type.made_by}")
+                     f"  // {made}, made by the {file_type.made_by}")
 
-    lines += ["", "// File names, the same on every medium and in every copy. A background file's is its collection's: one",
-              "// collection for now (decisions/collections.toml)"]
+    lines += ["", "// File names, the same on every medium and in every copy. A background file's is its collection's",
+              "// (COLLECTIONS)"]
 
     for file_type in definitions.file_types:
-        file_name = file_type.file or background.get(file_type.name, "")
-        lines.append(f'constexpr const char *FILE_NAME_{file_type.name} = "{file_name}";')
+        if file_type.name not in background:
+            lines.append(f'constexpr const char *FILE_NAME_{file_type.name} = "{file_type.file}";')
 
     # The storage classes, in NaviFication's order; a file type not in the registry is none of them
     from navification.load import STORAGE
@@ -447,11 +477,17 @@ def types_header(definitions):
                                      for t in definitions.file_types) + "STORAGE_NONE;",
               "}"]
 
-    data_files = [t for t in definitions.file_types if t.made_by == "pipeline"]
+    lines += collection_lines(definitions)
+
+    files = data_files(definitions)
     lines += ["", "// The data files, the ones the pipeline makes, in a fixed order: where the device keeps what it knows of each",
-              f"constexpr uint8_t DATA_FILE_COUNT = {len(data_files)};",
-              "constexpr uint8_t DATA_FILE_TYPES[DATA_FILE_COUNT] = {"]
-    lines += [f"    FILE_TYPE_{t.name}," for t in data_files] + ["};"]
+              "// (copy_health in records.h). A file is its type and its number among the files of the type: a",
+              "// collection's number for a background file, else 0. Its label is its collection's, \"\" for a master",
+              "typedef struct data_file_t {", "    uint8_t fileType;", "    uint8_t number;", "    const char *name;",
+              "    const char *label;", "} data_file_t;", "",
+              f"constexpr uint8_t DATA_FILE_COUNT = {len(files)};",
+              "constexpr data_file_t DATA_FILES[DATA_FILE_COUNT] = {"]
+    lines += [f'    {{ FILE_TYPE_{t}, {n}, "{f}", "{label}" }},' for t, n, f, label in files] + ["};"]
 
     lines += ["", "// The copies NaviMeris makes of each data set, each in a numbered folder from 1, and of its headers alone",
               "// (info/file-hardening.md)"]
@@ -473,8 +509,8 @@ def types_header(definitions):
 
     for file_format in definitions.formats.values():
         prefix = upper(file_format.name)
-        file_name = file_format.file_type.file or background.get(file_format.file_type.name, "")
-        lines += ["", f"// {file_name}: header and record, checksum included",
+        file_name = file_format.file_type.file or "a collection's file"
+        lines += ["", f"// {file_name} (FILE_TYPE_{file_format.file_type.name}): header and record, checksum included",
                   f"constexpr size_t {prefix}_HEADER_SIZE = {file_format.header.size};",
                   f"constexpr size_t {prefix}_RECORD_SIZE = {file_format.record.size};"]
 
