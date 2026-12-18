@@ -3,46 +3,96 @@
 #include <places.h>
 #include <string.h>
 
+// Whether any collection has a copy to read
+static bool any_present() {
+    bool present = false;
+
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        present = present || collection(number).present();
+    }
+
+    return present;
+}
+
+static uint32_t all_places() {
+    uint32_t count = 0;
+
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        count += collection(number).count();
+    }
+
+    return count;
+}
+
 void FindLight::enter() {
     state = CHOOSING;
     input = {};
-    found = {};
+    foundCount = 0;
 
-    if (!lights().present()) {
-        lights_done();
-        screen.message.show(parent, card_mounted() ? "Lights: no copy\ncan be read\nFile check, repair"
-                                                   : "Lights: on the\ncard only");
+    if (!any_present()) {
+        collections_done();
+        screen.message.show(parent, card_mounted() ? "Charted: no copy\ncan be read\nFile check, repair"
+                                                   : "Charted: on the\ncard only");
         return;
     }
 
-    found = lights().lookup(input);
+    lookup();
     drawChoices();
 }
 
+// What is typed looked up in every collection; the places taken in turn from each, the first of each first
+void FindLight::lookup() {
+    index_result_t each[COLLECTION_COUNT];
+    uint8_t taken[COLLECTION_COUNT] = {};
+
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        each[number] = input.length > 0 ? collection(number).lookup(input) : index_result_t();
+    }
+
+    foundCount = 0;
+    bool more = true;
+
+    while (more && foundCount < CHARTED_FOUND) {
+        more = false;
+
+        for (uint8_t number = 0; number < COLLECTION_COUNT && foundCount < CHARTED_FOUND; number++) {
+            if (taken[number] < each[number].count) {
+                found[foundCount] = { number, each[number].results[taken[number]] };
+                foundCount++;
+                taken[number]++;
+                more = true;
+            }
+        }
+    }
+
+    collections_done();
+}
+
 void FindLight::drawChoices() {
-    waypoint_t light;
+    waypoint_t place;
 
     screen.clearScreen();
 
     if (input.length == 0) {
-        screen.printf("%lu lights\nType a name, or WP\nand a number", (unsigned long) lights().count());
+        screen.printf("%lu charted places\nType a name, or WP\nand a number", (unsigned long) all_places());
         screen.update();
-        lights_done();
+        collections_done();
         return;
     }
 
-    if (found.count == 0) {
-        screen.print("No lights match");
+    if (foundCount == 0) {
+        screen.print("No places match");
     }
 
-    for (int n = 0; n < found.count; n++) {
-        const bool read = lights().get(found.results[n], &light);
-        const char *end = n + 1 < found.count ? "\n" : "";
-        screen.printf("%s%s", read ? light.name.buffer : "? not readable", end);
+    for (uint8_t n = 0; n < foundCount; n++) {
+        const bool read = collection(found[n].collection).get(found[n].slot, &place);
+        const char *end = n + 1 < foundCount ? "\n" : "";
+        screen.printf("%c%s%s", COLLECTIONS[found[n].collection].mark, read ? place.name.buffer : "? not readable",
+                      end);
     }
 
     screen.update();
-    lights_done();
+    collections_done();
 }
 
 void FindLight::drawChosen() {
@@ -50,7 +100,8 @@ void FindLight::drawChosen() {
     format_position(positionText, sizeof(positionText), chosen.position);
 
     screen.clearScreen();
-    screen.printf("WP%lu %s\n", (unsigned long) chosen.number, chosen.name.buffer);
+    screen.printf("%cWP%lu %s\n", COLLECTIONS[chosenCollection].mark, (unsigned long) chosen.number,
+                  chosen.name.buffer);
     screen.printf("%s\n", chosen.description.buffer[0] != 0 ? chosen.description.buffer : "Character unknown");
     screen.printf("%s\n", positionText);
     screen.println("1: Origin");
@@ -86,12 +137,13 @@ bool FindLight::notifyCharacter(const char c) {
 
     input.buffer[input.length] = Index::getIndexEdge(c);
     input.length++;
-    found = lights().lookup(input);
+    lookup();
     drawChoices();
 
     return true;
 }
 
+// Completed as far as every collection with a place of what is typed agrees: each one's completion, cut where they part
 void FindLight::notifyTab() {
     if (state != CHOOSING) {
         return;
@@ -99,12 +151,45 @@ void FindLight::notifyTab() {
 
     file_string typed = {};
     strncpy(typed.buffer, keys.text(), FILE_STRING_LENGTH);
-    lights().autocomplete(&typed);
-    lights_done();
-    keys.setText(typed.buffer);
+    file_string agreed = {};
+    bool any = false;
 
-    input = typed_sequence(typed);
-    found = lights().lookup(input);
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        Collection &places = collection(number);
+
+        if (places.lookup(places.sanitise(typed)).count == 0) {
+            continue;
+        }
+
+        file_string completed = typed;
+        places.autocomplete(&completed);
+        size_t same = 0;
+
+        while (any && same < FILE_STRING_LENGTH && agreed.buffer[same] != 0 &&
+               agreed.buffer[same] == completed.buffer[same]) {
+            same++;
+        }
+
+        if (any) {
+            agreed.buffer[same] = 0;
+        }
+
+        if (!any) {
+            agreed = completed;
+        }
+
+        any = true;
+    }
+
+    collections_done();
+
+    if (!any || strlen(agreed.buffer) < strlen(typed.buffer)) {
+        return;
+    }
+
+    keys.setText(agreed.buffer);
+    input = typed_sequence(agreed);
+    lookup();
     drawChoices();
 }
 
@@ -114,18 +199,19 @@ void FindLight::notifyDel() {
     }
 
     input.length--;
-    found = lights().lookup(input);
+    lookup();
     drawChoices();
 }
 
-// Enter takes the first light found by what was typed; nothing typed, nothing. Enter does nothing to a light shown
+// Enter takes the first place found by what was typed; nothing typed, nothing. Enter does nothing to a place shown
 void FindLight::notifyEnter() {
     if (state != CHOOSING || input.length == 0) {
         return;
     }
 
-    const bool read = found.count > 0 && lights().get(found.results[0], &chosen);
-    lights_done();
+    const bool read = foundCount > 0 && collection(found[0].collection).get(found[0].slot, &chosen);
+    chosenCollection = foundCount > 0 ? found[0].collection : 0;
+    collections_done();
 
     if (!read) {
         return;
@@ -136,7 +222,7 @@ void FindLight::notifyEnter() {
     drawChosen();
 }
 
-// The light chosen fills the origin, or the destination: its position, its character, a collection's provenance
+// The place chosen fills the origin, or the destination: its position, its description, a collection's provenance
 void FindLight::setPlace(const bool origin) {
     char text[MESSAGE_LENGTH];
 

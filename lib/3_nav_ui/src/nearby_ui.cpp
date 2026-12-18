@@ -48,37 +48,26 @@ void NearbyPlaces::enter() {
         }
     }
 
-    // The lights by their location index, each length's run read when it is shown; without a sound copy of it, every
-    // light read, by its distance
-    indexed = lights().locationPath(nearby->hash, &path);
-    uint32_t lightsRead = 0;
+    // Each collection's places by its location index, each length's run read when it is shown; without a sound copy
+    // of it, every place of it read, by its distance
+    uint32_t placesRead = 0;
+    uint8_t unindexed = 0;
+    memset(runPending, 0, sizeof(runPending));
 
-    for (int length = 1; indexed && length <= path.deepest; length++) {
-        nearby->pending[length] = path.length[length];
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        placesRead += readCollection(number);
+        unindexed += indexed[number] ? 0 : 1;
     }
 
-    if (indexed) {
-        lightsRead = readRun(path.deepest);
-    }
-
-    const uint32_t lightCount = !indexed && lights().present() ? lights().count() : 0;
-
-    for (uint32_t slot = 0; slot < lightCount; slot++) {
-        if (lights().get(slot, &waypoint, true)) {
-            nearby_add_near(nearby.get(), NEARBY_LIGHT, slot, waypoint.position.location);
-            lightsRead++;
-        }
-    }
-
-    lights_done();
+    collections_done();
     // Opened at the widest view that fits on the screen: a place itself, alone at the deepest, is not the answer
     level = nearby_fitting(*nearby, NEARBY_WINDOW);
-    LOG_STATUS("Nearby: %lu waypoint slots and %lu lights read in %lu ms, %s, opened at %d characters", (unsigned long)
-               slots, (unsigned long) lightsRead, millis() - started, indexed ? "by the location index" :
-               "every light, no location index", level);
+    LOG_STATUS("Nearby: %lu waypoint slots and %lu places of %u collections read in %lu ms, %u of them without a "
+               "location index, opened at %d characters", (unsigned long) slots, (unsigned long) placesRead,
+               (unsigned) COLLECTION_COUNT, millis() - started, (unsigned) unindexed, level);
 
     if (level < 1) {
-        screen.message.show(parent, "Nothing near:\nno waypoints,\nno lights");
+        screen.message.show(parent, "Nothing near:\nno waypoints,\nno charted places");
         return;
     }
 
@@ -86,26 +75,61 @@ void NearbyPlaces::enter() {
     draw();
 }
 
-/*
- * The run of the location index at a length, read and listed there. The deepest run lists, too, its places within the
- * reach of each longer length, as the tree goes no deeper: a longer hash's list is a part of the deepest's. The
- * number of lights read
- */
-uint32_t NearbyPlaces::readRun(const int length) {
+// One collection's places: by its location index, its deepest run now and the others' lengths still to read; else
+// every place of it, by its distance. The number read
+uint32_t NearbyPlaces::readCollection(const uint8_t number) {
+    Collection &places = collection(number);
+    path[number] = {};
+    indexed[number] = places.locationPath(nearby->hash, &path[number]);
+
+    for (int length = 1; indexed[number] && length <= path[number].deepest; length++) {
+        nearby->pending[length] += path[number].length[length];
+        runPending[number][length] = true;
+    }
+
+    if (indexed[number]) {
+        return readRun(number, path[number].deepest);
+    }
+
     waypoint_t waypoint;
-    uint32_t entry = path.first[length];
+    const uint32_t count = places.present() ? places.count() : 0;
+    uint32_t read = 0;
+
+    for (uint32_t slot = 0; slot < count; slot++) {
+        if (places.get(slot, &waypoint, true)) {
+            nearby_add_near(nearby.get(), NEARBY_COLLECTION + number, slot, waypoint.position.location);
+            read++;
+        }
+    }
+
+    places.close();
+    return read;
+}
+
+/*
+ * The run of a collection's location index at a length, read and listed there. The deepest run lists, too, its places
+ * within the reach of each longer length, as the tree goes no deeper: a longer hash's list is a part of the deepest's.
+ * The number of places read
+ */
+uint32_t NearbyPlaces::readRun(const uint8_t number, const int length) {
+    Collection &places = collection(number);
+    waypoint_t waypoint;
+    uint32_t entry = path[number].first[length];
     uint32_t slot = 0;
     bool last = false;
     uint32_t read = 0;
+    const nearby_kind_t kind = NEARBY_COLLECTION + number;
 
-    nearby->pending[length] = 0;
+    // No longer pending, whatever is found readable
+    nearby->pending[length] -= runPending[number][length] ? path[number].length[length] : 0;
+    runPending[number][length] = false;
 
-    while (!last && lights().runEntry(entry, &slot, &last)) {
-        if (lights().get(slot, &waypoint, true)) {
-            nearby_keep(nearby.get(), length, NEARBY_LIGHT, slot, waypoint.position.location);
+    while (!last && places.runEntry(entry, &slot, &last)) {
+        if (places.get(slot, &waypoint, true)) {
+            nearby_keep(nearby.get(), length, kind, slot, waypoint.position.location);
 
-            if (length == path.deepest) {
-                nearby_add_near(nearby.get(), NEARBY_LIGHT, slot, waypoint.position.location, length + 1);
+            if (length == path[number].deepest) {
+                nearby_add_near(nearby.get(), kind, slot, waypoint.position.location, length + 1);
             }
 
             read++;
@@ -114,12 +138,13 @@ uint32_t NearbyPlaces::readRun(const int length) {
         entry++;
     }
 
+    places.close();
     return read;
 }
 
-// The level shown read, where its run is still to read: a wide one, of thousands, takes some seconds
+// The level shown read, where a collection's run of it is still to read: a wide one, of thousands, takes some seconds
 void NearbyPlaces::readLevel() {
-    if (!indexed || level < 1 || level > path.deepest || nearby->pending[level] == 0) {
+    if (level < 1 || level >= NEARBY_LEVELS || nearby->pending[level] == 0) {
         return;
     }
 
@@ -131,9 +156,14 @@ void NearbyPlaces::readLevel() {
         screen.update();
     }
 
-    const uint32_t read = readRun(level);
-    lights_done();
-    LOG_STATUS("Nearby: %lu lights of %d characters read in %lu ms", (unsigned long) read, level, millis() - started);
+    uint32_t read = 0;
+
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        read += runPending[number][level] ? readRun(number, level) : 0;
+    }
+
+    collections_done();
+    LOG_STATUS("Nearby: %lu places of %d characters read in %lu ms", (unsigned long) read, level, millis() - started);
 }
 
 void NearbyPlaces::released() {
@@ -146,7 +176,13 @@ uint32_t NearbyPlaces::shown() const {
 }
 
 bool NearbyPlaces::read(const nearby_point_t &point, waypoint_t *waypoint) {
-    return point.kind == NEARBY_LIGHT ? lights().get(point.slot, waypoint) : waypointLibrary.get(point.slot, waypoint);
+    return point.kind >= NEARBY_COLLECTION ? collection(point.kind - NEARBY_COLLECTION).get(point.slot, waypoint)
+                                           : waypointLibrary.get(point.slot, waypoint);
+}
+
+char nearby_mark(const nearby_kind_t kind) {
+    const bool charted = kind >= NEARBY_COLLECTION && kind - NEARBY_COLLECTION < COLLECTION_COUNT;
+    return charted ? COLLECTIONS[kind - NEARBY_COLLECTION].mark : ' ';
 }
 
 // The distance in nautical miles, to a tenth below a hundred
@@ -178,12 +214,12 @@ void NearbyPlaces::draw() {
         char distance[12];
         format_distance(distance, sizeof(distance), kept[n].distance / RADIANS_PER_NM);
         const bool got = read(kept[n], &waypoint);
-        screen.printf("%s%c%-12.12s%6s%s", n == marked ? "▶" : " ", kept[n].kind == NEARBY_LIGHT ? '*' : ' ',
+        screen.printf("%s%c%-12.12s%6s%s", n == marked ? "▶" : " ", nearby_mark(kept[n].kind),
                       got ? waypoint.name.buffer : "? not readable", distance,
                       n + 1 < first + NEARBY_WINDOW && n + 1 < shown() ? "\n" : "");
     }
 
-    lights_done();
+    collections_done();
     screen.update();
 }
 
@@ -229,11 +265,12 @@ void NearbyPlaces::notifyEnter() {
 
     const nearby_point_t &point = nearby->kept[level][marked];
     const bool got = read(point, &chosen);
-    lights_done();
+    collections_done();
 
     if (!got) {
-        LOG_ERROR("ER0801", "Nearby: the %s in slot %lu could not be read", point.kind == NEARBY_LIGHT ? "light" :
-                  "waypoint", (unsigned long) point.slot);
+        LOG_ERROR("ER0801", "Nearby: the %s in slot %lu could not be read",
+                  point.kind >= NEARBY_COLLECTION ? COLLECTIONS[point.kind - NEARBY_COLLECTION].label : "waypoint",
+                  (unsigned long) point.slot);
         return;
     }
 
@@ -265,10 +302,11 @@ void NearbyPlaces::drawChosen() {
     format_distance(distance, sizeof(distance), nm);
 
     screen.clearScreen();
-    screen.printf("%sWP%lu %s\n", chosenKind == NEARBY_LIGHT ? "*" : "", (unsigned long) chosen.number,
-                  chosen.name.buffer);
+    const bool charted = chosenKind >= NEARBY_COLLECTION;
+    screen.printf("%.*sWP%lu %s\n", charted ? 1 : 0, charted ? &COLLECTIONS[chosenKind - NEARBY_COLLECTION].mark : "",
+                  (unsigned long) chosen.number, chosen.name.buffer);
     screen.printf("%s\n", chosen.description.buffer[0] != 0 ? chosen.description.buffer
-                                                            : chosenKind == NEARBY_LIGHT ? "Character unknown" : "");
+                                                            : charted ? "Character unknown" : "");
     screen.printf("%s\n", positionText);
     screen.printf("%s %s nm\n", bearing, distance);
     screen.println("1: Origin");
@@ -276,11 +314,11 @@ void NearbyPlaces::drawChosen() {
     screen.update();
 }
 
-// The place chosen fills the origin, or the destination, as Find does: a light with its character and a collection's
-// provenance, a waypoint of the navigator's with its own
+// The place chosen fills the origin, or the destination, as Find does: a collection's with its description and a
+// collection's provenance, a waypoint of the navigator's with its own
 void NearbyPlaces::setPlace(const bool origin) {
     char text[MESSAGE_LENGTH];
-    const waypoint_provenance_t source = chosenKind == NEARBY_LIGHT ? WAYPOINT_COLLECTION : chosen.provenance;
+    const waypoint_provenance_t source = chosenKind >= NEARBY_COLLECTION ? WAYPOINT_COLLECTION : chosen.provenance;
     const bool saved = origin ? places.setOrigin(chosen.position, PROVIDED, source, chosen.description)
                               : places.setDestination(chosen.position, PROVIDED, source, chosen.description);
     snprintf(text, sizeof(text), "%s\n%s\n%.21s%s", origin ? "Origin:" : "Destination:", chosen.name.buffer,

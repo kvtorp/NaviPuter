@@ -22,11 +22,11 @@ constexpr int NEARBY_LEVELS = 17;
 // The nearest kept for each length: more than the screen shows, fewer than a page of memory
 constexpr int NEARBY_KEPT = 30;
 
-// Where a place is kept, to read it again when it is chosen
-typedef enum nearby_kind_t : uint8_t {
-    NEARBY_WAYPOINT,        // the navigator's own, in the main waypoint file
-    NEARBY_LIGHT            // a light, in the collection on the card
-} nearby_kind_t;
+// Where a place is kept, to read it again when it is chosen: the navigator's own, in the main waypoint file, or a
+// collection's on the card, NEARBY_COLLECTION and the collection's number after it (COLLECTIONS)
+typedef uint8_t nearby_kind_t;
+constexpr nearby_kind_t NEARBY_WAYPOINT = 0;
+constexpr nearby_kind_t NEARBY_COLLECTION = 1;
 
 typedef struct nearby_point_t {
     uint32_t slot;

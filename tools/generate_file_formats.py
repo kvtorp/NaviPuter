@@ -391,8 +391,9 @@ def data_files(definitions):
 def collection_lines(definitions):
     """The collections (decisions/collections.toml): each its label and its four files, and a number for each by name."""
     lines = ["", "// The collections (decisions/collections.toml), numbered in their order: each its short name on the screen",
-             "// and its four files, the same in every copy folder of the card",
-             "typedef struct collection_files_t {", "    const char *label;", "    const char *places;",
+             "// and the mark of its places in a list of every kind, and its four files, the same in every copy folder of the card",
+             "typedef struct collection_files_t {", "    const char *label;", "    char mark;",
+             "    const char *places;",
              "    const char *index;", "    const char *locationIndex;", "    const char *locationLists;",
              "} collection_files_t;", "",
              f"constexpr uint8_t COLLECTION_COUNT = {len(definitions.collections)};"]
@@ -401,7 +402,7 @@ def collection_lines(definitions):
         lines.append(f"constexpr uint8_t COLLECTION_{upper(collection.name)} = {number};")
 
     lines.append("constexpr collection_files_t COLLECTIONS[COLLECTION_COUNT] = {")
-    lines += [f'    {{ "{c.label}", "{c.file}", "{c.index}", "{c.location_index}", "{c.location_lists}" }},'
+    lines += [f'    {{ "{c.label}", {c.mark!r}, "{c.file}", "{c.index}", "{c.location_index}", "{c.location_lists}" }},'
               for c in definitions.collections]
     return lines + ["};"]
 

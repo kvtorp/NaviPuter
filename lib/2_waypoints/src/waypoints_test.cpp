@@ -271,9 +271,9 @@ void test_nearby(self_test_t *test) {
     check_true(test, "nearby: nothing given, nothing found",
                nearby_deepest(nearby) == 0 && nearby_fitting(nearby, 6) == 0);
 
-    nearby_add_near(&nearby, NEARBY_LIGHT, 7, antipode.location);
+    nearby_add_near(&nearby, NEARBY_COLLECTION, 7, antipode.location);
     nearby_add_near(&nearby, NEARBY_WAYPOINT, 3, ceuta.location);
-    nearby_add_near(&nearby, NEARBY_LIGHT, 5, azores.location);
+    nearby_add_near(&nearby, NEARBY_COLLECTION, 5, azores.location);
     nearby_add_near(&nearby, NEARBY_WAYPOINT, 1, mile.location);
 
     // A mile is within the reach of 13 characters, 1.3 nm, not of 14, 0.66 nm
@@ -302,14 +302,14 @@ void test_nearby(self_test_t *test) {
                nearby.count[fitTwo - 1] == 3 && nearby.count[nearby_fitting(nearby, 1)] == 1);
 
     // A location index's run: listed at its length alone; still to read, counted where the view is chosen
-    nearby_keep(&nearby, 9, NEARBY_LIGHT, 11, ceuta.location);
+    nearby_keep(&nearby, 9, NEARBY_COLLECTION, 11, ceuta.location);
     nearby.pending[1] = 4;
     nearby.pending[2] = 4;
     check_true(test, "nearby: a run of the location index listed at its length alone",
                nearby.count[9] == 3 && nearby.count[8] == 2 && nearby.kept[9][1].slot == 3);
     check_true(test, "nearby: a run still to read keeps the view wider than it from fitting",
                nearby_fitting(nearby, 3) == 3);
-    nearby_add_near(&nearby, NEARBY_LIGHT, 12, ceuta.location, 10);
+    nearby_add_near(&nearby, NEARBY_COLLECTION, 12, ceuta.location, 10);
     check_true(test, "nearby: a place of the deepest run, listed from the length after it, beyond its reach",
                nearby.count[10] == 1);
     check_near(test, "nearby: a cell of one character, a face of the cube", nearby_cell_nm(1), 5400, 0, " nm");
