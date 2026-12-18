@@ -56,8 +56,12 @@ public:
     // The places it holds; 0 when it is not there
     uint32_t count();
 
-    // The place in a slot, from the first copy holding it sound; false if none does, or it is beyond the file
-    bool get(uint32_t slot, waypoint_t *waypoint);
+    /*
+     * The place in a slot, from the first copy holding it sound; false if none does, or it is beyond the file. The copy
+     * is closed after, unless kept open for the next, as a reading of them all does, which takes 5 ms a place when it
+     * opens the copy each time (Nearby, 2026-12-18): close() or lights_done() after
+     */
+    bool get(uint32_t slot, waypoint_t *waypoint, bool keepOpen = false);
 
     // The slots of the places whose names or numbers begin with what is typed, at most six
     index_result_t lookup(const lookup_seq &typed);

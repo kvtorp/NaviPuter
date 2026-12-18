@@ -1,10 +1,13 @@
 #include "waypoints_test.h"
 #include "waypoints.h"
 #include "location_hash.h"
+#include "nearby.h"
 #include <self_test.h>
 #include <geodesy.h>
 #include <fcntl.h>
 #include <string.h>
+#include <memory>
+#include <new>
 
 static constexpr uint64_t OTHER_DEVICE = 0x0000CBA987654321ULL;
 
@@ -239,4 +242,54 @@ void test_waypoints(self_test_t *test) {
     file.end();
     unlink_own_file(file.path());
     use_self_test_files(false);
+}
+
+/*
+ * Nearby, off Tarifa: a place a mile away, one some 30 miles off, one across the ocean, and the far side of the Earth.
+ * The mile shares the longest start and is the one found first; zooming out takes in the others in order of distance
+ */
+void test_nearby(self_test_t *test) {
+    const position_coords tarifa = position_at_lat_lon(36.0, -5.6);
+    const position_coords mile = position_at_lat_lon(36.0, -5.62);
+    const position_coords ceuta = position_at_lat_lon(35.9, -5.3);
+    const position_coords azores = position_at_lat_lon(38.7, -27.2);
+    const position_coords antipode = position_at_lat_lon(-36.0, 174.4);
+
+    // Some 6 KB: from the heap, as the stack of the loop has 8 KB in all
+    std::unique_ptr<nearby_t> held(new (std::nothrow) nearby_t());
+
+    if (!check_true(test, "nearby: memory for the test", held != nullptr)) {
+        return;
+    }
+
+    nearby_t &nearby = *held;
+
+    check_true(test, "nearby: none around a position not set", !nearby_start(&nearby, { 0, 0, 0 }));
+    check_true(test, "nearby: started around Tarifa", nearby_start(&nearby, tarifa.location));
+    check_true(test, "nearby: nothing given, nothing found", nearby_deepest(nearby) == -1);
+
+    nearby_add(&nearby, NEARBY_LIGHT, 7, antipode.location);
+    nearby_add(&nearby, NEARBY_WAYPOINT, 3, ceuta.location);
+    nearby_add(&nearby, NEARBY_LIGHT, 5, azores.location);
+    nearby_add(&nearby, NEARBY_WAYPOINT, 1, mile.location);
+
+    const int deepest = nearby_deepest(nearby);
+    const nearby_point_t &first = nearby.kept[deepest][0];
+    check_true(test, "nearby: the mile found first, alone at the longest start",
+               deepest > 5 && nearby.count[deepest] == 1 && first.kind == NEARBY_WAYPOINT && first.slot == 1);
+    check_near(test, "nearby: its distance", first.distance / RADIANS_PER_NM, 0.97, 0.05, " nm");
+
+    bool fewer = true;
+
+    for (int level = 1; level < NEARBY_LEVELS; level++) {
+        fewer = fewer && nearby.count[level] <= nearby.count[level - 1];
+    }
+
+    const nearby_point_t *all = nearby.kept[0];
+    check_true(test, "nearby: fewer places at every longer start, all four at none", fewer && nearby.count[0] == 4);
+    check_true(test, "nearby: all of them in order of distance",
+               nearby.keptCount[0] == 4 && all[0].slot == 1 && all[1].slot == 3 && all[2].slot == 5 &&
+               all[3].slot == 7);
+    check_near(test, "nearby: a cell of one character, a face of the cube", nearby_cell_nm(1), 5400, 0, " nm");
+    check_near(test, "nearby: of the whole hash", nearby_cell_nm(NEARBY_LEVELS - 1), 5400.0 / 32768, 1e-9, " nm");
 }

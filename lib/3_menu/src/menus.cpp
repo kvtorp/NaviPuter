@@ -2,6 +2,7 @@
 #include <calculations.h>
 #include <waypoints_ui.h>
 #include <lights_ui.h>
+#include <nearby_ui.h>
 #include <routes_ui.h>
 #include <device_ui.h>
 #include <stars_ui.h>
@@ -57,6 +58,7 @@ Page *getRootMenu() {
     Page *originFromWaypoint = origin->add(new FindWaypoint("From waypoint", FIND_ORIGIN));
     origin->add(new DisplayOrigin());
     origin->add(new ClearOrigin());
+    origin->add(new NearbyPlaces(true));
 
     MenuBase *destination = positions->add(new MenuBase("Destination"));
     Page *destinationWizard = destination->add(new DestinationPointWizard());
@@ -74,6 +76,7 @@ Page *getRootMenu() {
     destinationStep->add(destinationFromWaypoint);
     destination->add(new DisplayDestination());
     destination->add(new ClearDestination());
+    destination->add(new NearbyPlaces(false));
 
     MenuBase *course = positions->add(new MenuBase("Course/Speed"));
     Page *courseWizard = course->add(new CourseWizard());

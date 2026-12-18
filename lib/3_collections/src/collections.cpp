@@ -79,7 +79,7 @@ uint32_t Collection::count() {
     return slots;
 }
 
-bool Collection::get(const uint32_t slot, waypoint_t *waypoint) {
+bool Collection::get(const uint32_t slot, waypoint_t *waypoint, const bool keepOpen) {
     CollectionRecord record;
 
     if (!card_mounted()) {
@@ -89,7 +89,10 @@ bool Collection::get(const uint32_t slot, waypoint_t *waypoint) {
     const RecordState read = places.read(record, [slot](const CollectionHeader &header) -> uint32_t {
         return slot < header.getNumSlots() ? slot : NOT_IN_COPY;
     });
-    places.close();
+
+    if (!keepOpen) {
+        places.close();
+    }
 
     if (read != RecordState::Synced) {
         LOG_ERROR("ER1801", "%s: slot %lu could not be read from any copy", name, (unsigned long) slot);

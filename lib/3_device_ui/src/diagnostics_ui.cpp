@@ -22,7 +22,7 @@ typedef struct suite_t {
 } suite_t;
 
 static const suite_t SUITES[] = {
-    { "Maths", { test_foundation, test_geodesy, test_location_hash } },
+    { "Maths", { test_foundation, test_geodesy, test_location_hash, test_nearby } },
     { "Files", { test_files, test_body_index_rebuild, test_data_copies, test_misplaced_records, test_record_positions,
                 test_file_repair, test_system_store,
                 test_own_files, test_waypoints, test_waypoint_library, test_routes, test_collections } },

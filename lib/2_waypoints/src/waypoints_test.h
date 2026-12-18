@@ -14,4 +14,7 @@ void test_waypoints(self_test_t *test);
 // The location hash against the values of NaviFication's model (location_hash.h)
 void test_location_hash(self_test_t *test);
 
+// Nearby, by the location hash, on places of its own (nearby.h)
+void test_nearby(self_test_t *test);
+
 #endif //NAVIPUTER_WAYPOINTS_TEST_H
