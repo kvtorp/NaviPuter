@@ -47,6 +47,10 @@ void nearby_add(nearby_t *nearby, nearby_kind_t kind, uint32_t slot, const Vecto
 // The longest start some place shares; -1 when no place was given
 int nearby_deepest(const nearby_t &nearby);
 
+// The widest view whose places all fit in so many rows (the user, 2026-12-18): the shortest start shared by no more
+// than that many; the longest start shared where even that has more; -1 when no place was given
+int nearby_fitting(const nearby_t &nearby, uint32_t rows);
+
 // The side of a cell of a start of so many characters, nautical miles: a face of the cube, a quarter of the Earth,
 // some 5400 nm, halved with every character after it; the whole Earth for none
 double nearby_cell_nm(int level);

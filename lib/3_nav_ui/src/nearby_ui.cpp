@@ -57,8 +57,9 @@ void NearbyPlaces::enter() {
     }
 
     lights_done();
-    level = nearby_deepest(*nearby);
-    LOG_STATUS("Nearby: %lu waypoint slots and %lu lights read in %lu ms, the deepest start %d characters",
+    // Opened at the widest view that fits on the screen: a place itself, alone at the deepest, is not the answer
+    level = nearby_fitting(*nearby, NEARBY_WINDOW);
+    LOG_STATUS("Nearby: %lu waypoint slots and %lu lights read in %lu ms, opened at a start of %d characters",
                (unsigned long) slots, (unsigned long) lightCount, millis() - started, level);
 
     if (level < 0) {

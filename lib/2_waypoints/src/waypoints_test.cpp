@@ -290,6 +290,13 @@ void test_nearby(self_test_t *test) {
     check_true(test, "nearby: all of them in order of distance",
                nearby.keptCount[0] == 4 && all[0].slot == 1 && all[1].slot == 3 && all[2].slot == 5 &&
                all[3].slot == 7);
+
+    // Opened where the places fit: all four in four rows, fewer rows a longer start, one row the mile alone
+    const int fitTwo = nearby_fitting(nearby, 2);
+    check_true(test, "nearby: opened at the widest view that fits",
+               nearby_fitting(nearby, 4) == 0 && fitTwo > 0 && nearby.count[fitTwo] <= 2 &&
+               nearby.count[fitTwo - 1] > 2 && nearby_fitting(nearby, 1) <= deepest &&
+               nearby.count[nearby_fitting(nearby, 1)] == 1);
     check_near(test, "nearby: a cell of one character, a face of the cube", nearby_cell_nm(1), 5400, 0, " nm");
     check_near(test, "nearby: of the whole hash", nearby_cell_nm(NEARBY_LEVELS - 1), 5400.0 / 32768, 1e-9, " nm");
 }

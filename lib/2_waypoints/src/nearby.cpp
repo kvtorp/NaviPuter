@@ -75,6 +75,18 @@ int nearby_deepest(const nearby_t &nearby) {
     return level;
 }
 
+int nearby_fitting(const nearby_t &nearby, const uint32_t rows) {
+    const int deepest = nearby_deepest(nearby);
+    int level = 0;
+
+    // The counts only fall with a longer start, so the first that fits is the widest
+    while (level < deepest && nearby.count[level] > rows) {
+        level++;
+    }
+
+    return deepest < 0 ? -1 : level;
+}
+
 double nearby_cell_nm(const int level) {
     return level <= 0 ? 4 * FACE_NM : FACE_NM / pow(2.0, level - 1);
 }
