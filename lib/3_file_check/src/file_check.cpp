@@ -443,43 +443,6 @@ file_check_counts_t check_data_files() {
     check_data_file<EclipseOrder>(counts, "Eclipses", FILE_NAME_JUPITER_ECLIPSES, FILE_TYPE_JUPITER_ECLIPSES,
         eclipsesHeader, eclipseRecord, eclipses_records);
 
-    // Background information, on the card's copies alone (info/lights.md); the self test's own copies hold the masters
-    // only, made from the navigator's for its tests of the copies
-    const bool background = !data_copies_testing();
-
-    if (background) {
-        // On the stack, as they are used here alone: no RAM taken from the indexes built in memory
-        CollectionHeader collectionHeader;
-        CollectionRecord collectionRecord;
-        CollectionIndexHeader collectionIndexHeader;
-        CollectionIndexRecord collectionIndexRecord;
-        LocationIndexHeader locationIndexHeader;
-        LocationIndexRecord locationIndexRecord;
-        LocationListsHeader locationListsHeader;
-        LocationListsRecord locationListsRecord;
-
-        check_data_file<NoJoins>(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
-            collectionHeader, collectionRecord,
-            [](CollectionHeader &h) -> uint32_t { return h.getNumSlots(); });
-        check_data_file<NoJoins>(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
-            collectionIndexHeader, collectionIndexRecord,
-            [](CollectionIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
-        check_header_copies(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
-            collectionHeader);
-        check_header_copies(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
-            collectionIndexHeader);
-        check_data_file<NoJoins>(counts, "Light locations", FILE_NAME_BACKGROUND_LOCATION_INDEX,
-            FILE_TYPE_BACKGROUND_LOCATION_INDEX, locationIndexHeader, locationIndexRecord,
-            [](LocationIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
-        check_data_file<NoJoins>(counts, "Light lists", FILE_NAME_BACKGROUND_LOCATION_LISTS,
-            FILE_TYPE_BACKGROUND_LOCATION_LISTS, locationListsHeader, locationListsRecord,
-            [](LocationListsHeader &h) -> uint32_t { return h.getEntryCount(); });
-        check_header_copies(counts, "Light locations", FILE_NAME_BACKGROUND_LOCATION_INDEX,
-            FILE_TYPE_BACKGROUND_LOCATION_INDEX, locationIndexHeader);
-        check_header_copies(counts, "Light lists", FILE_NAME_BACKGROUND_LOCATION_LISTS,
-            FILE_TYPE_BACKGROUND_LOCATION_LISTS, locationListsHeader);
-    }
-
     check_header_copies(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
         starCatalogueHeader);
     check_header_copies(counts, "Star positions", FILE_NAME_STAR_POSITIONS, FILE_TYPE_STAR_POSITIONS,
@@ -489,6 +452,52 @@ file_check_counts_t check_data_files() {
     check_header_copies(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
         solarCatalogHeader);
     check_header_copies(counts, "Eclipses", FILE_NAME_JUPITER_ECLIPSES, FILE_TYPE_JUPITER_ECLIPSES, eclipsesHeader);
+
+    return counts;
+}
+
+file_check_counts_t check_background_files() {
+    file_check_counts_t counts;
+    LOG_STATUS("Background check started");
+
+    // Background information, on the card's copies alone (info/lights.md); the self test's own copies hold the masters
+    // only, made from the navigator's for its tests of the copies
+    if (data_copies_testing()) {
+        return counts;
+    }
+
+    // On the stack, as they are used here alone: no RAM taken from the indexes built in memory
+    CollectionHeader collectionHeader;
+    CollectionRecord collectionRecord;
+    CollectionIndexHeader collectionIndexHeader;
+    CollectionIndexRecord collectionIndexRecord;
+    LocationIndexHeader locationIndexHeader;
+    LocationIndexRecord locationIndexRecord;
+    LocationListsHeader locationListsHeader;
+    LocationListsRecord locationListsRecord;
+
+    check_data_file<NoJoins>(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
+        collectionHeader, collectionRecord,
+        [](CollectionHeader &h) -> uint32_t { return h.getNumSlots(); });
+    check_data_file<NoJoins>(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
+        collectionIndexHeader, collectionIndexRecord,
+        [](CollectionIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+    check_header_copies(counts, "Lights", FILE_NAME_BACKGROUND_WAYPOINTS, FILE_TYPE_BACKGROUND_WAYPOINTS,
+        collectionHeader);
+    check_header_copies(counts, "Light index", FILE_NAME_BACKGROUND_INDEX, FILE_TYPE_BACKGROUND_INDEX,
+        collectionIndexHeader);
+    check_data_file<NoJoins>(counts, "Light locations", FILE_NAME_BACKGROUND_LOCATION_INDEX,
+        FILE_TYPE_BACKGROUND_LOCATION_INDEX, locationIndexHeader, locationIndexRecord,
+        [](LocationIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+    check_data_file<NoJoins>(counts, "Light lists", FILE_NAME_BACKGROUND_LOCATION_LISTS,
+        FILE_TYPE_BACKGROUND_LOCATION_LISTS, locationListsHeader, locationListsRecord,
+        [](LocationListsHeader &h) -> uint32_t { return h.getEntryCount(); });
+    check_header_copies(counts, "Light locations", FILE_NAME_BACKGROUND_LOCATION_INDEX,
+        FILE_TYPE_BACKGROUND_LOCATION_INDEX, locationIndexHeader);
+    check_header_copies(counts, "Light lists", FILE_NAME_BACKGROUND_LOCATION_LISTS,
+        FILE_TYPE_BACKGROUND_LOCATION_LISTS, locationListsHeader);
+
+    LOG_STATUS("Background check done: %d OK, %d absent, %d bad", counts.ok, counts.absent, counts.bad);
 
     return counts;
 }

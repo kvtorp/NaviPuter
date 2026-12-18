@@ -119,7 +119,7 @@ static void show_repair(const file_repair_counts_t &counts) {
 }
 
 void FileCheck::enter() {
-    show_working("File check", "Reading every file");
+    show_working("File check", "Reading the essentials");
 
     const file_check_counts_t counts = check_files();
     save_system_store();
@@ -137,6 +137,27 @@ void FileCheck::enter() {
     screen.printf("%d OK, %d absent\n", counts.ok, counts.absent);
     screen.printf("Copies bad %d\n", counts.copiesBad);
     screen.printf("Own files bad %d", counts.userBad + counts.ownCopiesBad);
+    screen.update();
+}
+
+void BackgroundCheck::enter() {
+    show_working("Background check", "Reading the lights");
+
+    const file_check_counts_t counts = check_background_files();
+    save_system_store();
+
+    if (files_marked()) {
+        show_working("Background: damage", "Repairing");
+        const file_repair_counts_t repaired = repair_files();
+        save_system_store();
+        show_repair(repaired);
+        return;
+    }
+
+    screen.clearScreen();
+    screen.println(counts.bad == 0 ? "Background: all OK" : "Background: BAD");
+    screen.printf("%d OK, %d absent\n", counts.ok, counts.absent);
+    screen.printf("Copies bad %d", counts.copiesBad);
     screen.update();
 }
 

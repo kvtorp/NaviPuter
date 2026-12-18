@@ -156,6 +156,7 @@ Page *getRootMenu() {
     health->add(new HealthScreen());
     health->add(new SelfTest());
     health->add(new FileCheck());
+    health->add(new BackgroundCheck());
     health->add(new FileRepair());
     MenuBase *maintenance = device->add(new MenuBase("Maintenance"));
     maintenance->add(new VitalsScreen());

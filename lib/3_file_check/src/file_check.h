@@ -28,12 +28,19 @@ typedef struct file_check_counts_t {
     int ownCopiesBad = 0;   // Copies of the device's own files, the card's or the flash's, not sound (check_own_copies)
 } file_check_counts_t;
 
-// Every file: the data files in every copy and header copy, the body index, the persistence record, the working files.
-// A copy or header copy found bad is marked damaged
+// Every file the navigation needs: the data files in every copy and header copy, the body index, the persistence
+// record, the working files. Not the background information (check_background_files). A copy or header copy found bad
+// is marked damaged
 file_check_counts_t check_files();
 
 // The data files only, in every copy and header copy, marking the bad ones
 file_check_counts_t check_data_files();
+
+// The background information alone, the collections' files in every copy and header copy on the card, marking the bad
+// ones. Apart from check_files, as it is most of the reading and none of the navigation (the user, 2026-12-18): the
+// essentials are checked often and quickly, the background when there is time. None while the self test's own copies
+// stand in, as they hold no background
+file_check_counts_t check_background_files();
 
 // One planet file on its own, as the file check reads a copy, for the self test: the joins broken into joinsBroken
 file_check_t check_planet_file(const char *label, const char *path, uint32_t *joinsBroken);

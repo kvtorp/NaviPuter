@@ -69,7 +69,8 @@ protected:
 };
 
 /*
- * Reads every file through, every copy of the data files on its own (file_check.h). Copies found damaged are marked,
+ * Reads every file the navigation needs through, every copy of the data files on its own (file_check.h); the
+ * background information is Background check's. Copies found damaged are marked,
  * and repaired at once, as File repair does. The screen shows the counts, Serial the details
  */
 class FileCheck : public CalculationBase {
@@ -80,6 +81,17 @@ protected:
     void enter() override;
 };
 
+/*
+ * Reads the background information through, the collections' files in every copy on the card (file_check.h), apart
+ * from File check as it takes long. Copies found damaged are marked, and repaired at once
+ */
+class BackgroundCheck : public CalculationBase {
+public:
+    BackgroundCheck() : CalculationBase("Background check") { }
+
+protected:
+    void enter() override;
+};
 
 // Repairs what the last file check, or a read, marked damaged, and nothing else
 class FileRepair : public CalculationBase {

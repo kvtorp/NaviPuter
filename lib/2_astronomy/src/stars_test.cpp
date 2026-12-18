@@ -172,6 +172,9 @@ void test_files(self_test_t *test) {
 
     test_note(test, "%d files OK, %d absent, %d bad; the details are in the STATUS and ER lines above", counts.ok,
               counts.absent, counts.bad);
+    // The background information is read through by Background check alone, as it takes long (the user, 2026-12-18);
+    // here its records are sampled, in the lights' tests
+    test_note(test, "the background information not read through here: Device > Health > Background check");
     test_note(test, "the data files in %u copies each: %u on the card, %u in flash; their headers alone in %u on the "
               "card, %u in flash", (unsigned) DATA_COPIES, (unsigned) DATA_SET_SD_COPIES,
               (unsigned) DATA_SET_FLASH_COPIES, (unsigned) DATA_SET_SD_HEADER_COPIES,
