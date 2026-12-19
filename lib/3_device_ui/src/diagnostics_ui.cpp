@@ -141,7 +141,7 @@ void FileCheck::enter() {
 }
 
 void BackgroundCheck::enter() {
-    show_working("Background check", "Reading the lights");
+    show_working("Background check", "Reading the charted");
 
     const file_check_counts_t counts = check_background_files();
     save_system_store();

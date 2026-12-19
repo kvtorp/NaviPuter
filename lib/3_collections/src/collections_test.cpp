@@ -114,28 +114,58 @@ static bool finds_named(Collection &collection, const file_string &typed) {
     return named;
 }
 
-void test_collections(self_test_t *test) {
-    if (!lights().present()) {
-        lights_done();
-        test_note(test, "lights: not on the card, nothing to test; not needed for a fix");
+// Whether a name is one a place without a name is called by, what it is and its whole degrees, Light 54N132W: found by
+// its number alone where its collection says so (NaviFication index_unnamed)
+static bool position_named(const file_string &name) {
+    const char *last = strrchr(name.buffer, ' ');
+    const char *c = last != nullptr ? last + 1 : "";
+    int parts = 0;
+
+    // Digits, N or S, digits, E or W
+    for (int part = 0; part < 2; part++) {
+        const char *start = c;
+
+        while (digit(*c)) {
+            c++;
+        }
+
+        const bool letter = part == 0 ? (*c == 'N' || *c == 'S') : (*c == 'E' || *c == 'W');
+        parts += c > start && letter ? 1 : 0;
+        c += letter ? 1 : 0;
+    }
+
+    return parts == 2 && *c == 0;
+}
+
+// One collection's sample of places, each read, found by its name and its number, in its location index's list
+static void test_collection(self_test_t *test, const uint8_t number) {
+    Collection &places = collection(number);
+    const char *label = COLLECTIONS[number].label;
+
+    if (!places.present()) {
+        collections_done();
+        test_note(test, "%s: not on the card, nothing to test; not needed for a fix", label);
         return;
     }
 
-    const uint32_t count = lights().count();
-    check_true(test, "lights: places in the file", count > 0);
+    char name[64];
+    const uint32_t count = places.count();
+    snprintf(name, sizeof(name), "%s: places in the file", label);
+    check_true(test, name, count > 0);
 
     uint32_t read = 0;
     uint32_t foundByName = 0;
     uint32_t foundByNumber = 0;
     uint32_t hashesAgree = 0;
     uint32_t described = 0;
+    uint32_t unnamed = 0;
     uint32_t nearItself = 0;
     uint32_t longestRun = 0;
     waypoint_t light;
 
     for (uint32_t n = 0; n < SAMPLES && count > 0; n++) {
         const uint32_t slot = (uint32_t) ((uint64_t) n * (count - 1) / (SAMPLES - 1));
-        const bool got = lights().get(slot, &light);
+        const bool got = places.get(slot, &light);
 
         if (!got) {
             continue;
@@ -144,17 +174,19 @@ void test_collections(self_test_t *test) {
         read++;
         // The index's key leads with the name's own first word, which the device cannot tell: one of its words finds it
         bool named = false;
+        const bool byNumberAlone = position_named(light.name);
+        unnamed += byNumberAlone ? 1 : 0;
 
         for (int place = 0; !named && word_of(light.name, place).buffer[0] != 0; place++) {
-            named = finds_named(lights(), word_of(light.name, place));
+            named = finds_named(places, word_of(light.name, place));
         }
 
-        foundByName += named ? 1 : 0;
+        foundByName += named || byNumberAlone ? 1 : 0;
 
-        if (!named) {
-            test_note(test, "lights: %s not found by any word of its name", light.name.buffer);
+        if (!named && !byNumberAlone) {
+            test_note(test, "%s: %s not found by any word of its name", label, light.name.buffer);
         }
-        foundByNumber += finds(lights(), waypoint_number_key(light.number), slot) ? 1 : 0;
+        foundByNumber += finds(places, waypoint_number_key(light.number), slot) ? 1 : 0;
         described += light.description.buffer[0] != 0 ? 1 : 0;
 
         const file_string hash = location_hash(light.position.location);
@@ -162,33 +194,44 @@ void test_collections(self_test_t *test) {
         hashesAgree += agrees ? 1 : 0;
 
         if (!agrees) {
-            test_note(test, "lights: %s, the pipeline's hash %s, the device's %s", light.name.buffer,
+            test_note(test, "%s: %s, the pipeline's hash %s, the device's %s", label, light.name.buffer,
                       light.locationHash.buffer, hash.buffer);
         }
 
         uint32_t run = 0;
-        const bool near = near_itself(lights(), hash, slot, &run);
+        const bool near = near_itself(places, hash, slot, &run);
         nearItself += near ? 1 : 0;
         longestRun = run > longestRun ? run : longestRun;
 
         if (!near) {
-            test_note(test, "lights: %s not in the location index's list its own hash %s leads to", light.name.buffer,
-                      hash.buffer);
+            test_note(test, "%s: %s not in the location index's list its own hash %s leads to", label,
+                      light.name.buffer, hash.buffer);
         }
     }
 
-    test_note(test, "lights: %lu places, %lu of %lu read described", (unsigned long) count, (unsigned long) described,
-              (unsigned long) read);
-    check_true(test, "lights: every place sampled read", read == SAMPLES);
+    test_note(test, "%s: %lu places, %lu of %lu read described, %lu without a name, found by their number", label,
+              (unsigned long) count, (unsigned long) described, (unsigned long) read, (unsigned long) unnamed);
+    snprintf(name, sizeof(name), "%s: every place sampled read", label);
+    check_true(test, name, read == SAMPLES);
     // Every name by its key, at its slot, is NaviMeris's check: the device has not the word lists that make the keys
-    check_true(test, "lights: a word of each name finds a light so named", foundByName == read);
-    check_true(test, "lights: each found by WP<number>, at its slot", foundByNumber == read);
-    check_true(test, "lights: the pipeline's location hash the device's", hashesAgree == read);
-    check_true(test, "lights: a collection's provenance", read > 0 && light.provenance == WAYPOINT_COLLECTION);
+    snprintf(name, sizeof(name), "%s: a word of each name finds a place so named", label);
+    check_true(test, name, foundByName == read);
+    snprintf(name, sizeof(name), "%s: each found by WP<number>, at its slot", label);
+    check_true(test, name, foundByNumber == read);
+    snprintf(name, sizeof(name), "%s: the pipeline's location hash the device's", label);
+    check_true(test, name, hashesAgree == read);
+    snprintf(name, sizeof(name), "%s: a collection's provenance", label);
+    check_true(test, name, read > 0 && light.provenance == WAYPOINT_COLLECTION);
     // The tree is cut where a list fits on a screen: the run a hash leads to is short, but where a cell's places are
     // more than the next character's cells part
-    test_note(test, "lights: the longest run sampled of the location index %lu places", (unsigned long) longestRun);
-    check_true(test, "lights: each in the location index's list its own hash leads to, as long as its vertex says",
-               nearItself == read);
-    lights_done();
+    test_note(test, "%s: the longest run sampled of the location index %lu places", label, (unsigned long) longestRun);
+    snprintf(name, sizeof(name), "%s: each in its location index's list its own hash leads to", label);
+    check_true(test, name, nearItself == read);
+    collections_done();
+}
+
+void test_collections(self_test_t *test) {
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        test_collection(test, number);
+    }
 }
