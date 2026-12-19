@@ -182,6 +182,9 @@ static void test_health_by_file(self_test_t *test) {
         for (const uint8_t slot : slots) {
             shared += slot < DATA_FILE_COUNT && DATA_FILES[slot].number == number ? 0 : 1;
         }
+
+        // A collection seen near alone has no name index, and no place for one
+        shared -= files.index == nullptr && slots[1] == DATA_FILE_COUNT ? 1 : 0;
     }
 
     check_near(test, "health by file: each collection's files at places of their own, of its number", shared, 0, 0,

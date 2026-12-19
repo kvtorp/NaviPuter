@@ -15,6 +15,7 @@ void NearbyPlaces::enter() {
     state = LISTING;
     marked = 0;
     first = 0;
+    only = NEARBY_EVERY_KIND;
 
     const position_p place = fromOrigin ? places.origin() : places.destination();
 
@@ -32,39 +33,9 @@ void NearbyPlaces::enter() {
     screen.clearScreen();
     screen.println("Looking around...");
     screen.update();
-
-    const unsigned long started = millis();
-    nearby_start(nearby.get(), around.location);
-    waypoint_t waypoint;
-    const uint32_t slots = waypointLibrary.slotCount();
-
-    // The navigator's own, by their distance: not those kept only for routes, nor the device's places, ORIGIN among
-    // them
-    for (uint32_t slot = 0; slot < slots; slot++) {
-        const bool got = waypointLibrary.get(slot, &waypoint);
-
-        if (got && !waypoint.deleted && !waypoint.routeOnly && !is_place_number(waypoint.number)) {
-            nearby_add_near(nearby.get(), NEARBY_WAYPOINT, slot, waypoint.position.location);
-        }
-    }
-
-    // Each collection's places by its location index, each length's run read when it is shown; without a sound copy
-    // of it, every place of it read, by its distance
-    uint32_t placesRead = 0;
-    uint8_t unindexed = 0;
-    memset(runPending, 0, sizeof(runPending));
-
-    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
-        placesRead += readCollection(number);
-        unindexed += indexed[number] ? 0 : 1;
-    }
-
-    collections_done();
+    collect();
     // Opened at the widest view that fits on the screen: a place itself, alone at the deepest, is not the answer
     level = nearby_fitting(*nearby, NEARBY_WINDOW);
-    LOG_STATUS("Nearby: %lu waypoint slots and %lu places of %u collections read in %lu ms, %u of them without a "
-               "location index, opened at %d characters", (unsigned long) slots, (unsigned long) placesRead,
-               (unsigned) COLLECTION_COUNT, millis() - started, (unsigned) unindexed, level);
 
     if (level < 1) {
         screen.message.show(parent, "Nothing near:\nno waypoints,\nno charted places");
@@ -73,6 +44,47 @@ void NearbyPlaces::enter() {
 
     readLevel();
     draw();
+}
+
+// Whether the places of a kind are listed, by the filter
+bool NearbyPlaces::listed(const nearby_kind_t kind) const {
+    return only == NEARBY_EVERY_KIND || only == kind;
+}
+
+/*
+ * The places near, of the kinds the filter lists: the navigator's own by their distance, not those kept only for
+ * routes, nor the device's places, ORIGIN among them; each collection's by its location index, each length's run read
+ * when it is shown, or without a sound copy of it every place of it, by its distance
+ */
+void NearbyPlaces::collect() {
+    const unsigned long started = millis();
+    nearby_start(nearby.get(), around.location);
+    waypoint_t waypoint;
+    const uint32_t slots = listed(NEARBY_WAYPOINT) ? waypointLibrary.slotCount() : 0;
+
+    for (uint32_t slot = 0; slot < slots; slot++) {
+        const bool got = waypointLibrary.get(slot, &waypoint);
+
+        if (got && !waypoint.deleted && !waypoint.routeOnly && !is_place_number(waypoint.number)) {
+            nearby_add_near(nearby.get(), NEARBY_WAYPOINT, slot, waypoint.position.location);
+        }
+    }
+
+    uint32_t placesRead = 0;
+    uint8_t unindexed = 0;
+    memset(runPending, 0, sizeof(runPending));
+
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        indexed[number] = true;
+        path[number] = {};
+        placesRead += listed(NEARBY_COLLECTION + number) ? readCollection(number) : 0;
+        unindexed += indexed[number] ? 0 : 1;
+    }
+
+    collections_done();
+    LOG_STATUS("Nearby: %lu waypoint slots and %lu places of %u collections read in %lu ms, %u of them without a "
+               "location index; listed: %s", (unsigned long) slots, (unsigned long) placesRead,
+               (unsigned) COLLECTION_COUNT, millis() - started, (unsigned) unindexed, filter_label(only));
 }
 
 // One collection's places: by its location index, its deepest run now and the others' lengths still to read; else
@@ -172,12 +184,40 @@ void NearbyPlaces::released() {
 
 // The places listed at the zoom: those kept of its cell
 uint32_t NearbyPlaces::shown() const {
-    return nearby->keptCount[level];
+    return level >= 1 && level < NEARBY_LEVELS ? nearby->keptCount[level] : 0;
 }
 
 bool NearbyPlaces::read(const nearby_point_t &point, waypoint_t *waypoint) {
     return point.kind >= NEARBY_COLLECTION ? collection(point.kind - NEARBY_COLLECTION).get(point.slot, waypoint)
                                            : waypointLibrary.get(point.slot, waypoint);
+}
+
+const char *NearbyPlaces::filter_label(const nearby_kind_t kind) {
+    if (kind == NEARBY_EVERY_KIND) {
+        return "all";
+    }
+
+    const bool charted = kind >= NEARBY_COLLECTION && kind - NEARBY_COLLECTION < COLLECTION_COUNT;
+    return charted ? COLLECTIONS[kind - NEARBY_COLLECTION].label : "Own";
+}
+
+// The filter's next: every kind, the navigator's own, then each collection alone, then every kind again; read again,
+// at the length shown where it still lists any, else the widest view that fits
+void NearbyPlaces::nextFilter() {
+    only = only == NEARBY_EVERY_KIND ? NEARBY_WAYPOINT
+         : only + 1 < NEARBY_COLLECTION + COLLECTION_COUNT ? (nearby_kind_t) (only + 1) : NEARBY_EVERY_KIND;
+    marked = 0;
+    first = 0;
+    screen.clearScreen();
+    screen.printf("Listing: %s\n", only == NEARBY_EVERY_KIND ? "every kind" : filter_label(only));
+    screen.update();
+    collect();
+    const int deepest = nearby_deepest(*nearby);
+    level = level > deepest ? deepest : level;
+    const bool empty = level < 1 || nearby->count[level] + nearby->pending[level] == 0;
+    level = empty ? nearby_fitting(*nearby, NEARBY_WINDOW) : level;
+    readLevel();
+    draw();
 }
 
 char nearby_mark(const nearby_kind_t kind) {
@@ -196,17 +236,30 @@ void NearbyPlaces::draw() {
     const double cell = nearby_cell_nm(level);
     snprintf(size, sizeof(size), cell < 1 ? "%.1fnm" : "%.0fnm", cell);
 
-    // The cell, as the eye counts it, how many it lists, and its side where there is room
-    snprintf(heading, sizeof(heading), "%.*s %lu ~%s", level, nearby->hash.buffer,
-             (unsigned long) nearby->count[level], size);
+    // The cell, as the eye counts it, how many it lists, and its side where there is room; the filter first, where it
+    // lists one kind alone
+    const bool filtered = only != NEARBY_EVERY_KIND;
+    const int shownLevel = level < 1 ? 0 : level;
+    const unsigned long count = shownLevel > 0 ? (unsigned long) nearby->count[shownLevel] : 0;
+    snprintf(heading, sizeof(heading), "%s%s%.*s %lu ~%s", filtered ? filter_label(only) : "", filtered ? " " : "",
+             shownLevel, nearby->hash.buffer, count, size);
 
     if (strlen(heading) > 20) {
-        snprintf(heading, sizeof(heading), "%.*s %lu", level, nearby->hash.buffer,
-                 (unsigned long) nearby->count[level]);
+        snprintf(heading, sizeof(heading), "%s%s%.*s %lu", filtered ? filter_label(only) : "", filtered ? " " : "",
+                 shownLevel, nearby->hash.buffer, count);
+    }
+
+    // Nothing of the kind near at all: the kind alone
+    if (shownLevel == 0) {
+        snprintf(heading, sizeof(heading), "%s", filter_label(only));
     }
 
     screen.clearScreen();
-    screen.printf("%.20s\n", heading);
+    screen.printf("%.20s%s", heading, shown() > 0 ? "\n" : "");
+
+    if (shown() == 0) {
+        screen.print("\nNone of these near\nTab: another kind");
+    }
     waypoint_t waypoint;
     const nearby_point_t *kept = nearby->kept[level];
 
@@ -256,6 +309,14 @@ bool NearbyPlaces::notifyCharacter(const char c) {
     first = marked < first ? marked : marked >= first + NEARBY_WINDOW ? marked + 1 - NEARBY_WINDOW : first;
     draw();
     return false;
+}
+
+// Tab lists one kind alone, then the next (the user, 2026-12-19: with three collections a port's list fills with aids;
+// Tab, found without looking, as the kinds would be tabs on a larger screen)
+void NearbyPlaces::notifyTab() {
+    if (state == LISTING) {
+        nextFilter();
+    }
 }
 
 void NearbyPlaces::notifyEnter() {

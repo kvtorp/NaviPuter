@@ -137,6 +137,24 @@ static bool position_named(const file_string &name) {
     return parts == 2 && *c == 0;
 }
 
+// Whether a place is of a kind its collection finds by no name, as an anchorage: its description's first word one of
+// the collection's unindexed kinds (NaviFication unindexed_kinds)
+static bool of_unindexed_kind(const char *kinds, const char *description) {
+    const char *end = strchr(description, ' ');
+    const size_t length = end != nullptr ? (size_t) (end - description) : strlen(description);
+
+    for (const char *kind = kinds; length > 0 && *kind != 0; kind = strchr(kind, ',') ? strchr(kind, ',') + 1 : "") {
+        const char *comma = strchr(kind, ',');
+        const size_t kindLength = comma != nullptr ? (size_t) (comma - kind) : strlen(kind);
+
+        if (kindLength == length && strncmp(kind, description, length) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // One collection's sample of places, each read, found by its name and its number, in its location index's list
 static void test_collection(self_test_t *test, const uint8_t number) {
     Collection &places = collection(number);
@@ -174,19 +192,21 @@ static void test_collection(self_test_t *test, const uint8_t number) {
         read++;
         // The index's key leads with the name's own first word, which the device cannot tell: one of its words finds it
         bool named = false;
-        const bool byNumberAlone = position_named(light.name);
+        const bool byNumberAlone = position_named(light.name) ||
+                                   of_unindexed_kind(COLLECTIONS[number].unindexedKinds, light.description.buffer);
         unnamed += byNumberAlone ? 1 : 0;
 
-        for (int place = 0; !named && word_of(light.name, place).buffer[0] != 0; place++) {
+        // A collection without a name index is seen near alone: nothing to find by name or number
+        for (int place = 0; places.hasIndex() && !named && word_of(light.name, place).buffer[0] != 0; place++) {
             named = finds_named(places, word_of(light.name, place));
         }
 
         foundByName += named || byNumberAlone ? 1 : 0;
 
-        if (!named && !byNumberAlone) {
+        if (places.hasIndex() && !named && !byNumberAlone) {
             test_note(test, "%s: %s not found by any word of its name", label, light.name.buffer);
         }
-        foundByNumber += finds(places, waypoint_number_key(light.number), slot) ? 1 : 0;
+        foundByNumber += places.hasIndex() && finds(places, waypoint_number_key(light.number), slot) ? 1 : 0;
         described += light.description.buffer[0] != 0 ? 1 : 0;
 
         const file_string hash = location_hash(light.position.location);
@@ -214,10 +234,16 @@ static void test_collection(self_test_t *test, const uint8_t number) {
     snprintf(name, sizeof(name), "%s: every place sampled read", label);
     check_true(test, name, read == SAMPLES);
     // Every name by its key, at its slot, is NaviMeris's check: the device has not the word lists that make the keys
-    snprintf(name, sizeof(name), "%s: a word of each name finds a place so named", label);
-    check_true(test, name, foundByName == read);
-    snprintf(name, sizeof(name), "%s: each found by WP<number>, at its slot", label);
-    check_true(test, name, foundByNumber == read);
+    if (places.hasIndex()) {
+        snprintf(name, sizeof(name), "%s: a word of each name finds a place so named", label);
+        check_true(test, name, foundByName == read);
+        snprintf(name, sizeof(name), "%s: each found by WP<number>, at its slot", label);
+        check_true(test, name, foundByNumber == read);
+    } else {
+        test_note(test, "%s: no name index, seen near alone; nothing found by name", label);
+        snprintf(name, sizeof(name), "%s: without a name index, nothing found by name", label);
+        check_true(test, name, places.lookup(places.sanitise(waypoint_number_key(1))).count == 0);
+    }
     snprintf(name, sizeof(name), "%s: the pipeline's location hash the device's", label);
     check_true(test, name, hashesAgree == read);
     snprintf(name, sizeof(name), "%s: a collection's provenance", label);

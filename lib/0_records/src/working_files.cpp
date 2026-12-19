@@ -226,7 +226,7 @@ uint8_t data_file_slot(const uint8_t fileType, const uint8_t number) {
 }
 
 uint8_t data_file_slot_named(const uint8_t fileType, const char *name) {
-    uint8_t slot = 0;
+    uint8_t slot = name == nullptr ? DATA_FILE_COUNT : 0;
 
     while (slot < DATA_FILE_COUNT &&
            (DATA_FILES[slot].fileType != fileType || strcmp(DATA_FILES[slot].name, name) != 0)) {

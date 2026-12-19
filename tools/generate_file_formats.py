@@ -382,19 +382,26 @@ def data_files(definitions):
             files.append((file_type.name, 0, file_type.file, ""))
             continue
 
+        # A collection without a name index has none: its number is not used for the type
         files += [(file_type.name, number, getattr(collection, by_attribute[file_type.name]), collection.label)
-                  for number, collection in enumerate(definitions.collections)]
+                  for number, collection in enumerate(definitions.collections)
+                  if getattr(collection, by_attribute[file_type.name])]
 
     return files
 
 
 def collection_lines(definitions):
-    """The collections (decisions/collections.toml): each its label and its four files, and a number for each by name."""
+    """
+    The collections (decisions/collections.toml): each its label and its four files, and a number for each by name;
+    the name index nullptr for a collection seen near alone.
+    """
     lines = ["", "// The collections (decisions/collections.toml), numbered in their order: each its short name on the screen",
              "// and the mark of its places in a list of every kind, and its four files, the same in every copy folder of the card",
              "typedef struct collection_files_t {", "    const char *label;", "    char mark;",
              "    const char *places;",
-             "    const char *index;", "    const char *locationIndex;", "    const char *locationLists;",
+             "    const char *index;              // nullptr: none, the collection is not looked up by name",
+             "    const char *locationIndex;", "    const char *locationLists;",
+             "    const char *unindexedKinds;     // the kinds found by no name, their description's first word, by commas",
              "} collection_files_t;", "",
              f"constexpr uint8_t COLLECTION_COUNT = {len(definitions.collections)};"]
 
@@ -402,8 +409,8 @@ def collection_lines(definitions):
         lines.append(f"constexpr uint8_t COLLECTION_{upper(collection.name)} = {number};")
 
     lines.append("constexpr collection_files_t COLLECTIONS[COLLECTION_COUNT] = {")
-    lines += [f'    {{ "{c.label}", {c.mark!r}, "{c.file}", "{c.index}", "{c.location_index}", "{c.location_lists}" }},'
-              for c in definitions.collections]
+    lines += [f'    {{ "{c.label}", {c.mark!r}, "{c.file}", {f'"{c.index}"' if c.index else "nullptr"}, "{c.location_index}", '
+              f'"{c.location_lists}", "{",".join(c.unindexed_kinds)}" }},' for c in definitions.collections]
     return lines + ["};"]
 
 

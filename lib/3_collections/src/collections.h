@@ -50,7 +50,8 @@ protected:
 
 class Collection {
 public:
-    // label: what the navigator calls it, "Lights"; the files: their names in each copy folder
+    // label: what the navigator calls it, "Lights"; the files: their names in each copy folder, the index's nullptr for
+    // a collection without one, seen near alone
     Collection(const char *label, const char *file, const char *index, const char *locationIndexFile,
                const char *locationListsFile);
 
@@ -60,6 +61,11 @@ public:
 
     // Whether a copy of its places can be read: on the card, and sound enough to open
     bool present();
+
+    // Whether it has a name index, and is looked up by name (Charted); else it is seen near alone, in Nearby
+    bool hasIndex() const {
+        return named;
+    }
 
     // The places it holds; 0 when it is not there
     uint32_t count();
@@ -71,7 +77,7 @@ public:
      */
     bool get(uint32_t slot, waypoint_t *waypoint, bool keepOpen = false);
 
-    // The slots of the places whose names or numbers begin with what is typed, at most six
+    // The slots of the places whose names or numbers begin with what is typed, at most six; none without an index
     index_result_t lookup(const lookup_seq &typed);
 
     // What is typed taken on to where the names part (Index::autocomplete)
@@ -111,6 +117,7 @@ public:
 private:
     const char *name;
     DataFile<CollectionHeader> places;
+    const bool named;
     CollectionIndex index;
     DataFile<LocationIndexHeader> locationIndex;
     DataFile<LocationListsHeader> locationLists;

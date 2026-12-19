@@ -167,7 +167,7 @@ copy_health_t &navigator_file_health(uint8_t slot, uint8_t copy);
 // for a background file, else 0; DATA_FILE_COUNT if there is none
 uint8_t data_file_slot(uint8_t fileType, uint8_t number = 0);
 
-// The place in DATA_FILES of the data file of fileType so named; DATA_FILE_COUNT if there is none
+// The place in DATA_FILES of the data file of fileType so named; DATA_FILE_COUNT if there is none, or name is nullptr
 uint8_t data_file_slot_named(uint8_t fileType, const char *name);
 
 /*

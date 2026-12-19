@@ -89,7 +89,8 @@ bool CollectionIndex::readVertex(IndexVertex &target, const uint32_t number) {
 Collection::Collection(const char *label, const char *file, const char *indexFile, const char *locationIndexFile,
                        const char *locationListsFile)
     : name(label), places(file, FILE_TYPE_BACKGROUND_WAYPOINTS, CollectionRecord::bufferLength, places_records),
-      index(indexFile),
+      // Without a name index, one of no file, never opened
+      named(indexFile != nullptr), index(indexFile != nullptr ? indexFile : ""),
       locationIndex(locationIndexFile, FILE_TYPE_BACKGROUND_LOCATION_INDEX, LocationIndexRecord::bufferLength,
                     location_index_records),
       locationLists(locationListsFile, FILE_TYPE_BACKGROUND_LOCATION_LISTS, LocationListsRecord::bufferLength,
@@ -135,11 +136,11 @@ bool Collection::get(const uint32_t slot, waypoint_t *waypoint, const bool keepO
 }
 
 index_result_t Collection::lookup(const lookup_seq &typed) {
-    return card_mounted() ? index.lookup(typed) : index_result_t();
+    return named && card_mounted() ? index.lookup(typed) : index_result_t();
 }
 
 void Collection::autocomplete(file_string *typed) {
-    if (card_mounted()) {
+    if (named && card_mounted()) {
         index.autocomplete(typed);
     }
 }
@@ -206,7 +207,7 @@ bool Collection::repairPlaces(const uint8_t copy) {
 bool Collection::repairIndex(const uint8_t copy) {
     CollectionIndexRecord record;
 
-    return index.file.repair(copy, record, DataFile<CollectionIndexHeader>::sameHeader);
+    return named && index.file.repair(copy, record, DataFile<CollectionIndexHeader>::sameHeader);
 }
 
 bool Collection::repairLocationIndex(const uint8_t copy) {
@@ -234,7 +235,7 @@ bool Collection::repairPlacesHeaderCopies(const uint8_t copy) {
 }
 
 bool Collection::repairIndexHeaderCopies(const uint8_t copy) {
-    return index.file.repairHeaderCopies(copy);
+    return named && index.file.repairHeaderCopies(copy);
 }
 
 void Collection::close() {

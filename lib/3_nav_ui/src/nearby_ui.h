@@ -18,13 +18,17 @@
  * its collection's mark (a light *), the navigator's own by none; each place has its distance in nautical miles. q
  * zooms in, a character more, w out, a character less; the arrows move the mark, - and = a page. Enter shows the
  * place marked: its name, its character, its position, its course and distance from the origin, with 1 the origin,
- * 2 the destination, as Find does; Esc back to the list, and from the list out
+ * 2 the destination, as Find does; Esc back to the list, and from the list out. Tab lists one kind alone, the
+ * navigator's own, then each collection's, then every kind again (the user, 2026-12-19): read again for it, as the
+ * nearest kept of every kind would leave out a harbour among a port's many lights
  */
 class NearbyPlaces : public View {
 public:
     explicit NearbyPlaces(const bool fromOrigin) : View("Nearby"), fromOrigin(fromOrigin) { }
 
     bool notifyCharacter(char c) override;
+
+    void notifyTab() override;
 
     void notifyEnter() override;
 
@@ -38,6 +42,9 @@ protected:
 private:
     const bool fromOrigin;
     position_coords around = {};
+    // The kind listed alone, or every kind
+    static constexpr nearby_kind_t NEARBY_EVERY_KIND = 0xFF;
+    nearby_kind_t only = NEARBY_EVERY_KIND;
     std::unique_ptr<nearby_t> nearby;   // Some 6 KB, from the heap while the page is open
     // Each collection's cells of the hash in its location index, whether its places come by it, and the lengths whose
     // run is still to read
@@ -57,6 +64,10 @@ private:
     waypoint_t chosen;
 
     uint32_t shown() const;
+    bool listed(nearby_kind_t kind) const;
+    void collect();
+    void nextFilter();
+    static const char *filter_label(nearby_kind_t kind);
     uint32_t readCollection(uint8_t number);
     uint32_t readRun(uint8_t number, int length);
     void readLevel();

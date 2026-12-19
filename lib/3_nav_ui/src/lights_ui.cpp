@@ -3,12 +3,13 @@
 #include <places.h>
 #include <string.h>
 
-// Whether any collection has a copy to read
+// Whether any collection looked up by name has a copy to read: those without a name index are seen near alone (the
+// user, 2026-12-19: the lighthouses and the harbours are looked for, the navigational lights seen in Nearby)
 static bool any_present() {
     bool present = false;
 
     for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
-        present = present || collection(number).present();
+        present = present || (collection(number).hasIndex() && collection(number).present());
     }
 
     return present;
@@ -18,7 +19,7 @@ static uint32_t all_places() {
     uint32_t count = 0;
 
     for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
-        count += collection(number).count();
+        count += collection(number).hasIndex() ? collection(number).count() : 0;
     }
 
     return count;

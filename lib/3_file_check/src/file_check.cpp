@@ -484,11 +484,14 @@ file_check_counts_t check_background_files() {
             [](CollectionHeader &h) -> uint32_t { return h.getNumSlots(); });
         check_header_copies(counts, label, files.places, FILE_TYPE_BACKGROUND_WAYPOINTS, collectionHeader);
 
-        snprintf(label, sizeof(label), "%s index", files.label);
-        check_data_file<NoJoins>(counts, label, files.index, FILE_TYPE_BACKGROUND_INDEX,
-            collectionIndexHeader, collectionIndexRecord,
-            [](CollectionIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
-        check_header_copies(counts, label, files.index, FILE_TYPE_BACKGROUND_INDEX, collectionIndexHeader);
+        // A collection seen near alone has no name index
+        if (files.index != nullptr) {
+            snprintf(label, sizeof(label), "%s index", files.label);
+            check_data_file<NoJoins>(counts, label, files.index, FILE_TYPE_BACKGROUND_INDEX,
+                collectionIndexHeader, collectionIndexRecord,
+                [](CollectionIndexHeader &h) -> uint32_t { return h.getVertexCount(); });
+            check_header_copies(counts, label, files.index, FILE_TYPE_BACKGROUND_INDEX, collectionIndexHeader);
+        }
 
         snprintf(label, sizeof(label), "%s locations", files.label);
         check_data_file<NoJoins>(counts, label, files.locationIndex, FILE_TYPE_BACKGROUND_LOCATION_INDEX,
@@ -582,6 +585,11 @@ typedef bool (*copy_repair_t)(uint8_t number, uint8_t copy);
 static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileType, const uint8_t number,
                              const copy_repair_t repair, const copy_repair_t repairHeaderCopies) {
     const uint8_t slot = data_file_slot(fileType, number);
+
+    // No such file: a collection without a name index
+    if (slot >= DATA_FILE_COUNT) {
+        return;
+    }
 
     for (uint8_t copy = 0; copy < data_file_copies(fileType); copy++) {
         // A card copy marked damaged waits for the card, in flash-only mode
