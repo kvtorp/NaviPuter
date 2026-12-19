@@ -279,4 +279,35 @@ private:
     void build();
 };
 
+/*
+ * A call to the user, from the PC over Serial in a debug build (serial_files.h, SAY): the text in letters as large as
+ * fit, flashing a few times, then held at full backlight until a key is pressed, which goes back to the page under it.
+ * Such as LOAD SD, when a card must go to the PC's reader; | starts a new line
+ */
+class AttentionScreen : public View {
+public:
+    AttentionScreen() : View("Attention") { }
+
+    // Opened over the page that has the keys, or shown again in place of what it shows
+    void show(const char *text);
+
+    bool notifyCharacter(char c) override;
+
+    void notifyTab() override;
+
+    void notifyDel() override;
+
+    void notifyEnter() override;
+
+protected:
+    void enter() override;
+
+    void leaveView() override;
+
+private:
+    void draw(uint16_t letters, uint16_t background);
+
+    char text[64] = {};
+};
+
 #endif //NAVIPUTER_DEVICE_UI_H

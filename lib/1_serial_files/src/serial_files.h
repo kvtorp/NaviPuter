@@ -24,10 +24,16 @@
  *                                 each sent once the PC has answered the one before with A, or sent again for R,
  *                                 then "FILE END <crc32>"
  *     LS <folder>                 "FILE ENTRY <name> <size>" for each, a folder's size -1, then "FILE END"
+ *     SAY [text]                  the text shown large, to call the user to the device, such as LOAD SD; ATTENTION
+ *                                 without one; | starts a new line. "FILE OK said", or "FILE ERROR" if the start set
+ *                                 nothing to show it
  *
  * The paths are the device's: /sd/... for the card, /flash/... for the flash. A line not answered in 10 s ends the
  * command, and a file being put is then removed
  */
 void serial_file_command();
+
+// What shows SAY's text; without it, SAY answers an error
+void serial_files_on_say(void (*say)(const char *text));
 
 #endif //NAVIPUTER_SERIAL_FILES_H

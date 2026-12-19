@@ -173,6 +173,15 @@ static void log_start_reason() {
     LOG_STATUS("Started, reset reason %d; build %s", (int) reason, build);
 }
 
+#if NAVIPUTER_SERIAL_KEYS
+// A call to the user from the PC, SAY over Serial: a debug build only
+static AttentionScreen attention;
+
+static void say_attention(const char *text) {
+    attention.show(text);
+}
+#endif
+
 void setup() {
     auto cfg = M5.config();
     M5Cardputer.begin(cfg, true);
@@ -186,6 +195,7 @@ void setup() {
     delay(3000);
     // and files to and from the card over Serial, from the start, the startup questions included
     keys.setSerialCommand(serial_file_command);
+    serial_files_on_say(say_attention);
 #endif
 
     SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);

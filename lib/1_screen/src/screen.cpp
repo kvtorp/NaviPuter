@@ -392,6 +392,17 @@ void Screen::clearScreen() {
     canvas->setCursor(0, 0);
 }
 
+void Screen::restoreFont() {
+    const bool loaded = canvas->loadFont(NaviMono);
+    canvas->setTextColor(TFT_WHITE, TFT_BLACK);
+    canvas->setTextSize(1);
+    canvas->setTextDatum(textdatum_t::top_left);
+
+    if (!loaded) {
+        LOG_ERROR("ER0612", "The font of the screen could not be loaded again");
+    }
+}
+
 int32_t Screen::canvasHeight() const {
     return prompted ? PROMPTED_CANVAS_HEIGHT : FULL_CANVAS_HEIGHT;
 }

@@ -251,6 +251,9 @@ public:
 
     void restoreLayout();
 
+    // The canvas's own font, colours and size again, after drawing in another font
+    void restoreFont();
+
     // What is being typed, at the bottom of the display
     void drawPrompt(const char *typed);
 

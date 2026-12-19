@@ -432,6 +432,31 @@ static void list(const char *folder) {
 static constexpr uint32_t FILE_TX_TIMEOUT_MS = 2000;
 static constexpr uint32_t USUAL_TX_TIMEOUT_MS = 100;
 
+// What SAY shows, set by the device's start; nothing without it
+static void (*sayHandler)(const char *text) = nullptr;
+
+void serial_files_on_say(void (*say)(const char *text)) {
+    sayHandler = say;
+}
+
+static void say(const char *line) {
+    const char *text = line + 3;
+
+    while (*text == ' ') {
+        text++;
+    }
+
+    if (sayHandler == nullptr) {
+        LOG_ERROR("ER1718", "Serial files: nothing to show SAY with");
+        answer_error("say");
+        return;
+    }
+
+    LOG_STATUS("Serial files: said \"%s\"", text);
+    sayHandler(text);
+    Serial.println("FILE OK said");
+}
+
 static void wrapCommand() {
     char line[LINE_LENGTH] = {};
     char verb[8] = {};
@@ -446,6 +471,11 @@ static void wrapCommand() {
     }
 
     const int fields = sscanf(line, "%7s %127s %lu %lx", verb, path, &size, &crc);
+
+    if (strcmp(verb, "SAY") == 0) {
+        say(line);
+        return;
+    }
 
     if (strcmp(verb, "PUT") == 0 && fields == 4) {
         put(path, (uint32_t) size, (uint32_t) crc);

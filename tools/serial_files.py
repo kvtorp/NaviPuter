@@ -6,6 +6,10 @@ build (NAVIPUTER_SERIAL_KEYS, info/release-checklist.md) and the port free: clos
     python tools/serial_files.py get REMOTE LOCAL [--port COM5]
     python tools/serial_files.py ls REMOTE [--port COM5]
     python tools/serial_files.py rm REMOTE [--port COM5]
+    python tools/serial_files.py say [TEXT] [--port COM5]
+
+say calls the user to the device: TEXT in large letters, flashing, until a key is pressed; ATTENTION without one,
+such as "LOAD SD" when a card must go to the reader, | starting a new line.
 
 REMOTE is the device's path: /sd/navi/... on the card, /flash/... in the flash (in Git Bash, set MSYS_NO_PATHCONV=1,
 or it makes them Windows paths). A put goes in lines of base64, a window of them ahead of the acknowledgements, and
@@ -260,17 +264,28 @@ def rm(port, remote):
     return line is not None and line.startswith("FILE OK")
 
 
+def say(port, text):
+    command(port, f"SAY {text}")
+    line = answer(port, ("FILE OK", "FILE ERROR"))
+    print(line or "No answer")
+    return line is not None and line.startswith("FILE OK")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Files to and from the device over Serial")
-    parser.add_argument("verb", choices=("put", "get", "ls", "rm"))
-    parser.add_argument("paths", nargs="+")
+    parser.add_argument("verb", choices=("put", "get", "ls", "rm", "say"))
+    parser.add_argument("paths", nargs="*")
     parser.add_argument("--port", default="COM5")
     parser.add_argument("--drop", type=int, default=0,
                         help="put: leave out every DROPth line the first time it is sent, to test sending again")
     arguments = parser.parse_args()
+
+    if arguments.verb == "say" and len(arguments.paths) > 1:
+        parser.error("say takes one text: quote it")
+
     wanted = 1 if arguments.verb in ("ls", "rm") else 2
 
-    if len(arguments.paths) != wanted:
+    if arguments.verb != "say" and len(arguments.paths) != wanted:
         parser.error(f"{arguments.verb} takes {wanted} path{'s' if wanted > 1 else ''}")
 
     # Opened with DTR and RTS low, so that opening the port does not reset the device
@@ -287,6 +302,8 @@ def main():
             done = put(port, *arguments.paths, drop=arguments.drop)
         elif arguments.verb == "get":
             done = get(port, *arguments.paths)
+        elif arguments.verb == "say":
+            done = say(port, arguments.paths[0] if arguments.paths else "")
         elif arguments.verb == "rm":
             done = rm(port, arguments.paths[0])
         else:
