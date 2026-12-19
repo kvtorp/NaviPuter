@@ -12,11 +12,15 @@ static constexpr float LARGEST_SIZE = 2.5f;
 static constexpr int FLASHES = 4;
 static constexpr uint32_t FLASH_MS = 250;
 static constexpr uint8_t FULL_BACKLIGHT = 255;
+// A beep with each flash, when called with sound
+static constexpr float BEEP_HZ = 2000.0f;
+static constexpr uint32_t BEEP_MS = 150;
 
 static constexpr uint16_t LETTERS = TFT_YELLOW;
 static constexpr uint16_t BACKGROUND = TFT_BLACK;
 
-void AttentionScreen::show(const char *said) {
+void AttentionScreen::show(const char *said, const bool sound) {
+    beeping = sound;
     const bool blank = said == nullptr || said[0] == '\0';
     strncpy(text, blank ? "ATTENTION" : said, sizeof(text) - 1);
     text[sizeof(text) - 1] = '\0';
@@ -80,10 +84,14 @@ void AttentionScreen::draw(const uint16_t letters, const uint16_t background) {
 }
 
 void AttentionScreen::enter() {
-    LOG_STATUS("Attention: %s", text);
+    LOG_STATUS("Attention: %s%s", text, beeping ? ", with sound" : "");
     M5Cardputer.Display.setBrightness(FULL_BACKLIGHT);
 
     for (int n = 0; n < FLASHES; n++) {
+        if (beeping) {
+            M5Cardputer.Speaker.tone(BEEP_HZ, BEEP_MS);
+        }
+
         draw(BACKGROUND, LETTERS);
         delay(FLASH_MS);
         draw(LETTERS, BACKGROUND);

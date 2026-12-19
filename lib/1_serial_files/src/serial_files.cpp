@@ -433,14 +433,15 @@ static constexpr uint32_t FILE_TX_TIMEOUT_MS = 2000;
 static constexpr uint32_t USUAL_TX_TIMEOUT_MS = 100;
 
 // What SAY shows, set by the device's start; nothing without it
-static void (*sayHandler)(const char *text) = nullptr;
+static void (*sayHandler)(const char *text, bool sound) = nullptr;
 
-void serial_files_on_say(void (*say)(const char *text)) {
+void serial_files_on_say(void (*say)(const char *text, bool sound)) {
     sayHandler = say;
 }
 
-static void say(const char *line) {
-    const char *text = line + 3;
+// SAY and CALL, CALL with sound
+static void say(const char *line, const bool sound) {
+    const char *text = line + (sound ? 4 : 3);
 
     while (*text == ' ') {
         text++;
@@ -452,8 +453,8 @@ static void say(const char *line) {
         return;
     }
 
-    LOG_STATUS("Serial files: said \"%s\"", text);
-    sayHandler(text);
+    LOG_STATUS("Serial files: said \"%s\"%s", text, sound ? ", with sound" : "");
+    sayHandler(text, sound);
     Serial.println("FILE OK said");
 }
 
@@ -472,8 +473,8 @@ static void wrapCommand() {
 
     const int fields = sscanf(line, "%7s %127s %lu %lx", verb, path, &size, &crc);
 
-    if (strcmp(verb, "SAY") == 0) {
-        say(line);
+    if (strcmp(verb, "SAY") == 0 || strcmp(verb, "CALL") == 0) {
+        say(line, strcmp(verb, "CALL") == 0);
         return;
     }
 

@@ -288,8 +288,9 @@ class AttentionScreen : public View {
 public:
     AttentionScreen() : View("Attention") { }
 
-    // Opened over the page that has the keys, or shown again in place of what it shows
-    void show(const char *text);
+    // Opened over the page that has the keys, or shown again in place of what it shows; with sound, a beep at each
+    // flash
+    void show(const char *text, bool sound);
 
     bool notifyCharacter(char c) override;
 
@@ -308,6 +309,7 @@ private:
     void draw(uint16_t letters, uint16_t background);
 
     char text[64] = {};
+    bool beeping = false;
 };
 
 #endif //NAVIPUTER_DEVICE_UI_H

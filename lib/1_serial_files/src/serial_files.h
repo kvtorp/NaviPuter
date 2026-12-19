@@ -27,6 +27,8 @@
  *     SAY [text]                  the text shown large, to call the user to the device, such as LOAD SD; ATTENTION
  *                                 without one; | starts a new line. "FILE OK said", or "FILE ERROR" if the start set
  *                                 nothing to show it
+ *     CALL [text]                 the same, with a beep at each flash: the PC decides, by its clock, when sound may
+ *                                 wake no one
  *
  * The paths are the device's: /sd/... for the card, /flash/... for the flash. A line not answered in 10 s ends the
  * command, and a file being put is then removed
@@ -34,6 +36,6 @@
 void serial_file_command();
 
 // What shows SAY's text; without it, SAY answers an error
-void serial_files_on_say(void (*say)(const char *text));
+void serial_files_on_say(void (*say)(const char *text, bool sound));
 
 #endif //NAVIPUTER_SERIAL_FILES_H

@@ -177,8 +177,8 @@ static void log_start_reason() {
 // A call to the user from the PC, SAY over Serial: a debug build only
 static AttentionScreen attention;
 
-static void say_attention(const char *text) {
-    attention.show(text);
+static void say_attention(const char *text, const bool sound) {
+    attention.show(text, sound);
 }
 #endif
 
