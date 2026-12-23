@@ -256,8 +256,38 @@ static void test_collection(self_test_t *test, const uint8_t number) {
     collections_done();
 }
 
+// The icons by the first words of a description: the words and more after a space, or the words alone, take the icon;
+// the words run on into another, or no such words, the collection's mark
+static void test_place_marks(self_test_t *test) {
+    uint32_t right = 0;
+
+    for (uint8_t n = 0; n < DESCRIPTION_ICON_COUNT; n++) {
+        const description_icon_t &icon = DESCRIPTION_ICONS[n];
+        const char *plain = COLLECTIONS[icon.collection].mark;
+        char followed[40];
+        char runOn[40];
+        snprintf(followed, sizeof(followed), "%s buoy VQ", icon.words);
+        snprintf(runOn, sizeof(runOn), "%sx buoy", icon.words);
+
+        const bool rightIcon = strcmp(place_mark(icon.collection, followed), icon.mark) == 0 &&
+                               strcmp(place_mark(icon.collection, icon.words), icon.mark) == 0;
+        const bool rightPlain = strcmp(place_mark(icon.collection, runOn), plain) == 0 &&
+                                strcmp(place_mark(icon.collection, ""), plain) == 0;
+        right += rightIcon && rightPlain ? 1 : 0;
+
+        if (!rightIcon || !rightPlain) {
+            test_note(test, "Marks: %s of %s marked wrongly", icon.words, COLLECTIONS[icon.collection].label);
+        }
+    }
+
+    test_note(test, "Marks: %u descriptions marked by an icon of their own", (unsigned) DESCRIPTION_ICON_COUNT);
+    check_true(test, "Marks: a place's icon by the first words of its description", right == DESCRIPTION_ICON_COUNT);
+}
+
 void test_collections(self_test_t *test) {
     for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
         test_collection(test, number);
     }
+
+    test_place_marks(test);
 }

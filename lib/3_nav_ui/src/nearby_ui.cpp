@@ -220,9 +220,9 @@ void NearbyPlaces::nextFilter() {
     draw();
 }
 
-char nearby_mark(const nearby_kind_t kind) {
+const char *nearby_mark(const nearby_kind_t kind, const char *description) {
     const bool charted = kind >= NEARBY_COLLECTION && kind - NEARBY_COLLECTION < COLLECTION_COUNT;
-    return charted ? COLLECTIONS[kind - NEARBY_COLLECTION].mark : ' ';
+    return charted ? place_mark(kind - NEARBY_COLLECTION, description) : " ";
 }
 
 // The distance in nautical miles, to a tenth below a hundred
@@ -267,7 +267,8 @@ void NearbyPlaces::draw() {
         char distance[12];
         format_distance(distance, sizeof(distance), kept[n].distance / RADIANS_PER_NM);
         const bool got = read(kept[n], &waypoint);
-        screen.printf("%s%c%-12.12s%6s%s", n == marked ? "▶" : " ", nearby_mark(kept[n].kind),
+        screen.printf("%s%s%-12.12s%6s%s", n == marked ? "▶" : " ",
+                      nearby_mark(kept[n].kind, got ? waypoint.description.buffer : ""),
                       got ? waypoint.name.buffer : "? not readable", distance,
                       n + 1 < first + NEARBY_WINDOW && n + 1 < shown() ? "\n" : "");
     }
@@ -364,7 +365,7 @@ void NearbyPlaces::drawChosen() {
 
     screen.clearScreen();
     const bool charted = chosenKind >= NEARBY_COLLECTION;
-    screen.printf("%.*sWP%lu %s\n", charted ? 1 : 0, charted ? &COLLECTIONS[chosenKind - NEARBY_COLLECTION].mark : "",
+    screen.printf("%sWP%lu %s\n", charted ? place_mark(chosenKind - NEARBY_COLLECTION, chosen.description.buffer) : "",
                   (unsigned long) chosen.number, chosen.name.buffer);
     screen.printf("%s\n", chosen.description.buffer[0] != 0 ? chosen.description.buffer
                                                             : charted ? "Character unknown" : "");

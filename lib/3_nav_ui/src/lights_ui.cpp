@@ -88,8 +88,8 @@ void FindLight::drawChoices() {
     for (uint8_t n = 0; n < foundCount; n++) {
         const bool read = collection(found[n].collection).get(found[n].slot, &place);
         const char *end = n + 1 < foundCount ? "\n" : "";
-        screen.printf("%c%s%s", COLLECTIONS[found[n].collection].mark, read ? place.name.buffer : "? not readable",
-                      end);
+        screen.printf("%s%s%s", place_mark(found[n].collection, read ? place.description.buffer : ""),
+                      read ? place.name.buffer : "? not readable", end);
     }
 
     screen.update();
@@ -101,7 +101,7 @@ void FindLight::drawChosen() {
     format_position(positionText, sizeof(positionText), chosen.position);
 
     screen.clearScreen();
-    screen.printf("%cWP%lu %s\n", COLLECTIONS[chosenCollection].mark, (unsigned long) chosen.number,
+    screen.printf("%sWP%lu %s\n", place_mark(chosenCollection, chosen.description.buffer), (unsigned long) chosen.number,
                   chosen.name.buffer);
     screen.printf("%s\n", chosen.description.buffer[0] != 0 ? chosen.description.buffer : "Character unknown");
     screen.printf("%s\n", positionText);

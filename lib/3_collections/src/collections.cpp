@@ -1,4 +1,5 @@
 #include "collections.h"
+#include <string.h>
 
 static Collection *inUse[COLLECTION_COUNT] = {};
 
@@ -243,4 +244,18 @@ void Collection::close() {
     index.file.close();
     locationIndex.close();
     locationLists.close();
+}
+
+const char *place_mark(const uint8_t number, const char *description) {
+    for (uint8_t n = 0; n < DESCRIPTION_ICON_COUNT; n++) {
+        const description_icon_t &icon = DESCRIPTION_ICONS[n];
+        const size_t length = strlen(icon.words);
+        const bool begins = icon.collection == number && strncmp(description, icon.words, length) == 0;
+
+        if (begins && (description[length] == ' ' || description[length] == ' ')) {
+            return icon.mark;
+        }
+    }
+
+    return COLLECTIONS[number].mark;
 }

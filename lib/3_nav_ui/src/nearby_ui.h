@@ -77,7 +77,8 @@ private:
     void setPlace(bool origin);
 };
 
-// The mark of a place of a kind in a list of every kind: its collection's, a space for the navigator's own
-char nearby_mark(nearby_kind_t kind);
+// The mark of a place of a kind in a list of every kind, by its description: its collection's or its icon
+// (place_mark, collections.h), a space for the navigator's own
+const char *nearby_mark(nearby_kind_t kind, const char *description);
 
 #endif //NAVIPUTER_NEARBY_UI_H

@@ -132,6 +132,12 @@ private:
 Collection &collection(uint8_t number);
 void collections_done();
 
+/*
+ * What a place of the collection of number is marked by in a list of places of every kind (UTF-8): the icon of the
+ * first words of its description, as a cardinal mark's topmarks (DESCRIPTION_ICONS), else the collection's mark
+ */
+const char *place_mark(uint8_t number, const char *description);
+
 // The lights of the world, COLLECTION_LIGHTS; lights_done() gives back every collection
 Collection &lights();
 void lights_done();

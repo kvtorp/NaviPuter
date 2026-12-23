@@ -397,7 +397,8 @@ def collection_lines(definitions):
     """
     lines = ["", "// The collections (decisions/collections.toml), numbered in their order: each its short name on the screen",
              "// and the mark of its places in a list of every kind, and its four files, the same in every copy folder of the card",
-             "typedef struct collection_files_t {", "    const char *label;", "    char mark;",
+             "typedef struct collection_files_t {", "    const char *label;",
+             "    const char *mark;               // UTF-8: a character, or one of the user's icons (navi_font.h)",
              "    const char *places;",
              "    const char *index;              // nullptr: none, the collection is not looked up by name",
              "    const char *locationIndex;", "    const char *locationLists;",
@@ -408,9 +409,29 @@ def collection_lines(definitions):
     for number, collection in enumerate(definitions.collections):
         lines.append(f"constexpr uint8_t COLLECTION_{upper(collection.name)} = {number};")
 
+    from navification.load import mark_text
+
+    # A mark as a C string of its UTF-8 bytes, the icons' among them
+    def utf8(text):
+        return '"' + "".join(f"\\x{b:02X}" for b in text.encode("utf-8")) + '"'
+
     lines.append("constexpr collection_files_t COLLECTIONS[COLLECTION_COUNT] = {")
-    lines += [f'    {{ "{c.label}", {c.mark!r}, "{c.file}", {f'"{c.index}"' if c.index else "nullptr"}, "{c.location_index}", '
+    lines += [f'    {{ "{c.label}", {utf8(mark_text(c.mark))}, "{c.file}", {f'"{c.index}"' if c.index else "nullptr"}, "{c.location_index}", '
               f'"{c.location_lists}", "{",".join(c.unindexed_kinds)}" }},' for c in definitions.collections]
+    lines.append("};")
+
+    # The places marked by an icon of their own, by the first words of their description (description_icons)
+    icons = [(number, words, icon) for number, c in enumerate(definitions.collections)
+             for words, icon in c.description_icons]
+    lines += ["", "// The places of a collection marked by an icon of their own instead of its mark: those whose description",
+              "// begins with the words, a space or nothing after (decisions/collections.toml, description_icons)",
+              "typedef struct description_icon_t {", "    uint8_t collection;", "    const char *words;",
+              "    const char *mark;", "} description_icon_t;", "",
+              f"constexpr uint8_t DESCRIPTION_ICON_COUNT = {len(icons)};",
+              f"constexpr description_icon_t DESCRIPTION_ICONS[{max(1, len(icons))}] = {{"]
+    # An array of none cannot be: one that no count reaches
+    lines += [f'    {{ {number}, "{words}", {utf8(mark_text(icon))} }},' for number, words, icon in icons] or \
+             ["    { 0, nullptr, nullptr },"]
     return lines + ["};"]
 
 
