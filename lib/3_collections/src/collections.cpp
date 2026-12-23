@@ -153,8 +153,9 @@ static bool read_vertex(DataFile<LocationIndexHeader> &file, LocationIndexRecord
     }) == RecordState::Synced;
 }
 
-bool Collection::locationPath(const file_string &hash, location_path_t *path) {
+bool Collection::locationPath(const file_string &hash, const uint8_t listedFrom, location_path_t *path) {
     *path = location_path_t();
+    path->listedFrom = listedFrom;
     LocationIndexRecord vertex;
     const bool rootRead = card_mounted() && locationIndex.openAny() && read_vertex(locationIndex, vertex, 0);
 
@@ -167,19 +168,27 @@ bool Collection::locationPath(const file_string &hash, location_path_t *path) {
             break;
         }
 
-        if (!read_vertex(locationIndex, vertex, cell) || (vertex.getFlags() & 1) == 0) {
-            LOG_ERROR("ER1802", "%s: the location index's cell %lu could not be read, or holds no list", name,
-                      (unsigned long) cell);
+        // Shorter than the collection is listed from, a cell on the way holds no list; from there on, each holds one
+        const bool listed = length >= listedFrom;
+
+        if (!read_vertex(locationIndex, vertex, cell) || ((vertex.getFlags() & 1) != 0) != listed) {
+            LOG_ERROR("ER1802", "%s: the location index's cell %lu could not be read, or %s", name,
+                      (unsigned long) cell, listed ? "holds no list" : "holds a list too short");
             break;
         }
 
         path->deepest = length;
+
+        if (!listed) {
+            continue;
+        }
+
         path->first[length] = vertex.getValue();
         path->length[length] = vertex.getFlags() >> 1;
     }
 
     locationIndex.close();
-    return path->deepest > 0;
+    return rootRead;
 }
 
 bool Collection::runEntry(const uint32_t entry, uint32_t *slot, bool *last) {

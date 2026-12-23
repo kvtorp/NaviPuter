@@ -89,10 +89,10 @@ public:
 
     /*
      * The location index (the user, 2026-12-18, info/lights.md): the position's hash followed down its tree as far as
-     * it goes, the cell of each length on the way with its run in the lists. False when no copy of the index can be
-     * read, or it holds nothing; then the places are read one by one, as before it
+     * it goes, the cell of each length on the way with its run in the lists; a cell shorter than listedFrom is on the
+     * way, without a run. False when no copy of the index can be read; then the places are read one by one, as before it
      */
-    bool locationPath(const file_string &hash, location_path_t *path);
+    bool locationPath(const file_string &hash, uint8_t listedFrom, location_path_t *path);
 
     /*
      * One place of a run in the location lists: its slot, and whether it is the run's last. The copy is kept open for

@@ -75,8 +75,12 @@ int nearby_deepest(const nearby_t &nearby) {
 }
 
 int nearby_fitting(const nearby_t &nearby, const uint32_t rows) {
+    return nearby_fitting_from(nearby, rows, 1);
+}
+
+int nearby_fitting_from(const nearby_t &nearby, const uint32_t rows, const int from) {
     const int deepest = nearby_deepest(nearby);
-    int level = 1;
+    int level = from < 1 ? 1 : from > deepest ? deepest : from;
 
     // The counts only fall with a longer hash, so the first that fits is the widest
     while (level < deepest && nearby.count[level] + nearby.pending[level] > rows) {

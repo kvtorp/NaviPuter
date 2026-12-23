@@ -403,6 +403,7 @@ def collection_lines(definitions):
              "    const char *index;              // nullptr: none, the collection is not looked up by name",
              "    const char *locationIndex;", "    const char *locationLists;",
              "    const char *unindexedKinds;     // the kinds found by no name, their description's first word, by commas",
+             "    uint8_t listedFrom;             // the shortest location hash Nearby lists its places at (listed_from)",
              "} collection_files_t;", "",
              f"constexpr uint8_t COLLECTION_COUNT = {len(definitions.collections)};"]
 
@@ -417,7 +418,7 @@ def collection_lines(definitions):
 
     lines.append("constexpr collection_files_t COLLECTIONS[COLLECTION_COUNT] = {")
     lines += [f'    {{ "{c.label}", {utf8(mark_text(c.mark))}, "{c.file}", {f'"{c.index}"' if c.index else "nullptr"}, "{c.location_index}", '
-              f'"{c.location_lists}", "{",".join(c.unindexed_kinds)}" }},' for c in definitions.collections]
+              f'"{c.location_lists}", "{",".join(c.unindexed_kinds)}", {c.listed_from} }},' for c in definitions.collections]
     lines.append("};")
 
     # The places marked by an icon of their own, by the first words of their description (description_icons)

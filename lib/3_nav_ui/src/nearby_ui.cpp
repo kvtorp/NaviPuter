@@ -35,7 +35,7 @@ void NearbyPlaces::enter() {
     screen.update();
     collect();
     // Opened at the widest view that fits on the screen: a place itself, alone at the deepest, is not the answer
-    level = nearby_fitting(*nearby, NEARBY_WINDOW);
+    level = nearby_fitting_from(*nearby, NEARBY_WINDOW, widestOfAll());
 
     if (level < 1) {
         screen.message.show(parent, "Nothing near:\nno waypoints,\nno charted places");
@@ -44,6 +44,19 @@ void NearbyPlaces::enter() {
 
     readLevel();
     draw();
+}
+
+// The widest length at which every kind the filter lists is listed: the aids only from 7 (listed_from), so that a
+// view opened wider does not leave them out unseen; w zooms out past it
+int NearbyPlaces::widestOfAll() const {
+    int widest = 1;
+
+    for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
+        const int from = COLLECTIONS[number].listedFrom;
+        widest = listed(NEARBY_COLLECTION + number) && from > widest ? from : widest;
+    }
+
+    return widest;
 }
 
 // Whether the places of a kind are listed, by the filter
@@ -92,15 +105,17 @@ void NearbyPlaces::collect() {
 uint32_t NearbyPlaces::readCollection(const uint8_t number) {
     Collection &places = collection(number);
     path[number] = {};
-    indexed[number] = places.locationPath(nearby->hash, &path[number]);
+    const uint8_t from = COLLECTIONS[number].listedFrom;
+    indexed[number] = places.locationPath(nearby->hash, from, &path[number]);
 
-    for (int length = 1; indexed[number] && length <= path[number].deepest; length++) {
+    for (int length = from; indexed[number] && length <= path[number].deepest; length++) {
         nearby->pending[length] += path[number].length[length];
         runPending[number][length] = true;
     }
 
+    // Nothing of it here as far as it is listed: an empty sea, or a cell wider than its use
     if (indexed[number]) {
-        return readRun(number, path[number].deepest);
+        return path[number].deepest >= from ? readRun(number, path[number].deepest) : 0;
     }
 
     waypoint_t waypoint;
@@ -109,7 +124,7 @@ uint32_t NearbyPlaces::readCollection(const uint8_t number) {
 
     for (uint32_t slot = 0; slot < count; slot++) {
         if (places.get(slot, &waypoint, true)) {
-            nearby_add_near(nearby.get(), NEARBY_COLLECTION + number, slot, waypoint.position.location);
+            nearby_add_near(nearby.get(), NEARBY_COLLECTION + number, slot, waypoint.position.location, from);
             read++;
         }
     }
@@ -215,7 +230,7 @@ void NearbyPlaces::nextFilter() {
     const int deepest = nearby_deepest(*nearby);
     level = level > deepest ? deepest : level;
     const bool empty = level < 1 || nearby->count[level] + nearby->pending[level] == 0;
-    level = empty ? nearby_fitting(*nearby, NEARBY_WINDOW) : level;
+    level = empty ? nearby_fitting_from(*nearby, NEARBY_WINDOW, widestOfAll()) : level;
     readLevel();
     draw();
 }

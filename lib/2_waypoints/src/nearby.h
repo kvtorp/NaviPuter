@@ -45,12 +45,19 @@ typedef struct nearby_t {
 
 // The cells of a position's hash a collection's location index has, one a length, as far down as it goes (NaviFication
 // formats/background_location_index.toml): each cell's run of places in the lists, its first record and its length,
-// 127 for that many or more
+// 127 for that many or more. A cell shorter than the collection is listed from has no run (listed_from)
 typedef struct location_path_t {
     int deepest = 0;                                    // the longest cell the index has on the way; 0 for none
+    int listedFrom = 1;                                 // the shortest with a run
     uint32_t first[NEARBY_LEVELS] = {};
     uint8_t length[NEARBY_LEVELS] = {};
 } location_path_t;
+
+/*
+ * Opened at the widest length that fits rows, no wider than from: the length every kind listed is listed from, so that
+ * a kind listed only from a longer hash is not left out of the opening view (the user, 2026-12-23)
+ */
+int nearby_fitting_from(const nearby_t &nearby, uint32_t rows, int from);
 
 // Started afresh around an earth-fixed location; false for a location not set
 bool nearby_start(nearby_t *nearby, const Vector3D &location);

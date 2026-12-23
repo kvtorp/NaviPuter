@@ -65,6 +65,7 @@ private:
 
     uint32_t shown() const;
     bool listed(nearby_kind_t kind) const;
+    int widestOfAll() const;
     void collect();
     void nextFilter();
     static const char *filter_label(nearby_kind_t kind);

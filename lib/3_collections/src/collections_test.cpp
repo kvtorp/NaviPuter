@@ -23,15 +23,18 @@ static bool finds(Collection &collection, const file_string &typed, const uint32
 }
 
 // Whether c is a digit
-// Whether the run of the deepest cell a hash leads to in the location index lists a slot; the run's length counted
-static bool near_itself(Collection &collection, const file_string &hash, const uint32_t slot, uint32_t *length) {
+// Whether the run of the deepest cell a hash leads to in the location index lists a slot, that cell no shorter than the
+// collection is listed from, and the cells shorter without a run (listed_from); the run's length counted
+static bool near_itself(Collection &collection, const uint8_t listedFrom, const file_string &hash, const uint32_t slot,
+                        uint32_t *length) {
     location_path_t path;
     bool found = false;
     bool last = false;
     uint32_t listed = 0;
     *length = 0;
 
-    if (!collection.locationPath(hash, &path)) {
+    if (!collection.locationPath(hash, listedFrom, &path) || path.deepest < listedFrom) {
+        collection.close();
         return false;
     }
 
@@ -219,7 +222,7 @@ static void test_collection(self_test_t *test, const uint8_t number) {
         }
 
         uint32_t run = 0;
-        const bool near = near_itself(places, hash, slot, &run);
+        const bool near = near_itself(places, COLLECTIONS[number].listedFrom, hash, slot, &run);
         nearItself += near ? 1 : 0;
         longestRun = run > longestRun ? run : longestRun;
 
