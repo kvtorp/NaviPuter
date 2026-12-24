@@ -57,11 +57,12 @@ public:
 
 };
 
-// The layout is NaviFication's (formats/index.toml); the classes here add the index's behaviour
-static_assert(INDEX_HEADER_SIZE == 11 && INDEX_RECORD_SIZE == 171 && INDEX_EDGES == 39,
+// The layout is NaviFication's (formats/index.toml), compact since 2026-12-24: a vertex names its first child and its
+// next sibling, the siblings in the order of their characters; the classes here add the index's behaviour
+static_assert(INDEX_HEADER_SIZE == 11 && INDEX_RECORD_SIZE == 24 && INDEX_EDGES == 39,
               "The index's layout is NaviFication's: the offsets below follow it");
 
-class IndexVertex : public LineRecord<171, IndexHeader::bufferLength> {
+class IndexVertex : public LineRecord<INDEX_RECORD_SIZE, IndexHeader::bufferLength> {
 public:
     // As the header's
     bool syncEachSave = true;
@@ -82,28 +83,42 @@ public:
         updateInteger(4, parent);
     }
 
-    uint8_t getFlags() const {
+    // The character from the parent to here, as its edge
+    uint8_t getEdge() const {
         return getByte(8);
     }
+    void setEdge(uint8_t edge) {
+        updateByte(8, edge);
+    }
+
+    uint8_t getFlags() const {
+        return getByte(9);
+    }
     void setFlags(uint8_t flags) {
-        updateByte(8, flags);
+        updateByte(9, flags);
     }
     bool isResult() const {
         return ( getFlags() & 1 ) > 0;
     }
 
     uint32_t getValue() const {
-        return getInteger(9);
+        return getInteger(10);
     }
     void setValue(uint32_t value);
-
-    uint8_t getEdgeCount() const;
 
     // No longer a result: the name stays in the tree, but finds nothing
     void clearValue();
 
-    uint32_t getNext(uint8_t edge) const;
-    void setNext(uint8_t edge, uint32_t vertex);
+    // The first child, of the lowest character, and the next sibling, of a higher one; 0 for none
+    uint32_t getFirst() const {
+        return getInteger(14);
+    }
+    void setFirst(uint32_t vertex);
+
+    uint32_t getNextSibling() const {
+        return getInteger(18);
+    }
+    void setNextSibling(uint32_t vertex);
 
 protected:
     uint32_t getIndex() const override {
@@ -203,6 +218,7 @@ private:
     IndexVertex vertex0 = IndexVertex();
     IndexVertex vertex = IndexVertex();
     IndexVertex nextVertex = IndexVertex();
+    IndexVertex sibling = IndexVertex();
 
     char memoryPath[DATA_PATH_LENGTH] = {};     // While built in memory: /ram/ and the file's name
 
@@ -211,6 +227,12 @@ private:
     void wrapRemove(const lookup_seq &input);
     void makeNextVertex(uint8_t edge);
     bool findFirstMatch(uint32_t root, index_result_t *result);
+
+    // The child of parent led to by edge, along its siblings, read into sibling; 0 if it has none
+    uint32_t childOf(const IndexVertex &parent, uint8_t edge);
+
+    // The children of a vertex: 0, 1, or 2 for two or more, the first read into sibling
+    uint8_t childCount(const IndexVertex &parent);
 
     index_result_t wrapLookup(lookup_seq lookup);
     bool wrapExists(lookup_seq lookup);

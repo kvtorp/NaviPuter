@@ -159,6 +159,7 @@ Page *getRootMenu() {
     waypointsMenu->add(new SavePositionWaypoint("Save the fix", true));
     waypointsMenu->add(new SavePositionWaypoint("Save the origin", false));
     waypointsMenu->add(new FindLight());
+    waypointsMenu->add(new IdentifyLight());
 
     MenuBase *odometer = positions->add(new MenuBase("Odometer"));
     odometer->add(new DisplayOdometer());

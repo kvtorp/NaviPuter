@@ -7,10 +7,38 @@ Index::Index(const char *fn) {
 }
 
 
+/*
+ * A new child of vertex, led to by edge, put in among its siblings in the order of their characters: the new vertex
+ * written first, pointing at the sibling after it, then counted, then linked from the one before, or from vertex as
+ * its first. A make cut short leaves a vertex nobody leads to, and the count of names short: the index is built again
+ */
 void Index::makeNextVertex(uint8_t edge) {
+    uint32_t before = 0;
+    uint32_t after = vertex.getFirst();
+
+    while (after != 0) {
+        sibling.reset();
+        sibling.readAt(after);
+
+        if (sibling.getState() != RecordState::Synced) {
+            LOG_ERROR("ER0221", "Could not read a sibling to put a vertex among them");
+            nextVertex.reset();
+            return;
+        }
+
+        if (sibling.getEdge() > edge) {
+            break;
+        }
+
+        before = after;
+        after = sibling.getNextSibling();
+    }
+
     nextVertex.reset();
     nextVertex.setVertexIndex(header.getVertexCount());
     nextVertex.setParent(vertex.getVertexIndex());
+    nextVertex.setEdge(edge);
+    nextVertex.setNextSibling(after);
     nextVertex.saveVertex();
 
     if (nextVertex.getState() != RecordState::Synced) {
@@ -19,16 +47,52 @@ void Index::makeNextVertex(uint8_t edge) {
     }
 
     header.incrementVertexCount();
+
     if (header.getState() != RecordState::Synced) {
         LOG_ERROR("ER0202", "Could not increment vertex count");
         return;
     }
 
-    vertex.setNext(edge, nextVertex.getVertexIndex());
-    if (vertex.getState() != RecordState::Synced) {
-        LOG_ERROR("ER0203", "Could not update edge in parent vertex");
+    if (before == 0) {
+        vertex.setFirst(nextVertex.getVertexIndex());
+    } else {
+        sibling.reset();
+        sibling.readAt(before);
+        sibling.setNextSibling(nextVertex.getVertexIndex());
+    }
+
+    if (vertex.getState() != RecordState::Synced || (before != 0 && sibling.getState() != RecordState::Synced)) {
+        LOG_ERROR("ER0203", "Could not link a new vertex from its parent or sibling");
         return;
     }
+}
+
+uint32_t Index::childOf(const IndexVertex &parent, const uint8_t edge) {
+    for (uint32_t at = parent.getFirst(); at != 0; at = sibling.getNextSibling()) {
+        const bool read = readVertex(sibling, at);
+
+        // In the order of their characters: past the one sought, it is not there
+        if (!read || sibling.getEdge() > edge) {
+            return 0;
+        }
+
+        if (sibling.getEdge() == edge) {
+            return at;
+        }
+    }
+
+    return 0;
+}
+
+uint8_t Index::childCount(const IndexVertex &parent) {
+    const uint32_t first = parent.getFirst();
+
+    if (first == 0) {
+        return 0;
+    }
+
+    const bool read = readVertex(sibling, first);
+    return !read ? 0 : sibling.getNextSibling() == 0 ? 1 : 2;
 }
 
 void Index::startEmpty() {
@@ -61,6 +125,9 @@ void Index::startEmpty() {
 
     header.setFileDescriptor(fileDescriptor);
     vertex0.setFileDescriptor(fileDescriptor);
+    vertex.setFileDescriptor(fileDescriptor);
+    nextVertex.setFileDescriptor(fileDescriptor);
+    sibling.setFileDescriptor(fileDescriptor);
 
     header.setFileType();
     header.incrementVertexCount();
@@ -165,14 +232,13 @@ index_result_t Index::lookup(lookup_seq in) {
 
 index_result_t Index::wrapLookup(lookup_seq in) {
     index_result_t result = {};
-
     readVertex(vertex, 0);
 
     for (int i = 0; i < in.length; i++) {
-        uint32_t next = vertex.getNext(in.buffer[i]);
+        const uint32_t next = childOf(vertex, in.buffer[i]);
 
+        // Not found, return the still-empty result
         if (next == 0) {
-            // Not found, return the still-empty result
             return result;
         }
 
@@ -182,55 +248,31 @@ index_result_t Index::wrapLookup(lookup_seq in) {
     if (vertex.isResult()) {
         result.count = 1;
         result.results[0] = vertex.getValue();
+    }
 
-        // Was that it?
-        if (vertex.getEdgeCount() == 0) {
-            return result;
+    // Along the vertices of one child each, registering any hits on the way, to the first that branches or ends
+    while (result.count < 6 && childCount(vertex) == 1) {
+        readVertex(vertex, vertex.getFirst());
+
+        if (vertex.isResult() && !already_found(result, vertex.getValue())) {
+            result.results[result.count] = vertex.getValue();
+            result.count++;
         }
     }
 
-    // Take the first vertex with multiple outbound edges and create hit list from that
-    // First follow the string of single-edge vertices if they exist, registering any hits along the way
-    while (vertex.getEdgeCount() == 1 && result.count < 6) {
-        for (int i = 0; i < INDEX_MAX_EDGES && result.count < 6; i++) {
-            uint32_t next = vertex.getNext(i);
+    // Then the first match under each child of the branch, in the order of their characters: the next letters shown
+    for (uint32_t at = vertex.getFirst(); at != 0 && result.count < 6; at = sibling.getNextSibling()) {
+        const bool read = readVertex(sibling, at);
 
-            if (next > 0) {
-                readVertex(vertex, next);
-
-                if (vertex.isResult() && !already_found(result, vertex.getValue())) {
-                    result.results[result.count] = vertex.getValue();
-                    result.count++;
-                }
-
-                break;
-            }
-        }
-    }
-
-    // Did we stop because all result slots got filled, then stop
-    if (result.count == 6) {
-        return result;
-    }
-    // Did we stop because we hid the bottom, then stop
-    if (vertex.getEdgeCount() == 0) {
-        return result;
-    }
-
-    // That leaves
-    for (int i = 0; i < INDEX_MAX_EDGES && result.count < 6; i++) {
-        uint32_t next = vertex.getNext(i);
-
-        if (next == 0) {
-            continue;
+        if (!read) {
+            break;
         }
 
-        findFirstMatch(next, &result);
+        findFirstMatch(at, &result);
     }
 
     return result;
 }
-
 
 bool Index::exists(file_string in) {
     return exists(sanitise(in));
@@ -250,10 +292,10 @@ bool Index::wrapExists(lookup_seq in) {
     readVertex(vertex, 0);
 
     for (int i = 0; i < in.length; i++) {
-        uint32_t next = vertex.getNext(in.buffer[i]);
+        const uint32_t next = childOf(vertex, in.buffer[i]);
 
+        // Not found
         if (next == 0) {
-            // Not found
             return false;
         }
 
@@ -286,7 +328,7 @@ void Index::wrapRemove(const lookup_seq &in) {
     vertex.readAt(0);
 
     for (int i = 0; i < in.length && vertex.getState() == RecordState::Synced; i++) {
-        const uint32_t next = vertex.getNext(in.buffer[i]);
+        const uint32_t next = childOf(vertex, in.buffer[i]);
 
         // Not in the index: nothing to remove
         if (next == 0) {
@@ -416,7 +458,7 @@ void Index::wrapAdd(const lookup_seq &in, uint32_t value) {
             return;
         }
 
-        uint32_t next = vertex.getNext(in.buffer[i]);
+        uint32_t next = childOf(vertex, in.buffer[i]);
 
         if (next == 0) {
             makeNextVertex(in.buffer[i]);
@@ -466,24 +508,15 @@ bool Index::findFirstMatch(uint32_t root, index_result_t *result) {
         return false;
     }
 
-    // A value found already is passed over, the search going on below it
+    // A value found already is passed over, the search going on below it, by the first child
     if ((nextVertex.getFlags() & 1) && !already_found(*result, nextVertex.getValue())) {
         result->results[ result->count ] = nextVertex.getValue();
         result->count++;
         return true;
     }
 
-    for (int i = 0; i < INDEX_MAX_EDGES; i++) {
-        uint32_t next = nextVertex.getNext(i);
-
-        if (next == 0) {
-            continue;
-        }
-
-        return findFirstMatch(next, result);
-    }
-
-    return false;
+    const uint32_t first = nextVertex.getFirst();
+    return first != 0 && findFirstMatch(first, result);
 }
 
 bool Index::readVertex(IndexVertex &target, const uint32_t number) {
@@ -505,6 +538,7 @@ void Index::openFile(const bool rw) {
     vertex0.setFileDescriptor(fileDescriptor);
     vertex.setFileDescriptor(fileDescriptor);
     nextVertex.setFileDescriptor(fileDescriptor);
+    sibling.setFileDescriptor(fileDescriptor);
 
     header.reset();
     vertex0.reset();
@@ -521,6 +555,7 @@ void Index::syncEachWrite(const bool sync) {
     vertex0.syncEachSave = sync;
     vertex.syncEachSave = sync;
     nextVertex.syncEachSave = sync;
+    sibling.syncEachSave = sync;
 }
 
 void Index::closeFile() {
@@ -565,13 +600,11 @@ lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
 
     int lastResult = 0;
 
-    // First go through the lookup sequence, to position correctly
-    // And incidentally discover if there is no match
+    // First go through the lookup sequence, to position correctly, and incidentally discover if there is no match
     for (int i = 0; i < lookup.length; i++) {
+        const uint32_t next = childOf(vertex, lookup.buffer[i]);
 
-        uint32_t next = vertex.getNext(lookup.buffer[i]);
-
-        // Uh, all letters are not there, go for the longest match so far
+        // Not all the letters are there: the longest match so far
         if (next == 0) {
             result.length = lastResult;
             return result;
@@ -582,62 +615,38 @@ lookup_seq Index::wrapAutocomplete(lookup_seq lookup) {
 
         readVertex(vertex, next);
 
-        if (vertex.isResult() || vertex.getEdgeCount() > 1) {
-            lastResult = i+1;
+        if (vertex.isResult() || childCount(vertex) > 1) {
+            lastResult = i + 1;
         }
-
     }
 
-    int edgeCount = vertex.getEdgeCount();
+    const uint8_t children = childCount(vertex);
 
-    if (edgeCount > 1) {
+    // A decision point, or a name ending here: as it is. Neither, and nothing further: the last good one
+    if (children > 1 || vertex.isResult()) {
         return result;
     }
-    if (edgeCount == 1 && vertex.isResult()) {
-        return result;
-    }
-    if (edgeCount == 0 && vertex.isResult()) {
-        return result;
-    }
-    if (edgeCount == 0 && !vertex.isResult()) {
+
+    if (children == 0) {
         result.length = lastResult;
         return result;
     }
 
-    // Edge count is now 1
-    // And the last vertex was not a result in itself
-
-    // Spool along vertices where there is only one letter leading out
-    // And no result
-    // a result is an empty edge out, really, so a result + 1 edge out is a decision point, Deneb and Denebola)
-    // or it is the single result at the end of the string, which is the final point and also a good return value
-    while (vertex.getEdgeCount() == 1 && !vertex.isResult()) {
-        for (int i = 0; i < INDEX_MAX_EDGES; i++) {
-            uint32_t next = vertex.getNext(i);
-
-            if (next == 0) {
-                continue;
-            }
-
-            result.buffer[result.length] = i;
-            result.length++;
-
-            readVertex(vertex, next);
-            break;
-        }
+    // Along the vertices of one child and no result: a result with a child after it is a decision point (Deneb and
+    // Denebola), and the single result at the end of the name the final point, a good return value
+    while (childCount(vertex) == 1 && !vertex.isResult() && result.length < FILE_STRING_LENGTH) {
+        readVertex(vertex, vertex.getFirst());
+        result.buffer[result.length] = vertex.getEdge();
+        result.length++;
     }
 
-    // The while stops either when out of characters or a decision point is reached
-    // Out of characters with no match is bad and has to fall back on last known good value
-    if (vertex.getEdgeCount() == 0 && !vertex.isResult()) {
+    // Out of characters with no match falls back on the last known good value
+    if (childCount(vertex) == 0 && !vertex.isResult()) {
         result.length = lastResult;
     }
 
-    // Otherwise, the result is good as it is
     return result;
 }
-
-
 
 
 bool Index::isLegalCharacter(char c) {
@@ -667,7 +676,7 @@ char Index::getCharForEdge(uint8_t e) {
     char result = ' ';
 
     result = e < 26 ? 'a' + e : result;
-    result = e >= 26 && e < 36 ? '0' + e : result;
+    result = e >= 26 && e < 36 ? '0' + (e - 26) : result;
 
     result = e == 36 ? '-' : result;
     result = e == 37 ? '/' : result;
@@ -719,7 +728,7 @@ void IndexVertex::setValue(uint32_t value) {
     }
 
     setFlags(getFlags() | uint8_t(1));
-    updateInteger(9, value);
+    updateInteger(10, value);
     save(syncEachSave);
 }
 
@@ -730,49 +739,29 @@ void IndexVertex::clearValue() {
     }
 
     setFlags(getFlags() & (uint8_t) ~1);
-    updateInteger(9, 0);
+    updateInteger(10, 0);
     save(syncEachSave);
 }
 
 
-uint8_t IndexVertex::getEdgeCount() const {
-    uint8_t result = 0;
-
-    for (int i = 0; i < INDEX_MAX_EDGES; i++) {
-        result += getNext(i) > 0 ? 1 : 0;
-    }
-
-    return result;
-}
-
-
-uint32_t IndexVertex::getNext(uint8_t edge) const {
-    if (edge >= INDEX_MAX_EDGES) {
-        LOG_ERROR("ER0211", "Reading edge out of bounds");
-        return 0;
-    }
-    return getInteger(13 + 4 * edge);
-}
-
-
-void IndexVertex::setNext(uint8_t edge, uint32_t vertex) {
-    if (edge >= INDEX_MAX_EDGES) {
-        LOG_ERROR("ER0212", "Setting edge out of bounds");
-        return;
-    }
-
-    if (vertex == 0) {
+void IndexVertex::setFirst(const uint32_t child) {
+    if (child == 0) {
         LOG_ERROR("ER0213", "Attempting to delete an edge");
         return;
     }
 
-    if (getNext(edge) > 0) {
-        if (vertex == getNext(edge))
-            return;
-        LOG_ERROR("ER0214", "Attempting to update an edge");
+    updateInteger(14, child);
+    save(syncEachSave);
+}
+
+
+// For a new vertex, set before it is saved; for one in the file, saved at once, as when a sibling is put in after it
+void IndexVertex::setNextSibling(const uint32_t following) {
+    if (getState() == RecordState::Synced) {
+        updateInteger(18, following);
+        save(syncEachSave);
         return;
     }
 
-    updateInteger(13 + 4 * edge, vertex);
-    save(syncEachSave);
+    setInteger(18, following);
 }

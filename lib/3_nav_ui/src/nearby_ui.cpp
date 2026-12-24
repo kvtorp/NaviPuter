@@ -380,10 +380,14 @@ void NearbyPlaces::drawChosen() {
 
     screen.clearScreen();
     const bool charted = chosenKind >= NEARBY_COLLECTION;
-    screen.printf("%sWP%lu %s\n", charted ? place_mark(chosenKind - NEARBY_COLLECTION, chosen.description.buffer) : "",
-                  (unsigned long) chosen.number, chosen.name.buffer);
+    // The name alone on the first line, so that it never breaks: a charted place's number is never used, and an own
+    // waypoint's goes on the line under it where it has no description
+    char number[16];
+    snprintf(number, sizeof(number), "WP%lu", (unsigned long) chosen.number);
+    screen.printf("%s%s\n", charted ? place_mark(chosenKind - NEARBY_COLLECTION, chosen.description.buffer) : "",
+                  chosen.name.buffer);
     screen.printf("%s\n", chosen.description.buffer[0] != 0 ? chosen.description.buffer
-                                                            : charted ? "Character unknown" : "");
+                                                            : charted ? "Character unknown" : number);
     screen.printf("%s\n", positionText);
     screen.printf("%s %s nm\n", bearing, distance);
     screen.println("1: Origin");

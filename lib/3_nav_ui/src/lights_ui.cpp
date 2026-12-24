@@ -75,7 +75,7 @@ void FindLight::drawChoices() {
     screen.clearScreen();
 
     if (input.length == 0) {
-        screen.printf("%lu charted places\nType a name, or WP\nand a number", (unsigned long) all_places());
+        screen.printf("%lu charted places\nType a name, or an\nAdmiralty number", (unsigned long) all_places());
         screen.update();
         collections_done();
         return;
@@ -101,8 +101,8 @@ void FindLight::drawChosen() {
     format_position(positionText, sizeof(positionText), chosen.position);
 
     screen.clearScreen();
-    screen.printf("%sWP%lu %s\n", place_mark(chosenCollection, chosen.description.buffer), (unsigned long) chosen.number,
-                  chosen.name.buffer);
+    // The name alone on the first line, so that it never breaks; the number is never used, and not shown
+    screen.printf("%s%s\n", place_mark(chosenCollection, chosen.description.buffer), chosen.name.buffer);
     screen.printf("%s\n", chosen.description.buffer[0] != 0 ? chosen.description.buffer : "Character unknown");
     screen.printf("%s\n", positionText);
     screen.println("1: Origin");

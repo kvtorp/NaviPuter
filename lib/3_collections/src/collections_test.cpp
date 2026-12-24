@@ -1,5 +1,6 @@
 #include "collections_test.h"
 #include "collections.h"
+#include "light_character.h"
 #include <location_hash.h>
 #include <waypoint_library.h>
 #include <self_test.h>
@@ -10,6 +11,33 @@
 static constexpr uint32_t SAMPLES = 50;
 
 // Whether what is typed finds a slot among the results
+/*
+ * The Admiralty number a description closes with, where it has one (NaviMeris collections_osm.describe): a last word of
+ * capitals then digits, E0350, A0665.8. Empty if none
+ */
+static file_string admiralty_number(const char *description) {
+    file_string number = {};
+    const char *last = strrchr(description, ' ');
+    const char *word = last != nullptr ? last + 1 : description;
+    size_t letters = 0;
+
+    while (word[letters] >= 'A' && word[letters] <= 'Z') {
+        letters++;
+    }
+
+    bool rest = letters > 0 && letters <= 2 && word[letters] >= '0' && word[letters] <= '9';
+
+    for (size_t n = letters; rest && word[n] != 0; n++) {
+        rest = (word[n] >= '0' && word[n] <= '9') || word[n] == '.';
+    }
+
+    if (rest && strlen(word) <= FILE_STRING_LENGTH) {
+        strncpy(number.buffer, word, FILE_STRING_LENGTH);
+    }
+
+    return number;
+}
+
 static bool finds(Collection &collection, const file_string &typed, const uint32_t slot) {
     const index_result_t found = collection.lookup(collection.sanitise(typed));
 
@@ -177,6 +205,8 @@ static void test_collection(self_test_t *test, const uint8_t number) {
     uint32_t read = 0;
     uint32_t foundByName = 0;
     uint32_t foundByNumber = 0;
+    uint32_t withAdmiralty = 0;
+    uint32_t foundByAdmiralty = 0;
     uint32_t hashesAgree = 0;
     uint32_t described = 0;
     uint32_t unnamed = 0;
@@ -209,6 +239,10 @@ static void test_collection(self_test_t *test, const uint8_t number) {
         if (places.hasIndex() && !named && !byNumberAlone) {
             test_note(test, "%s: %s not found by any word of its name", label, light.name.buffer);
         }
+        // Found by its Admiralty number, where its description gives one; never by its own number, which changes
+        const file_string admiralty = admiralty_number(light.description.buffer);
+        withAdmiralty += places.hasIndex() && admiralty.buffer[0] != 0 ? 1 : 0;
+        foundByAdmiralty += places.hasIndex() && admiralty.buffer[0] != 0 && finds(places, admiralty, slot) ? 1 : 0;
         foundByNumber += places.hasIndex() && finds(places, waypoint_number_key(light.number), slot) ? 1 : 0;
         described += light.description.buffer[0] != 0 ? 1 : 0;
 
@@ -240,8 +274,13 @@ static void test_collection(self_test_t *test, const uint8_t number) {
     if (places.hasIndex()) {
         snprintf(name, sizeof(name), "%s: a word of each name finds a place so named", label);
         check_true(test, name, foundByName == read);
-        snprintf(name, sizeof(name), "%s: each found by WP<number>, at its slot", label);
-        check_true(test, name, foundByNumber == read);
+        // A number two lights share finds the first of them alone
+        test_note(test, "%s: %lu of %lu sampled with an Admiralty number found by it", label,
+                  (unsigned long) foundByAdmiralty, (unsigned long) withAdmiralty);
+        snprintf(name, sizeof(name), "%s: those with an Admiralty number found by it, nearly all", label);
+        check_true(test, name, foundByAdmiralty * 10 >= withAdmiralty * 9);
+        snprintf(name, sizeof(name), "%s: none found by its own number, which changes", label);
+        check_true(test, name, foundByNumber == 0);
     } else {
         test_note(test, "%s: no name index, seen near alone; nothing found by name", label);
         snprintf(name, sizeof(name), "%s: without a name index, nothing found by name", label);
@@ -287,7 +326,86 @@ static void test_place_marks(self_test_t *test) {
     check_true(test, "Marks: a place's icon by the first words of its description", right == DESCRIPTION_ICON_COUNT);
 }
 
+// A light seen: its kind, its groups, its colour and its period
+static light_character_t seen_light(const light_kind_t kind, const uint8_t first, const uint8_t second,
+                                    const uint8_t colours, const float period) {
+    light_character_t seen;
+    seen.kind = kind;
+    seen.groups[0] = first;
+    seen.groups[1] = second;
+    seen.groupCount = first == 0 ? 0 : second == 0 ? 1 : 2;
+    seen.colours = colours;
+    seen.period = period;
+    return seen;
+}
+
+// The characters as NaviMeris writes them, read; and the lights seen matched, Formentor and Punta Nati among them
+static void test_light_characters(self_test_t *test) {
+    light_character_t read[LIGHT_MOST_PARTS];
+    float range = 0;
+
+    const uint8_t formentor = parse_light_characters("Fl(4)W.20s210m22M E0300", read, LIGHT_MOST_PARTS);
+    check_true(test, "light character: Fl(4)W.20s210m22M E0300, the Admiralty number read past",
+               formentor == 1 && read[0].kind == LIGHT_FLASHING && read[0].groupCount == 1 && read[0].groups[0] == 4 &&
+               read[0].colours == LIGHT_WHITE && read[0].period == 20 && read[0].range == 22);
+
+    const uint8_t nati = parse_light_characters("Fl(3+1)W.20s42m16M", read, LIGHT_MOST_PARTS);
+    check_true(test, "light character: Fl(3+1)W.20s42m16M, a group of three and one",
+               nati == 1 && read[0].groupCount == 2 && read[0].groups[0] == 3 && read[0].groups[1] == 1 &&
+               light_flashes(read[0]) == 4);
+
+    const uint8_t sectors = parse_light_characters("IsoWRG.8s22/18/17M", read, LIGHT_MOST_PARTS);
+    check_true(test, "light character: IsoWRG.8s22/18/17M, sectors, the greatest range",
+               sectors == 1 && read[0].kind == LIGHT_ISOPHASE &&
+               read[0].colours == (LIGHT_WHITE | LIGHT_RED | LIGHT_GREEN) && read[0].period == 8 &&
+               read[0].range == 22);
+
+    // A south cardinal's composite as NaviMeris writes it, Q+LFl(6), and as the charts do, Q(6)+LFl
+    const uint8_t two = parse_light_characters("Aero Al.FlWG.10s + Q+LFl(6)W.15s", read, LIGHT_MOST_PARTS);
+    check_true(test, "light character: an aero alternating light and a south cardinal's composite, two parts",
+               two == 2 && read[0].alternating && read[0].kind == LIGHT_FLASHING && read[0].period == 10 &&
+               read[1].kind == LIGHT_QUICK && read[1].groups[0] == 6 && read[1].period == 15);
+    const uint8_t charts = parse_light_characters("Q(6)+LFlW.15s", read, LIGHT_MOST_PARTS);
+    check_true(test, "light character: the composite written the charts' way",
+               charts == 1 && read[0].kind == LIGHT_QUICK && read[0].groups[0] == 6 && read[0].colours == LIGHT_WHITE &&
+               read[0].period == 15);
+
+    check_true(test, "light character: words that are none, a harbour's, give none",
+               parse_light_characters("Marina VHF 9 Fuel 300 berths", read, LIGHT_MOST_PARTS) == 0 &&
+               parse_light_characters("", read, LIGHT_MOST_PARTS) == 0);
+
+    const light_character_t fourWhite = seen_light(LIGHT_FLASHING, 4, 0, LIGHT_WHITE, 20);
+    check_true(test, "light seen: Fl(4) W 20s is Formentor's, and a near miss of Punta Nati's Fl(3+1)",
+               match_description(fourWhite, "Fl(4)W.20s210m22M E0300", &range) == LIGHT_MATCH && range == 22 &&
+               match_description(fourWhite, "Fl(3+1)W.20s42m16M", &range) == LIGHT_NEAR);
+    check_true(test, "light seen: the period timed 21.5 s is 20 s; 23 s a near miss; 26 s not it",
+               match_description(seen_light(LIGHT_FLASHING, 4, 0, LIGHT_WHITE, 21.5f), "Fl(4)W.20s", &range) ==
+               LIGHT_MATCH &&
+               match_description(seen_light(LIGHT_FLASHING, 4, 0, LIGHT_WHITE, 23), "Fl(4)W.20s", &range) ==
+               LIGHT_NEAR &&
+               match_description(seen_light(LIGHT_FLASHING, 4, 0, LIGHT_WHITE, 26), "Fl(4)W.20s", &range) ==
+               LIGHT_NO_MATCH);
+    check_true(test, "light seen: grouped otherwise and the period off both is not it",
+               match_description(seen_light(LIGHT_FLASHING, 4, 0, LIGHT_WHITE, 23), "Fl(3+1)W.20s", &range) ==
+               LIGHT_NO_MATCH);
+    check_true(test, "light seen: another colour, another count, another kind are not it; no colour or period given, "
+               "not held against it",
+               match_description(seen_light(LIGHT_FLASHING, 4, 0, LIGHT_RED, 20), "Fl(4)W.20s", &range) ==
+               LIGHT_NO_MATCH &&
+               match_description(seen_light(LIGHT_FLASHING, 3, 0, LIGHT_WHITE, 20), "Fl(4)W.20s", &range) ==
+               LIGHT_NO_MATCH &&
+               match_description(seen_light(LIGHT_OCCULTING, 4, 0, LIGHT_WHITE, 20), "Fl(4)W.20s", &range) ==
+               LIGHT_NO_MATCH &&
+               match_description(seen_light(LIGHT_FLASHING, 4, 0, 0, 0), "Fl(4)W.20s", &range) == LIGHT_MATCH);
+    check_true(test, "light seen: a single flash is Fl and Fl(1) alike; one sector's colour finds the light",
+               match_description(seen_light(LIGHT_FLASHING, 1, 0, LIGHT_WHITE, 5), "FlW.5s", &range) == LIGHT_MATCH &&
+               match_description(seen_light(LIGHT_ISOPHASE, 0, 0, LIGHT_RED, 8), "IsoWRG.8s", &range) ==
+               LIGHT_MATCH);
+}
+
 void test_collections(self_test_t *test) {
+    test_light_characters(test);
+
     for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
         test_collection(test, number);
     }
