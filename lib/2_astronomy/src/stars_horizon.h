@@ -7,6 +7,10 @@
 
 #include <stars_types.h>
 
+// The refraction that lifts a geometric altitude to the apparent one, radians: Bennett's, which takes the apparent
+// altitude, inverted by iterating. Good from about a degree below the horizon
+double refraction_at_geometric_altitude(double geometricAltitude);
+
 /*
  * The azimuth and altitude of a body for an observer at observerLocation, an earth-fixed location, at sea level, with
  * a height of eye in meters. The almanac is a complete one, for any observer; it is left complete, for this observer.

@@ -1,0 +1,97 @@
+//
+// The time from a lunar distance: the sextant's angle between the Moon's bright limb and a star, a planet or the Sun's
+// near limb, which changes by about the Moon's own diameter an hour. info/timekeeping.md, "Lunar distances"
+//
+
+#ifndef NAVIPUTER_LUNAR_DISTANCE_H
+#define NAVIPUTER_LUNAR_DISTANCE_H
+
+#include <stars_types.h>
+
+/*
+ * The device predicts what the sextant reads, rather than clearing the reading as the tables had to: both bodies are
+ * placed as seen from the position, parallax, aberration and refraction in, and the distance is taken between the
+ * refracted outlines. The Moon's outline is its topocentric disc, each point of it refracted at its own altitude, so
+ * the flattening of a low Moon comes out by itself; the Sun's likewise. A star is a point, a planet its centre.
+ *
+ * The limb is the device's to say, not the navigator's to choose: only the bright limb can be measured, and the lit
+ * part of the Moon's outline is always a half circle, centred where the Sun is seen from the Moon. The star touches
+ * the outline where the great circle from the Moon's centre to it crosses it: the near side if that is lit, else the
+ * far side, which then is. Where it crosses close to a horn, the cusp, the contact is poorly defined: hornMargin says
+ * how far from the nearer horn it is, 90° at the middle of the bright limb. A star far off the Moon's path, the
+ * ecliptic more or less, has its contact near a horn, as the Sun is near the ecliptic too.
+ */
+typedef struct lunar_distance_t {
+    double distance = 0;        // Radians: from the body, or the Sun's near limb, to the Moon's bright limb, apparent
+    double centreDistance = 0;  // Radians, between the apparent centres, refracted
+    bool farLimb = false;       // The bright limb faces away from the body, and the star is brought across the disc
+    double hornMargin = 0;      // Radians, of the contact from the nearer horn
+    double moonAltitude = 0;    // Apparent, of the centre
+    double bodyAltitude = 0;
+    double moonRadius = 0;      // Topocentric, unrefracted
+} lunar_distance_t;
+
+// Which limb is taken: the bright one, as found, or one held, as while the time is solved for
+typedef enum : uint8_t { LUNAR_LIMB_BRIGHT, LUNAR_LIMB_NEAR, LUNAR_LIMB_FAR } lunar_limb_t;
+
+// The lowest a body is taken at, apparent: below it the refraction, and so the distance, is not known well enough
+constexpr double LUNAR_LOWEST_ALTITUDE = 5 * M_PI / 180;
+
+/*
+ * The distance the sextant reads, without index error, between the Moon and body at a Julian date (UTC), from an
+ * earth-fixed location at sea level. False if a body could not be placed, as outside the data, if either is below
+ * LUNAR_LOWEST_ALTITUDE, or at a pole; the distance is then not set
+ */
+bool lunar_distance_at(uint8_t body, double julianDate, const Vector3D &location, lunar_limb_t limb,
+                       lunar_distance_t *distance);
+
+// The time a lunar distance gives, and what it is worth
+typedef struct lunar_time_t {
+    enum : uint8_t {
+        FOUND,
+        NOT_PLACED,     // A body not placed at the watch time, or on the way: outside the data, or too low
+        TOO_SLOW,       // The distance changes too slowly for a time worth having: the body is across the Moon's path
+        NOT_FOUND,      // No time within LUNAR_SEARCH_SECONDS of the watch's: the distance or the watch is far off
+        SAME_BODY       // The Moon to itself
+    } outcome = NOT_PLACED;
+    double julianDate = 0;      // The time found, UTC, to the second
+    lunar_distance_t at;        // The distance at the time found, its limb and margin
+    double rate = 0;            // Radians a second, of the distance, signed: growing positive
+    double positionSeconds = 0; // How far the time moves for a position 10 nm off, the worst way, seconds
+} lunar_time_t;
+
+// The distance must change by at least this, radians a second (10' an hour): 0.1' is then worth at most 36 s
+constexpr double LUNAR_SLOWEST_RATE = 10.0 / 60 * M_PI / 180 / 3600;
+
+// The farthest the time found may lie from the watch's, seconds
+constexpr double LUNAR_SEARCH_SECONDS = 6 * 3600;
+
+/*
+ * The time at which the distance between the Moon and body, as the sextant reads it, is measured (radians, index error
+ * taken off), seen from a position at sea level; the watch's time, a Julian date, to start from. The limb is the bright
+ * one at the watch's time, held while solving. Returns whether a time was found: result's outcome says why not
+ */
+bool lunar_time(uint8_t body, double measured, double watchJulianDate, const position_coords &position,
+                lunar_time_t *result);
+
+// A body worth a lunar distance now
+typedef struct lunar_pair_t {
+    uint8_t body = SOLAR_INVALID;
+    lunar_distance_t at;
+    double rate = 0;            // Radians a second, signed
+} lunar_pair_t;
+
+// Of a good pair: the distance from 20° to 110°, both bodies above 10°, the contact at least 30° from a horn
+constexpr double LUNAR_PAIR_NEAREST = 20 * M_PI / 180;
+constexpr double LUNAR_PAIR_FARTHEST = 110 * M_PI / 180;
+constexpr double LUNAR_PAIR_LOWEST = 10 * M_PI / 180;
+constexpr double LUNAR_PAIR_HORN_MARGIN = 30 * M_PI / 180;
+
+/*
+ * The bodies of good pairs with the Moon at a Julian date from a position: the stars of the catalogue, the planets and
+ * the Sun, the fastest first, as the time is best found from them. At most capacity are given; the number given is
+ * returned, 0 if the Moon is not up
+ */
+uint32_t list_lunar_pairs(double julianDate, const position_coords &position, lunar_pair_t *pairs, uint32_t capacity);
+
+#endif //NAVIPUTER_LUNAR_DISTANCE_H

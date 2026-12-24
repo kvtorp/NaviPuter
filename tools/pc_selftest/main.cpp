@@ -30,7 +30,7 @@ static const suite_t SUITES[] = {
                 test_file_repair, test_system_store,
                 test_own_files, test_waypoints, test_waypoint_library, test_routes, test_collections } },
     { "Almanac", { test_almanac, test_eclipses } },
-    { "Horizon", { test_horizon, test_day_almanac, test_twilight_sky } },
+    { "Horizon", { test_horizon, test_day_almanac, test_twilight_sky, test_lunar_distances } },
     { "Fixes", { test_fixes, test_observation_plan } },
 };
 

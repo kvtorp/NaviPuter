@@ -54,6 +54,10 @@ void test_observation_plan(self_test_t *test);
 // night and midnight sun at Tromso, light nights at Tisvildeleje, and Auckland, whose day spans two dates in UTC
 void test_day_almanac(self_test_t *test);
 
+// Lunar distances against Skyfield's places, the outlines refracted: the distance, its limb, the time solved for from
+// it, and the good pairs
+void test_lunar_distances(self_test_t *test);
+
 // The twilight sky's frame, the Moon's path and the twilights' timing against the ring's geometry
 void test_twilight_sky(self_test_t *test);
 
@@ -97,6 +101,18 @@ typedef struct horizon_reference_t {
     double altitude;        // Degrees
 } horizon_reference_t;
 
+// A lunar distance as the sextant reads it, for an observer at sea level on the ellipsoid
+typedef struct lunar_reference_t {
+    reference_time_t time;  // UTC
+    uint8_t body;
+    const char *place;
+    double latitude;        // Degrees
+    double longitude;       // Degrees
+    double distance;        // Degrees, to the Moon's bright limb, from the body or the Sun's near limb
+    double centreDistance;  // Degrees, between the refracted centres
+    bool farLimb;
+} lunar_reference_t;
+
 // For the tests, in stars_test.cpp: the timepoint of a reference time
 timepoint_t test_timepoint(const reference_time_t &time);
 
@@ -123,5 +139,7 @@ extern const almanac_reference_t ALMANAC_REFERENCES[];
 extern const size_t ALMANAC_REFERENCE_COUNT;
 extern const horizon_reference_t HORIZON_REFERENCES[];
 extern const size_t HORIZON_REFERENCE_COUNT;
+extern const lunar_reference_t LUNAR_REFERENCES[];
+extern const size_t LUNAR_REFERENCE_COUNT;
 
 #endif //NAVIPUTER_STARS_TEST_H

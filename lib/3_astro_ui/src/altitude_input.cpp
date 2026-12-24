@@ -14,7 +14,7 @@ void AltitudeInput::printQuestion() {
         screen.println(context);
     }
 
-    screen.println("Sextant altitude");
+    screen.println(label);
     screen.println("dd.ddddd or dd'mm.m'");
 
     if (invalid) {

@@ -205,6 +205,8 @@ Page *getRootMenu() {
     // Ways to find the time from the sky
     MenuBase *timeMenu = ortho->add(new MenuBase("Time"));
     timeMenu->add(new EclipseList());
+    timeMenu->add(new LunarDistanceWizard());
+    timeMenu->add(new LunarPairsView());
     MenuBase *settings = ortho->add(new MenuBase("Settings"));
     settings->add(new HeightOfEyeWizard());
     settings->add(new ShapeRatioWizard());

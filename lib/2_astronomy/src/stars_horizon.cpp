@@ -17,7 +17,7 @@ static constexpr int REFRACTION_ITERATIONS = 10;
  * less than 0.3 of a change in the altitude, so each pass leaves less than 0.3 of the error; ten passes leave well under
  * 0.01" of the 35' at the horizon.
  */
-static double refraction_at_geometric_altitude(const double geometricAltitude) {
+double refraction_at_geometric_altitude(const double geometricAltitude) {
     double refraction = 0;
 
     for (int i = 0; i < REFRACTION_ITERATIONS; i++) {

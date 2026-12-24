@@ -318,8 +318,140 @@ def stars():
                              f"{float(az.degrees)!r}, {float(alt.degrees)!r} }},")
 
     lines += ["};", "",
-              "const size_t HORIZON_REFERENCE_COUNT = sizeof(HORIZON_REFERENCES) / sizeof(HORIZON_REFERENCES[0]);"]
+              "const size_t HORIZON_REFERENCE_COUNT = sizeof(HORIZON_REFERENCES) / sizeof(HORIZON_REFERENCES[0]);",
+              "",
+              "// Lunar distances as the sextant reads them: Skyfield's topocentric apparent places, each point of the",
+              "// discs' outlines refracted by the device's Bennett at 24 C, the bright limb by the Sun's side. Degrees",
+              "const lunar_reference_t LUNAR_REFERENCES[] = {"]
+    lines += lunar_lines(ts, eph, earth, body, star_number, solar)
+    lines += ["};", "",
+              "const size_t LUNAR_REFERENCE_COUNT = sizeof(LUNAR_REFERENCES) / sizeof(LUNAR_REFERENCES[0]);"]
     write(STARS_OUTPUT, lines)
+
+
+# The device's refraction (stars_types.h): Bennett, scaled from 1010 hPa and 10 C to 1013.25 hPa and 24 C
+BENNETT_SCALING = (101325 / 101000) * (283.15 / 297.15)
+MOON_RADIUS_KM = 1737.4
+SUN_RADIUS_KM = 695700
+# The device takes a body from 5 degrees: the references from 6, and one under 12 where there is one, for the
+# refraction's flattening of the outline
+LUNAR_LOWEST = 6.0
+LUNAR_LOW = 12.0
+# Through a lunar month, the Moon on both sides of the Sun
+LUNAR_TIMES = [
+    (2026, 12, 20, 19, 0, 0),
+    (2026, 12, 26, 2, 0, 0),
+    (2027, 1, 2, 5, 30, 0),
+    (2027, 1, 9, 7, 0, 0),
+    (2027, 1, 14, 16, 0, 0),
+]
+LUNAR_OBSERVERS = [("Sitges", 41.2372, 1.8059)]
+LUNAR_STARS = ["Aldebaran", "Regulus", "Spica", "Antares", "Pollux", "Altair", "Fomalhaut", "Hamal", "Nunki",
+               "Sirius", "Vega", "Arcturus", "Achernar"]
+# Points around an outline: the extreme is found to r (2 pi / n)^2 / 8, far under 0.001"
+OUTLINE_POINTS = 720000
+
+
+def bennett_geometric(altitude):
+    """The refraction of a geometric altitude, radians, as stars_horizon.cpp inverts it, to convergence"""
+    import numpy as np
+    refraction = np.zeros_like(altitude)
+    for _ in range(30):
+        h = np.degrees(altitude + refraction)
+        refraction = np.radians(1 / np.tan(np.radians(h + 7.31 / (h + 4.4))) / 60) * BENNETT_SCALING
+    return refraction
+
+
+def horizon_vector(alt, az):
+    import numpy as np
+    return np.array([np.cos(alt) * np.sin(az), np.cos(alt) * np.cos(az), np.sin(alt)])
+
+
+def refract(v):
+    import numpy as np
+    horizontal = np.hypot(v[0], v[1])
+    altitude = np.arctan2(v[2], horizontal)
+    lifted = altitude + bennett_geometric(altitude)
+    return np.array([np.cos(lifted) * v[0] / horizontal, np.cos(lifted) * v[1] / horizontal, np.sin(lifted)])
+
+
+def outline(centre, radius):
+    """The refracted outline of a disc around an unrefracted centre: its points, 3 x n"""
+    import numpy as np
+    across = np.cross(centre, [0, 0, 1])
+    across /= np.linalg.norm(across)
+    along = np.cross(centre, across)
+    phi = np.linspace(0, 2 * np.pi, OUTLINE_POINTS, endpoint=False)
+    rim = np.outer(across, np.cos(phi)) + np.outer(along, np.sin(phi))
+    return refract(np.cos(radius) * centre[:, None] + np.sin(radius) * rim)
+
+
+def separations(points, target):
+    import numpy as np
+    return np.arctan2(np.linalg.norm(np.cross(points.T, target), axis=1), points.T @ target)
+
+
+def tangent(at, to):
+    import numpy as np
+    t = to - np.dot(to, at) * at
+    return t / np.linalg.norm(t)
+
+
+def lunar_lines(ts, eph, earth, body, star_number, solar):
+    import numpy as np
+    lines = []
+    candidates = [solar["Sun"].number] + [solar[n].number for n in ["Venus", "Mars", "Jupiter", "Saturn"]] + \
+                 [star_number(n) for n in LUNAR_STARS]
+
+    for when in LUNAR_TIMES:
+        t = ts.utc(*when)
+        for place, lat, lon in OBSERVERS + LUNAR_OBSERVERS:
+            observer = earth + wgs84.latlon(lat, lon, elevation_m=0)
+
+            def seen(number_):
+                alt, az, distance = observer.at(t).observe(body(number_, t)).apparent().altaz()
+                return horizon_vector(alt.radians, az.radians), alt.degrees, distance.km
+
+            moon, moon_alt, moon_km = seen(solar["Moon"].number)
+            sun, _, sun_km = seen(solar["Sun"].number)
+            if moon_alt < LUNAR_LOWEST:
+                continue
+            moon_radius = np.arcsin(MOON_RADIUS_KM / moon_km)
+            moon_outline = outline(moon, moon_radius)
+            # Of each kind one: the Sun, a far limb, a near limb, a body low down
+            wanted = {"sun": True, "far": True, "near": True, "low": True}
+
+            for b in candidates:
+                other, other_alt, other_km = seen(b)
+                centre = float(np.degrees(np.arccos(np.clip(np.dot(refract(moon), refract(other)), -1, 1))))
+                if other_alt < LUNAR_LOWEST or not 20 <= centre <= 110:
+                    continue
+                is_sun = b == solar["Sun"].number
+                far = not is_sun and np.dot(tangent(moon, other), tangent(moon, sun)) < 0
+                low = min(other_alt, moon_alt) < LUNAR_LOW
+                kinds = [k for k, v in (("sun", is_sun), ("far", far), ("near", not far and not is_sun),
+                                        ("low", low)) if v and wanted[k]]
+                if not kinds:
+                    continue
+                for k in kinds:
+                    wanted[k] = False
+
+                if is_sun:
+                    # The near limbs: the nearest points of the two outlines, in turn
+                    sun_outline = outline(other, np.arcsin(SUN_RADIUS_KM / other_km))
+                    sun_point = refract(other)
+                    for _ in range(4):
+                        moon_point = moon_outline[:, np.argmin(separations(moon_outline, sun_point))]
+                        sun_point = sun_outline[:, np.argmin(separations(sun_outline, moon_point))]
+                    distance = separations(moon_point[:, None], sun_point)[0]
+                else:
+                    gaps = separations(moon_outline, refract(other))
+                    distance = gaps.max() if far else gaps.min()
+
+                lines.append(f'    {{ {{ {", ".join(str(v) for v in when)} }}, {b}, "{place}", {lat!r}, {lon!r}, '
+                             f'{float(np.degrees(distance))!r}, {centre!r}, {"true" if far else "false"} }},')
+
+    return lines
 
 
 def main():

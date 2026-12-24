@@ -13,6 +13,7 @@
 #include <eclipse_calendar.h>
 #include <day_almanac.h>
 #include <twilight_sky.h>
+#include <lunar_distance.h>
 
 /*
  * The Sun's glow on the twilight charts, the Twilight Sky and its planispheres: by the distance from the Sun in degrees,
@@ -244,6 +245,9 @@ public:
     // Set before opening: lines shown above the question, such as the body and the time; empty for none
     const char *context = "";
 
+    // What is asked: the altitude, or another sextant angle, as a lunar distance
+    const char *label = "Sextant altitude";
+
 protected:
     void enter() override;
 
@@ -418,6 +422,104 @@ private:
     plan_situation_t situation;
     // Some 3 KB, from the heap while the page is open: made on entering, turned through after
     std::unique_ptr<planned_body_t[]> skyBodies;
+
+    void draw();
+};
+
+/*
+ * Ortho > Time > Lunar distance: the time from the sextant's distance between the Moon's bright limb and a body, a star,
+ * a planet or the Sun's near limb (info/timekeeping.md, "Lunar distances"). Asked: the place, as the plan asks it; the
+ * body; the time by the watch; the distance, with the limb to measure to above it, near or far, as the device finds
+ * it. Then the time found, the watch's error, and what the time is worth: the seconds in 0.1' of the distance and in
+ * 10 nm of the place; . turns to the GHA and declination of both at that time, the altitudes and the distance, for
+ * the work by hand, ; back. The clock is never set: the navigator sets it. Esc at any step goes back to the menu
+ */
+class LunarTimeView : public View {
+public:
+    LunarTimeView() : View("Lunar time") { }
+
+    bool notifyCharacter(char c) override;
+
+    uint8_t body = SOLAR_INVALID;
+    double watch = 0;           // Julian date, UTC, by the watch
+    lunar_time_t found;
+
+protected:
+    void enter() override;
+
+private:
+    bool almanacShown = false;
+
+    void draw();
+    void drawTime();
+    void drawAlmanac();
+};
+
+class LunarDistanceWizard : public WizardBase {
+public:
+    LunarDistanceWizard() : WizardBase("Lunar distance") { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+private:
+    enum {
+        PLACE_ASKED,
+        PLACE_AGAIN,
+        WAYPOINT_ASKED,
+        BODY_ASKED,
+        BODY_AGAIN,         // After a message that the Moon is no pair for itself
+        TIME_ASKED,
+        DISTANCE_ASKED,
+        SOLVED
+    } state = PLACE_ASKED;
+
+    ChoiceInput placeInput;
+    BodyInput bodyInput;
+    TimeInput timeInput{"UTC by the watch"};
+    AltitudeInput distanceInput;
+    LunarTimeView timeView;
+
+    position_coords position;
+    char placeName[FILE_STRING_LENGTH + 1] = {};
+    uint8_t body = SOLAR_INVALID;
+    double watch = 0;
+    char timeText[64] = {};
+    char distanceText[128] = {};
+    char failureText[96] = {};
+
+    void askPlace();
+    bool placeFrom(uint32_t chosen);
+    void askBody();
+    void askTime();
+    void askDistance();
+    void solve();
+};
+
+/*
+ * Ortho > Time > Lunar pairs: the bodies worth a lunar distance now, at the origin, the fastest first: the distance
+ * from 20 to 110 degrees, both above 10, the contact well clear of the horns. Each with its distance, the Moon's limb
+ * to measure to, N near or F far, and the seconds 0.1' of the distance is worth. The arrows scroll a line, - and = a
+ * page
+ */
+class LunarPairsView : public View {
+public:
+    LunarPairsView() : View("Lunar pairs") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+    void released() override;
+
+private:
+    uint32_t first = 0;
+    uint32_t count = 0;
+    plan_situation_t situation;
+    std::unique_ptr<lunar_pair_t[]> pairs;
 
     void draw();
 };
