@@ -154,6 +154,62 @@ void ResultInterceptRecord::getEntry(result_intercept_t *entry) const {
 }
 
 
+void TimeRecord::setEntry(const time_entry_t &entry) {
+    setMethod(entry.method);
+    setBody(entry.body);
+    setWatchYear((uint16_t) entry.watch.year);
+    setWatchMonth((uint8_t) entry.watch.month);
+    setWatchDay((uint8_t) entry.watch.day);
+    setWatchHour((uint8_t) entry.watch.hour);
+    setWatchMinute((uint8_t) entry.watch.minute);
+    setWatchSecond((uint8_t) entry.watch.second);
+    setMeasured(entry.measured);
+    setIndexCorrection(entry.indexCorrection);
+    setPlaceSource(entry.placeSource);
+    setPlaceName(entry.placeName);
+    setLatitude(entry.latitude);
+    setLongitude(entry.longitude);
+    setOutcome(entry.outcome);
+    setFoundYear((uint16_t) entry.found.year);
+    setFoundMonth((uint8_t) entry.found.month);
+    setFoundDay((uint8_t) entry.found.day);
+    setFoundHour((uint8_t) entry.found.hour);
+    setFoundMinute((uint8_t) entry.found.minute);
+    setFoundSecond((uint8_t) entry.found.second);
+    setFarLimb(entry.farLimb ? 1 : 0);
+    setRate(entry.rate);
+    setPositionSeconds(entry.positionSeconds);
+}
+
+void TimeRecord::getEntry(time_entry_t *entry) const {
+    *entry = time_entry_t();
+    entry->method = getMethod();
+    entry->body = getBody();
+    entry->watch.year = getWatchYear();
+    entry->watch.month = getWatchMonth();
+    entry->watch.day = getWatchDay();
+    entry->watch.hour = getWatchHour();
+    entry->watch.minute = getWatchMinute();
+    entry->watch.second = getWatchSecond();
+    entry->measured = getMeasured();
+    entry->indexCorrection = getIndexCorrection();
+    entry->placeSource = getPlaceSource();
+    entry->placeName = getPlaceName();
+    entry->latitude = getLatitude();
+    entry->longitude = getLongitude();
+    entry->outcome = getOutcome();
+    entry->found.year = getFoundYear();
+    entry->found.month = getFoundMonth();
+    entry->found.day = getFoundDay();
+    entry->found.hour = getFoundHour();
+    entry->found.minute = getFoundMinute();
+    entry->found.second = getFoundSecond();
+    entry->farLimb = getFarLimb() != 0;
+    entry->rate = getRate();
+    entry->positionSeconds = getPositionSeconds();
+}
+
+
 // Files
 
 bool ResultLog::setPlaces() {
@@ -358,3 +414,132 @@ static_assert(RESULT_LOG_PLACES == 5, "One ResultLog per place: RESULT_LOG_CARD_
 ResultLog resultLogs[RESULT_LOG_PLACES] = {
     ResultLog(0), ResultLog(1), ResultLog(2), ResultLog(3), ResultLog(4),
 };
+
+
+// ************** The time log
+
+static ArchiveFile<TimeRecord> timeLogs[RESULT_LOG_LAST] = {
+    ArchiveFile<TimeRecord>(FILE_NAME_TIME_LOG, FILE_TYPE_TIME_LOG),
+    ArchiveFile<TimeRecord>(FILE_NAME_TIME_LOG, FILE_TYPE_TIME_LOG),
+    ArchiveFile<TimeRecord>(FILE_NAME_TIME_LOG, FILE_TYPE_TIME_LOG),
+    ArchiveFile<TimeRecord>(FILE_NAME_TIME_LOG, FILE_TYPE_TIME_LOG),
+};
+
+static_assert(RESULT_LOG_LAST == 4, "One time log per place but the last result's: list them again");
+
+ArchiveFile<TimeRecord> &time_log_at(const uint8_t place) {
+    return timeLogs[place < RESULT_LOG_LAST ? place : 0];
+}
+
+// Opened at its place, made if it is not there; a file of another layout started over, as it holds no time log
+static bool open_time_log(const uint8_t place) {
+    ArchiveFile<TimeRecord> &log = timeLogs[place];
+    const bool placed = log.setPlace(place);
+
+    if (!placed) {
+        LOG_ERROR("ER1421", "The time log has no file at place %u", (unsigned) place + 1);
+        return false;
+    }
+
+    return log.open(log.toStartOver());
+}
+
+static bool append_time(const uint8_t place, const time_entry_t &entry) {
+    const bool opened = open_time_log(place);
+    const bool written = opened && timeLogs[place].append(entry) && timeLogs[place].commit();
+
+    if (opened) {
+        timeLogs[place].close();
+    }
+
+    if (!written) {
+        LOG_ERROR("ER1422", "A time sight could not be written to the time log at place %u", (unsigned) place + 1);
+    }
+
+    return written;
+}
+
+bool log_time_sight(const time_entry_t &entry) {
+    const uint8_t first = result_log_history();
+    bool logged = append_time(first, entry);
+
+    // The flash's history is written only without the card, and then first
+    for (uint8_t place = 0; place < RESULT_LOG_CARD_COPIES; place++) {
+        const bool target = place != first && result_log_reachable(place);
+        logged = (!target || append_time(place, entry)) && logged;
+    }
+
+    if (logged) {
+        LOG_STATUS("Time sight logged: method %u, body %u, outcome %u", (unsigned) entry.method,
+                   (unsigned) entry.body, (unsigned) entry.outcome);
+    }
+
+    return logged;
+}
+
+static bool same_time(const time_entry_t &a, const time_entry_t &b) {
+    const timepoint_t &x = a.watch;
+    const timepoint_t &y = b.watch;
+
+    return a.method == b.method && a.body == b.body && x.year == y.year && x.month == y.month && x.day == y.day &&
+           x.hour == y.hour && x.minute == y.minute && x.second == y.second && a.measured == b.measured &&
+           a.outcome == b.outcome && a.latitude == b.latitude && a.longitude == b.longitude;
+}
+
+// The flash's lines appended to one copy on the card, both open; the first skipped if it is the copy's last already,
+// as after an addition cut short
+static bool add_times(ArchiveFile<TimeRecord> &from, ArchiveFile<TimeRecord> &to) {
+    time_entry_t entry;
+    time_entry_t last;
+    const uint32_t count = from.getCount();
+    const uint32_t there = to.getCount();
+    const bool firstThere = count > 0 && there > 0 && from.get(0, &entry) && to.get(there - 1, &last) &&
+                            same_time(entry, last);
+    bool added = true;
+
+    for (uint32_t n = firstThere ? 1 : 0; n < count && added; n++) {
+        added = from.get(n, &entry) && to.append(entry);
+    }
+
+    return added && to.commit();
+}
+
+bool add_flash_times_to_card() {
+    ArchiveFile<TimeRecord> &flash = timeLogs[RESULT_LOG_FLASH];
+    const bool placed = flash.setPlace(RESULT_LOG_FLASH);
+
+    if (!placed || !file_exists(flash.path())) {
+        return true;
+    }
+
+    const bool opened = flash.open(false);
+    bool added = opened;
+
+    for (uint8_t place = 0; place < RESULT_LOG_CARD_COPIES && opened; place++) {
+        const bool begun = result_log_reachable(place) && open_time_log(place);
+        added = begun && add_times(flash, timeLogs[place]) && added;
+
+        if (begun) {
+            timeLogs[place].close();
+        }
+    }
+
+    if (opened) {
+        LOG_STATUS("Time log: %lu lines from the flash added to the card", (unsigned long) flash.getCount());
+        flash.close();
+    }
+
+    if (!added) {
+        LOG_ERROR("ER1423", "Time log: the lines in the flash, %s, not added to every copy on the card", flash.path());
+        return false;
+    }
+
+    return remove_time_log(RESULT_LOG_FLASH);
+}
+
+bool remove_time_log(const uint8_t place) {
+    ArchiveFile<TimeRecord> &log = timeLogs[place < RESULT_LOG_LAST ? place : 0];
+    const bool placed = place < RESULT_LOG_LAST && log.setPlace(place);
+
+    return placed && (!file_exists(log.path()) || unlink(log.path()) == 0);
+}

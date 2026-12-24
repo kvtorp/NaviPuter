@@ -309,16 +309,21 @@ bool result_log_path(uint8_t place, const char *file, char *path, size_t size);
 bool result_log_reachable(uint8_t place);
 
 /*
- * The own files kept in several copies, by their storage class: the history's three files, at every place of the
- * result log, and the high-loss waypoints and routes, on the card and in the flash. A mark for each copy that is to
+ * The own files kept in several copies, by their storage class: the history's files, the result log's three and the
+ * time log, at every place of the result log, and the high-loss waypoints and routes, on the card and in the flash. A mark for each copy that is to
  * be rebuilt from another: set by the file check, cleared by the repair, kept by the system store across restarts
  * (the masters' marks are copy_health's). The self test's files have marks of their own, so that its planted faults
  * never mark the navigator's. copy: for the history its place; for a high-loss file 0 the card's copy, 1 the flash's
  */
 constexpr uint8_t MULTI_COPY_TYPES[] = { FILE_TYPE_RESULTS, FILE_TYPE_RESULT_OBSERVATIONS, FILE_TYPE_RESULT_INTERCEPTS,
-                                         FILE_TYPE_WAYPOINTS, FILE_TYPE_ROUTES };
+                                         FILE_TYPE_WAYPOINTS, FILE_TYPE_ROUTES, FILE_TYPE_TIME_LOG };
 constexpr uint8_t MULTI_COPY_COUNT = sizeof(MULTI_COPY_TYPES) / sizeof(MULTI_COPY_TYPES[0]);
 constexpr uint8_t MOST_OWN_COPIES = 8;      // The marks of a file are the bits of a byte
+
+// The room the system store keeps for the marks, a byte a file: more than are used, so that a file added to them does
+// not change its layout
+constexpr uint8_t MOST_MULTI_COPY_TYPES = 8;
+static_assert(MULTI_COPY_COUNT <= MOST_MULTI_COPY_TYPES, "the system store keeps the marks of 8 files at most");
 constexpr uint8_t OWN_COPY_CARD = 0;
 constexpr uint8_t OWN_COPY_FLASH = 1;
 
@@ -327,7 +332,7 @@ static_assert(file_storage(FILE_TYPE_RESULTS) == STORAGE_HISTORY &&
               file_storage(FILE_TYPE_RESULT_OBSERVATIONS) == STORAGE_HISTORY &&
               file_storage(FILE_TYPE_RESULT_INTERCEPTS) == STORAGE_HISTORY &&
               file_storage(FILE_TYPE_WAYPOINTS) == STORAGE_HIGH_LOSS &&
-              file_storage(FILE_TYPE_ROUTES) == STORAGE_HIGH_LOSS,
+              file_storage(FILE_TYPE_ROUTES) == STORAGE_HIGH_LOSS && file_storage(FILE_TYPE_TIME_LOG) == STORAGE_HISTORY,
               "the own files kept in several copies are those of the history and high-loss classes");
 
 bool own_copy_marked(uint8_t fileType, uint8_t copy);

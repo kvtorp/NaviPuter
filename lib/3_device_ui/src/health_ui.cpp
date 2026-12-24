@@ -135,6 +135,8 @@ static const char *own_file_label(const uint8_t fileType) {
             return "Waypoints";
         case FILE_TYPE_ROUTES:
             return "Routes";
+        case FILE_TYPE_TIME_LOG:
+            return "Time log";
         default:
             return "?";
     }

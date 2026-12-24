@@ -378,6 +378,93 @@ static void test_history(self_test_t *test) {
     check_true(test, "history: the plot reads the flash's last result", &last == &resultLogs[RESULT_LOG_LAST]);
 }
 
+// The lines of the time log at a place; 0 if none can be read
+static uint32_t times_at(const uint8_t place) {
+    ArchiveFile<TimeRecord> &log = time_log_at(place);
+    const bool opened = log.setPlace(place) && file_exists(log.path()) && log.open(false);
+    const uint32_t count = opened ? log.getCount() : 0;
+
+    if (opened) {
+        log.close();
+    }
+
+    return count;
+}
+
+static bool remove_time_logs() {
+    bool removed = true;
+
+    for (uint8_t place = 0; place < RESULT_LOG_LAST; place++) {
+        removed = (!result_log_reachable(place) || remove_time_log(place)) && removed;
+    }
+
+    return removed;
+}
+
+static bool log_test_time(const uint8_t second) {
+    time_entry_t entry;
+    entry.body = STAR(9);
+    entry.watch.year = 2027;
+    entry.watch.month = 1;
+    entry.watch.day = 14;
+    entry.watch.hour = 19;
+    entry.watch.minute = 5;
+    entry.watch.second = second;
+    entry.measured = 1.25;
+    entry.latitude = 41.2;
+    entry.longitude = 1.8;
+    entry.found = entry.watch;
+
+    return log_time_sight(entry);
+}
+
+// The time log: on every copy on the card, never with the last result; repaired as the result log is, and apart from it
+static void test_time_log(self_test_t *test) {
+    int repaired = 0;
+    int failed = 0;
+    int lost = 0;
+    time_entry_t read;
+    ArchiveFile<TimeRecord> &first = time_log_at(0);
+
+    remove_time_logs();
+    const bool logged = log_test_time(4) && log_test_time(5);
+    const bool opened = logged && first.setPlace(0) && first.open(false);
+    const bool got = opened && first.get(1, &read);
+
+    if (opened) {
+        first.close();
+    }
+
+    check_true(test, "time log: two sights, on every copy on the card, not in the flash",
+               logged && times_at(0) == 2 && times_at(RESULT_LOG_CARD_COPIES - 1) == 2 &&
+               times_at(RESULT_LOG_FLASH) == 0 && !file_exists(history_path(RESULT_LOG_LAST, FILE_NAME_TIME_LOG)));
+    check_true(test, "time log: the second sight read back as written",
+               got && read.body == STAR(9) && read.watch.second == 5 && read.measured == 1.25 &&
+               read.found.minute == 5 && read.latitude == 41.2);
+
+    test_note(test, "a time log copy damaged, on purpose: the ER1313 line is expected");
+    const bool damaged = flip_byte(history_path(1, FILE_NAME_TIME_LOG), ArchiveHeader::bufferLength + 10);
+    check_near(test, "time log: the file check finds the damaged copy", check_own_copies(), damaged ? 1 : 0, 0,
+               " copies");
+    repair_own_copies(&repaired, &failed, &lost);
+    check_true(test, "time log: repaired from the others, the result log untouched",
+               repaired == 1 && failed == 0 && lost == 0 && times_at(1) == 2 && results_at(0) == 4 &&
+               files_same(history_path(0, FILE_NAME_TIME_LOG), history_path(1, FILE_NAME_TIME_LOG)));
+
+    set_card_mounted(false);
+    const bool loggedWithout = log_test_time(6);
+    set_card_mounted(true);
+    check_true(test, "time log: a sight without the card, in the flash's history",
+               loggedWithout && times_at(RESULT_LOG_FLASH) == 1 && times_at(0) == 2);
+
+    reconcile_own_files();
+    check_true(test, "time log: the card comes back, the flash's sight added to every copy, the flash's gone",
+               times_at(0) == 3 && times_at(RESULT_LOG_CARD_COPIES - 1) == 3 && times_at(RESULT_LOG_FLASH) == 0 &&
+               !file_exists(history_path(RESULT_LOG_FLASH, FILE_NAME_TIME_LOG)));
+    check_near(test, "time log: checked again, nothing marked", check_own_copies(), 0, 0, " copies");
+    remove_time_logs();
+}
+
 // Flips a byte of the header's line count, the file type left: a damaged header, not another layout
 static bool damage_card_headers() {
     bool damaged = true;
@@ -906,6 +993,7 @@ void test_own_files(self_test_t *test) {
     test_low_loss(test);
     test_unrecoverable(test);
     test_history(test);
+    test_time_log(test);
     test_result_log_starts_over(test);
     clear_test_own_files();
     test_high_loss(test);

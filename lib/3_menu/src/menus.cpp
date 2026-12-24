@@ -205,10 +205,13 @@ Page *getRootMenu() {
     // Ways to find the time from the sky
     MenuBase *timeMenu = ortho->add(new MenuBase("Time"));
     timeMenu->add(new EclipseList());
+    // The lunar distances as the sights go: plan, then shoot; or one at once
+    timeMenu->add(new LunarPlanView());
+    timeMenu->add(new LunarExecute());
     timeMenu->add(new LunarDistanceWizard());
-    timeMenu->add(new LunarPairsView());
     MenuBase *settings = ortho->add(new MenuBase("Settings"));
     settings->add(new HeightOfEyeWizard());
+    settings->add(new IndexErrorWizard());
     settings->add(new ShapeRatioWizard());
     settings->add(new PlanViewChoice());
 

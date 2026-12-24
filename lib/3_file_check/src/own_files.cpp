@@ -12,6 +12,7 @@
 #include <persistence.h>
 #include <observation_files.h>
 #include <observation_plan.h>
+#include <lunar_distance.h>
 #include <result_log.h>
 #include <waypoints.h>
 #include <routes.h>
@@ -33,6 +34,7 @@ static const own_file_info_t OWN_FILES[] = {
     { "Fixes", FILE_TYPE_FIXES, ASTRO_FIXES, FixesHeader::bufferLength, FixRecord::bufferLength },
     { "Observation plan", FILE_TYPE_OBSERVATION_PLAN, OBSERVATION_PLAN, ObservationPlanHeader::bufferLength,
       ObservationPlanRecord::bufferLength },
+    { "Lunar plan", FILE_TYPE_LUNAR_PLAN, LUNAR_PLAN, LunarPlanHeader::bufferLength, LunarPlanRecord::bufferLength },
 };
 
 static constexpr size_t OWN_FILE_COUNT = sizeof(OWN_FILES) / sizeof(OWN_FILES[0]);
@@ -46,9 +48,20 @@ static const own_file_info_t HISTORY_FILES[] = {
       ArchiveHeader::bufferLength, ResultObservationRecord::bufferLength },
     { "Result intercepts", FILE_TYPE_RESULT_INTERCEPTS, { FILE_NAME_RESULT_INTERCEPTS, FILE_NAME_RESULT_INTERCEPTS },
       ArchiveHeader::bufferLength, ResultInterceptRecord::bufferLength },
+    { "Time log", FILE_TYPE_TIME_LOG, { FILE_NAME_TIME_LOG, FILE_NAME_TIME_LOG },
+      ArchiveHeader::bufferLength, TimeRecord::bufferLength },
 };
 
 static constexpr size_t HISTORY_FILE_COUNT = sizeof(HISTORY_FILES) / sizeof(HISTORY_FILES[0]);
+
+// The history's files before it are the result log's, which point into each other and so start over together; the time
+// log stands alone, and is not kept with the last result
+static constexpr size_t TIME_LOG_FILE = 3;
+static_assert(HISTORY_FILE_COUNT == TIME_LOG_FILE + 1, "the time log is the history's fourth file, and its last");
+
+static bool kept_at(const size_t n, const uint8_t place) {
+    return n != TIME_LOG_FILE || time_log_place(place);
+}
 
 // The files kept on both media, the high-loss ones
 static const own_file_info_t HIGH_LOSS_FILES[] = {
@@ -75,6 +88,9 @@ static_assert(WaypointRecord::bufferLength <= LARGEST_LINE && WaypointsHeader::b
               "A waypoint line fits the line buffer");
 static_assert(RouteRecord::bufferLength <= LARGEST_LINE && RoutesHeader::bufferLength <= LARGEST_LINE,
               "A route line fits the line buffer");
+static_assert(TimeRecord::bufferLength <= LARGEST_LINE, "A time log line fits the line buffer");
+static_assert(LunarPlanHeader::bufferLength <= LARGEST_LINE && LunarPlanRecord::bufferLength <= LARGEST_LINE,
+              "A lunar plan line fits the line buffer");
 
 static uint8_t lineBuffer[LARGEST_LINE];
 
@@ -84,10 +100,13 @@ static bool ownDamaged[OWN_FILE_COUNT] = {};
 static bool ownLost[OWN_FILE_COUNT] = {};
 
 // What it found of the result log: a copy on the card not sound, by file and place; a place of the flash with no
-// usable copy of a file, to be deleted with its other two; and no usable copy of a file on the card at all
+// usable copy of a file, to be deleted with its other two; and no usable copy of a file on the card at all. The same of
+// the time log, apart: its loss is its own
 // The copies on the card not sound are marked in the records layer, kept across restarts (own_copy_marked)
 static bool historyPlaceLost[RESULT_LOG_PLACES] = {};
 static bool historyLost = false;
+static bool timePlaceLost[RESULT_LOG_PLACES] = {};
+static bool timeLost = false;
 
 static bool history_marked(const size_t n, const uint8_t place) {
     return own_copy_marked(HISTORY_FILES[n].fileType, place);
@@ -97,8 +116,8 @@ static void mark_history(const size_t n, const uint8_t place, const bool marked)
     mark_own_copy(HISTORY_FILES[n].fileType, place, marked);
 }
 
-static void clear_history_marks() {
-    for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
+static void clear_history_marks(const bool timeLog) {
+    for (size_t n = timeLog ? TIME_LOG_FILE : 0; n < (timeLog ? HISTORY_FILE_COUNT : TIME_LOG_FILE); n++) {
         for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
             mark_history(n, place, false);
         }
@@ -607,6 +626,9 @@ void reconcile_own_files() {
     }
 
     add_to_card_history(resultLogs[RESULT_LOG_LAST]);
+
+    // The time sights taken without the card, likewise
+    add_flash_times_to_card();
 }
 
 
@@ -785,10 +807,14 @@ static int check_history() {
     int bad = 0;
 
     historyLost = false;
+    timeLost = false;
     memset(historyPlaceLost, 0, sizeof(historyPlaceLost));
+    memset(timePlaceLost, 0, sizeof(timePlaceLost));
 
     for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
         const own_file_info_t &info = HISTORY_FILES[n];
+        const bool timeLog = n == TIME_LOG_FILE;
+        bool *placeLost = timeLog ? timePlaceLost : historyPlaceLost;
         uint8_t cardPresent = 0;
         uint8_t cardUsable = 0;
 
@@ -798,11 +824,13 @@ static int check_history() {
             cardUsable += present && header_usable(path, info) ? 1 : 0;
         }
 
-        historyLost = historyLost || (cardPresent > 0 && cardUsable == 0);
+        const bool lost = cardPresent > 0 && cardUsable == 0;
+        historyLost = historyLost || (!timeLog && lost);
+        timeLost = timeLost || (timeLog && lost);
 
         for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
             // A place out of reach, the card's without the card, keeps its mark until it is looked at again
-            if (!result_log_reachable(place)) {
+            if (!result_log_reachable(place) || !kept_at(n, place)) {
                 continue;
             }
 
@@ -812,7 +840,7 @@ static int check_history() {
             const bool usable = present && examine(path, info).headerSound;
             const bool sound = usable && copy_sound(path, info);
 
-            historyPlaceLost[place] = historyPlaceLost[place] || (!onCard && present && !usable);
+            placeLost[place] = placeLost[place] || (!onCard && present && !usable);
             mark_history(n, place, missing || (present && !sound && (onCard || usable)));
 
             if (history_marked(n, place)) {
@@ -827,6 +855,10 @@ static int check_history() {
     if (historyLost) {
         LOG_ERROR("ER1314", "Result log: a file with no usable copy on the card; the history to start over by the "
                   "file repair");
+    }
+
+    if (timeLost) {
+        LOG_ERROR("ER1326", "Time log: no usable copy on the card; to start over by the file repair");
     }
 
     return bad;
@@ -957,7 +989,7 @@ int check_own_copies() {
 }
 
 bool own_copies_marked() {
-    bool marked = historyLost;
+    bool marked = historyLost || timeLost;
 
     for (size_t n = 0; n < HIGH_LOSS_COUNT; n++) {
         marked = marked || high_marked(n, CARD) || high_marked(n, FLASH);
@@ -969,7 +1001,7 @@ bool own_copies_marked() {
 
     for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {
         for (uint8_t place = 0; place < RESULT_LOG_PLACES; place++) {
-            marked = marked || history_marked(n, place) || historyPlaceLost[place];
+            marked = marked || history_marked(n, place) || historyPlaceLost[place] || timePlaceLost[place];
         }
     }
 
@@ -1117,6 +1149,31 @@ static void repair_history(int *repaired, int *failed, int *startedOver) {
         historyPlaceLost[place] = false;
     }
 
+    for (uint8_t place = RESULT_LOG_CARD_COPIES; place < RESULT_LOG_PLACES; place++) {
+        if (!timePlaceLost[place]) {
+            continue;
+        }
+
+        const bool removed = remove_time_log(place);
+        *startedOver += removed ? 1 : 0;
+        *failed += removed ? 0 : 1;
+        timePlaceLost[place] = false;
+    }
+
+    if (timeLost) {
+        bool removed = true;
+
+        for (uint8_t place = 0; place < RESULT_LOG_CARD_COPIES; place++) {
+            removed = remove_time_log(place) && removed;
+        }
+
+        LOG_ERROR("ER1327", "Time log: no usable copy on the card, started over");
+        *startedOver += removed ? 1 : 0;
+        *failed += removed ? 0 : 1;
+        timeLost = false;
+        clear_history_marks(true);
+    }
+
     if (historyLost) {
         bool removed = true;
 
@@ -1128,8 +1185,7 @@ static void repair_history(int *repaired, int *failed, int *startedOver) {
         *startedOver += removed ? 1 : 0;
         *failed += removed ? 0 : 1;
         historyLost = false;
-        clear_history_marks();
-        return;
+        clear_history_marks(false);
     }
 
     for (size_t n = 0; n < HISTORY_FILE_COUNT; n++) {

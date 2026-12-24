@@ -51,10 +51,11 @@ typedef struct device_record_t {
 /***
  * The device record:
  * Boots, boots without the card, self test boot, passed, failed: 4 bytes each
- * The rebuild marks of the own files kept in copies, by MULTI_COPY_TYPES: 1 byte each, one bit a copy (records.h)
+ * The rebuild marks of the own files kept in copies, by MULTI_COPY_TYPES: 1 byte each, one bit a copy (records.h),
+ *   MOST_MULTI_COPY_TYPES bytes, those past the files zero
  * Checksum 2 bytes
  */
-class DeviceRecord : public LineRecord<22 + MULTI_COPY_COUNT, StoreHeader::bufferLength> {
+class DeviceRecord : public LineRecord<22 + MOST_MULTI_COPY_TYPES, StoreHeader::bufferLength> {
 public:
     device_record_t get() const;
     void set(const device_record_t &record);

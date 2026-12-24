@@ -51,7 +51,7 @@ void AltitudeInput::notifyEnter() {
     }
 
     // A sextant's arc reads to some 120°, as the sight reduction takes it
-    if (degrees > 120) {
+    if (degrees > highest) {
         LOG_ERROR("ER0555", "Altitude %.2f is past a sextant's arc", degrees);
         invalid = true;
         keys.clearPrompt();

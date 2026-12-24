@@ -76,6 +76,7 @@ public:
  * Night mode 1 byte, 1 for night (Screen::setNight)
  * Backlight by day 1 byte, out of 255, 0 for the default (Screen::setBrightness)
  * Backlight at night 1 byte, the same
+ * Index correction 8 bytes, radians: added to every sextant reading, the index error turned over
  *
  * Checksum 2 bytes
  *
@@ -85,7 +86,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<74, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<82, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -245,6 +246,14 @@ public:
     }
     void setNightBrightness(const uint8_t level) {
         updateByte(71, level);
+    }
+
+    // Radians, added to each sextant reading: the reading on the horizon turned over (Settings > Index error)
+    double getIndexCorrection() const {
+        return getDouble(72);
+    }
+    void setIndexCorrection(const double radians) {
+        updateDouble(72, radians);
     }
 
 

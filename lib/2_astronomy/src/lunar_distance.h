@@ -7,6 +7,8 @@
 #define NAVIPUTER_LUNAR_DISTANCE_H
 
 #include <stars_types.h>
+#include <records.h>
+#include <file_formats.h>
 
 /*
  * The device predicts what the sextant reads, rather than clearing the reading as the tables had to: both bodies are
@@ -90,8 +92,67 @@ constexpr double LUNAR_PAIR_HORN_MARGIN = 30 * M_PI / 180;
 /*
  * The bodies of good pairs with the Moon at a Julian date from a position: the stars of the catalogue, the planets and
  * the Sun, the fastest first, as the time is best found from them. At most capacity are given; the number given is
- * returned, 0 if the Moon is not up
+ * returned, 0 if the Moon is not up. kept, if given, is called each time a pair is kept, with the pairs as they stand,
+ * so that they can be shown as they are found
  */
-uint32_t list_lunar_pairs(double julianDate, const position_coords &position, lunar_pair_t *pairs, uint32_t capacity);
+typedef void (*lunar_pairs_kept)(const lunar_pair_t *pairs, uint32_t count, void *context);
+
+uint32_t list_lunar_pairs(double julianDate, const position_coords &position, lunar_pair_t *pairs, uint32_t capacity,
+                          lunar_pairs_kept kept = nullptr, void *context = nullptr);
+
+
+/*
+ * The lunar plan (NaviFication formats/lunar_plan.toml): the bodies the navigator means to take lunar distances to, in
+ * order, with the time and place planned for, always both. One file, disposable: on the card, in the flash only
+ * without it; a new plan replaces the old. Each pair keeps what was found of it then. Opened for each use: begin, the
+ * calls, end; each pair written line first, header second, as the observation plan is
+ */
+static constexpr working_path_t LUNAR_PLAN = { "/sd/navi/lunar-plan.bin", "/sd/navi/test/lunar-plan.bin" };
+
+typedef LunarPlanHeaderLayout LunarPlanHeader;
+typedef LunarPlanRecordLayout LunarPlanRecord;
+
+class LunarPlan {
+public:
+    // A new plan, empty, for the situation, which must be known, replacing the old one; left open
+    bool create(const plan_situation_t &situation);
+
+    // Opens the plan; false if there is none. A header not sound is read again, then the plan deleted
+    bool begin();
+    void end();
+
+    const plan_situation_t &situation() const {
+        return planned;
+    }
+
+    uint32_t count() const;
+
+    // The pair at an index, as planned; false if it is not sound or beyond the plan
+    bool get(uint32_t index, lunar_pair_t *pair);
+
+    // Whether a body is in the plan, the plan open
+    bool holds(uint8_t body);
+
+    // Adds a pair to the end of the plan; false if it could not be written
+    bool add(const lunar_pair_t &pair);
+
+    // Takes a body out, the pairs after moving up; false if a line could not be read or written
+    bool remove(uint8_t body);
+
+    bool clear();
+
+private:
+    own_file_t file;
+    LunarPlanHeader header;
+    LunarPlanRecord record;
+    plan_situation_t planned;
+    bool open = false;
+
+    bool saveHeader();
+    bool openSound(const char *path);
+    void readSituation();
+};
+
+extern LunarPlan lunarPlan;
 
 #endif //NAVIPUTER_LUNAR_DISTANCE_H

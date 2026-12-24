@@ -369,7 +369,8 @@ bool lunar_time(const uint8_t body, const double measured, const double watchJul
 }
 
 // Into the list, the fastest first; the slowest falls off a full list
-static void keep_fastest(const lunar_pair_t &pair, lunar_pair_t *pairs, uint32_t *count, const uint32_t capacity) {
+// Whether it was kept: among the fastest while there is room, else faster than the slowest
+static bool keep_fastest(const lunar_pair_t &pair, lunar_pair_t *pairs, uint32_t *count, const uint32_t capacity) {
     uint32_t at = *count < capacity ? *count : capacity;
 
     while (at > 0 && fabs(pairs[at - 1].rate) < fabs(pair.rate)) {
@@ -380,15 +381,16 @@ static void keep_fastest(const lunar_pair_t &pair, lunar_pair_t *pairs, uint32_t
     }
 
     if (at >= capacity) {
-        return;
+        return false;
     }
 
     pairs[at] = pair;
     *count += *count < capacity ? 1 : 0;
+    return true;
 }
 
-// One body as a pair with the Moon, kept if it is a good one
-static void try_pair(const uint8_t body, const double julianDate, const Vector3D &location, const seen_t &moon,
+// One body as a pair with the Moon, kept if it is a good one; whether it was
+static bool try_pair(const uint8_t body, const double julianDate, const Vector3D &location, const seen_t &moon,
                      const seen_t &sun, const seen_t &moonLater, const seen_t &sunLater, lunar_pair_t *pairs,
                      uint32_t *count, const uint32_t capacity) {
     const bool bodyIsSun = body == SOLAR_SUN;
@@ -401,7 +403,7 @@ static void try_pair(const uint8_t body, const double julianDate, const Vector3D
                                       seen_from(body, julianDate + RATE_STEP / DAY_SECONDS, location, &seenLater));
 
     if (!placed || seen.altitude < LUNAR_PAIR_LOWEST) {
-        return;
+        return false;
     }
 
     pair.body = body;
@@ -411,20 +413,18 @@ static void try_pair(const uint8_t body, const double julianDate, const Vector3D
                       pair.at.hornMargin >= LUNAR_PAIR_HORN_MARGIN;
 
     if (!good) {
-        return;
+        return false;
     }
 
     distance_between(moonLater, sunLater, seenLater, bodyIsSun, pair.at.farLimb ? LUNAR_LIMB_FAR : LUNAR_LIMB_NEAR,
                      &later);
     pair.rate = (later.distance - pair.at.distance) / RATE_STEP;
 
-    if (fabs(pair.rate) >= LUNAR_SLOWEST_RATE) {
-        keep_fastest(pair, pairs, count, capacity);
-    }
+    return fabs(pair.rate) >= LUNAR_SLOWEST_RATE && keep_fastest(pair, pairs, count, capacity);
 }
 
 uint32_t list_lunar_pairs(const double julianDate, const position_coords &position, lunar_pair_t *pairs,
-                          const uint32_t capacity) {
+                          const uint32_t capacity, const lunar_pairs_kept kept, void *context) {
     const unsigned long started = millis();
     const double later = julianDate + RATE_STEP / DAY_SECONDS;
     seen_t moon;
@@ -447,8 +447,12 @@ uint32_t list_lunar_pairs(const double julianDate, const position_coords &positi
     const uint32_t solar = starNames.countSolarBodies();
 
     for (uint32_t n = 0; n < stars && n < STAR_BIT - 1; n++) {
-        try_pair(STAR((uint8_t) n), julianDate, position.location, moon, sun, moonLater, sunLater, pairs, &count,
-                 capacity);
+        const bool better = try_pair(STAR((uint8_t) n), julianDate, position.location, moon, sun, moonLater, sunLater,
+                                     pairs, &count, capacity);
+
+        if (better && kept != nullptr) {
+            kept(pairs, count, context);
+        }
     }
 
     for (uint32_t n = 0; n < solar && n < SOLAR_BODY_COUNT; n++) {
@@ -459,7 +463,12 @@ uint32_t list_lunar_pairs(const double julianDate, const position_coords &positi
             continue;
         }
 
-        try_pair(body, julianDate, position.location, moon, sun, moonLater, sunLater, pairs, &count, capacity);
+        const bool better = try_pair(body, julianDate, position.location, moon, sun, moonLater, sunLater, pairs,
+                                     &count, capacity);
+
+        if (better && kept != nullptr) {
+            kept(pairs, count, context);
+        }
     }
 
     LOG_STATUS("Lunar pairs: %lu good pairs, in %lu ms", (unsigned long) count, millis() - started);

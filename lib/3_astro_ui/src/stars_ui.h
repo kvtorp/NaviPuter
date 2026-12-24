@@ -248,6 +248,9 @@ public:
     // What is asked: the altitude, or another sextant angle, as a lunar distance
     const char *label = "Sextant altitude";
 
+    // Degrees: past a sextant's arc, as the sight reduction takes it; up to 360 for a reading on the horizon
+    double highest = 120;
+
 protected:
     void enter() override;
 
@@ -427,12 +430,10 @@ private:
 };
 
 /*
- * Ortho > Time > Lunar distance: the time from the sextant's distance between the Moon's bright limb and a body, a star,
- * a planet or the Sun's near limb (info/timekeeping.md, "Lunar distances"). Asked: the place, as the plan asks it; the
- * body; the time by the watch; the distance, with the limb to measure to above it, near or far, as the device finds
- * it. Then the time found, the watch's error, and what the time is worth: the seconds in 0.1' of the distance and in
- * 10 nm of the place; . turns to the GHA and declination of both at that time, the altitudes and the distance, for
- * the work by hand, ; back. The clock is never set: the navigator sets it. Esc at any step goes back to the menu
+ * The time found from a lunar distance (info/timekeeping.md, "Lunar distances"): the time, the watch's error, and what
+ * the time is worth: the seconds in 0.1' of the distance and in 10 nm of the place. Enter sets the device's Now to the
+ * time found; the watch itself is the navigator's to set. . turns to the GHA and declination of both at that time, the
+ * altitudes, the semidiameter, the reading and the index correction, for the work by hand, ; back. Esc leaves
  */
 class LunarTimeView : public View {
 public:
@@ -440,8 +441,12 @@ public:
 
     bool notifyCharacter(char c) override;
 
+    void notifyEnter() override;
+
     uint8_t body = SOLAR_INVALID;
     double watch = 0;           // Julian date, UTC, by the watch
+    double reading = 0;         // Radians, the sextant's, as typed
+    double indexCorrection = 0; // Radians, added to it
     lunar_time_t found;
 
 protected:
@@ -449,20 +454,52 @@ protected:
 
 private:
     bool almanacShown = false;
+    bool nowSet = false;
 
     void draw();
     void drawTime();
     void drawAlmanac();
 };
 
+/*
+ * Ortho > Time > Lunar distance: the time from the sextant's distance between the Moon's bright limb and a body, a star,
+ * a planet or the Sun's near limb. The place is the origin, asked as the plan asks it only when there is none; then the
+ * body; the time by the watch, against Now, Enter taking Now; the distance, with the limb to measure to above it, near
+ * or far, as the device finds it, and the distance expected. The index correction of the settings is added to it. Then
+ * the time found (LunarTimeView). Every distance taken is written to the time log, with what came of it. Esc at any
+ * step goes back to the menu
+ */
 class LunarDistanceWizard : public WizardBase {
 public:
-    LunarDistanceWizard() : WizardBase("Lunar distance") { }
+    explicit LunarDistanceWizard(const char *n = "Lunar distance") : WizardBase(n) { }
 
     void resume() override;
 
 protected:
     void enter() override;
+
+    // The body asked for; a subclass gives the next of its plan instead, or leaves after the last
+    virtual void askBody();
+
+    // After the time found or a refusal: the menu; a subclass goes on to the next pair
+    virtual void solvedDone();
+
+    // A subclass's step text, before the pair on each question: where the pair is in its plan
+    char stepText[16] = {};
+
+    TimeInput timeInput{"UTC by the watch"};
+    AltitudeInput distanceInput;
+
+    position_coords position;
+    plan_place_t placeSource = PLAN_PLACE_NONE;
+    char placeName[FILE_STRING_LENGTH + 1] = {};
+    uint8_t body = SOLAR_INVALID;
+
+    // The body chosen or given: the Moon refused, else on to the time
+    void bodyTaken(uint8_t taken);
+
+    // Whether X skipped the time or the distance, for a subclass: on to the next pair
+    virtual void skipped();
 
 private:
     enum {
@@ -478,37 +515,62 @@ private:
 
     ChoiceInput placeInput;
     BodyInput bodyInput;
-    TimeInput timeInput{"UTC by the watch"};
-    AltitudeInput distanceInput;
     LunarTimeView timeView;
 
-    position_coords position;
-    char placeName[FILE_STRING_LENGTH + 1] = {};
-    uint8_t body = SOLAR_INVALID;
     double watch = 0;
-    char timeText[64] = {};
+    timepoint_t watchTime;
+    char timeText[96] = {};
     char distanceText[128] = {};
     char failureText[96] = {};
 
     void askPlace();
     bool placeFrom(uint32_t chosen);
-    void askBody();
     void askTime();
     void askDistance();
     void solve();
+    void logSight(const lunar_time_t &found, double measured);
 };
 
 /*
- * Ortho > Time > Lunar pairs: the bodies worth a lunar distance now, at the origin, the fastest first: the distance
- * from 20 to 110 degrees, both above 10, the contact well clear of the horns. Each with its distance, the Moon's limb
- * to measure to, N near or F far, and the seconds 0.1' of the distance is worth. The arrows scroll a line, - and = a
- * page
+ * Ortho > Time > Lunar execute: the pairs of the lunar plan, in their order, from the plan's place: for each the time by
+ * the watch and the distance, the pair's place in the plan before it; X skips the pair.
+ * After each, the time found, Esc on to the next. After the last, back to the menu
  */
-class LunarPairsView : public View {
+class LunarExecute : public LunarDistanceWizard {
 public:
-    LunarPairsView() : View("Lunar pairs") { }
+    LunarExecute() : LunarDistanceWizard("Lunar execute") { }
+
+protected:
+    void enter() override;
+
+    void askBody() override;
+
+    void solvedDone() override;
+
+    void skipped() override;
+
+private:
+    uint32_t next = 0;
+    uint32_t count = 0;
+};
+
+/*
+ * Ortho > Time > Lunar plan: the bodies worth a lunar distance now, at the origin, the fastest first: the distance
+ * from 20 to 110 degrees, both above 10, the contact well clear of the horns; listed as they are found. Each with its
+ * distance, the Moon's limb to measure to, N near or F far, and the seconds 0.1' of the distance is worth; + marks the
+ * pairs of the lunar plan. The arrows move the mark ▶, - and = a page; Enter puts the pair marked into the plan, or
+ * takes it out. The plan is made at the first pair put in, for now at the origin, a plan of another place replaced
+ */
+class LunarPlanView : public View {
+public:
+    LunarPlanView() : View("Lunar plan") { }
 
     bool notifyCharacter(char c) override;
+
+    void notifyEnter() override;
+
+    // The pairs as they are found, drawn: for list_lunar_pairs
+    void drawFound(const lunar_pair_t *found, uint32_t total);
 
 protected:
     void enter() override;
@@ -517,11 +579,17 @@ protected:
 
 private:
     uint32_t first = 0;
+    uint32_t cursor = 0;
     uint32_t count = 0;
     plan_situation_t situation;
     std::unique_ptr<lunar_pair_t[]> pairs;
+    uint32_t planned = 0;           // Bits by the pairs' places: in the plan
+    char notice[24] = {};           // A line under the heading, as when the plan could not be written
 
+    void readPlanned();
+    bool toggle(const lunar_pair_t &pair, bool inPlan);
     void draw();
+    void drawLines(const lunar_pair_t *list, uint32_t total, bool searching);
 };
 
 /*
@@ -1042,6 +1110,29 @@ protected:
     void done() override;
 };
 
+
+/*
+ * Ortho > Settings > Index error: the sextant's reading with the horizon seen straight, both images one, as typed:
+ * near 0, as 0'02.0, or just under 360, as 359'58.0, which is 2' less than 0. The device works out the index
+ * correction, the reading turned over, and adds it to every sextant reading after: the altitudes and the lunar
+ * distances. Nothing to remember about which way it goes. The setting is shown first, Esc keeps it
+ */
+class IndexErrorWizard : public WizardBase {
+public:
+    IndexErrorWizard() : WizardBase("Index error") { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+private:
+    AltitudeInput readingInput;
+    char currentText[96] = {};
+};
+
+// The index correction as the navigator reads it: what the sextant reads on the horizon, and what is added
+void describe_index_correction(char *text, size_t size, double correction);
 
 // How Plan > Execute shows the plan: 1 the list, 2 the planisphere; kept at once. Other keys nothing, Esc leaves
 class PlanViewChoice : public View {

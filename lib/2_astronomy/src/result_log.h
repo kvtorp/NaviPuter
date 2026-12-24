@@ -6,6 +6,7 @@
 #define NAVIPUTER_RESULT_LOG_H
 #include <stars_types.h>
 #include <records.h>
+#include <file_formats.h>
 #include <fcntl.h>
 
 /*
@@ -360,6 +361,75 @@ private:
     uint32_t count = 0;
 };
 
+
+/*
+ * The time log (NaviFication formats/time_log.toml): every time sight taken, with what was found from it, appended and
+ * never rewritten. Of the history, as the result log is, at its places but the last result's: on the card in as many
+ * copies as the masters, in the flash's history without the card. Written only, for now
+ */
+typedef enum : uint8_t { TIME_METHOD_LUNAR_DISTANCE = 1 } time_method_t;
+
+typedef struct time_entry_t {
+    uint8_t method = TIME_METHOD_LUNAR_DISTANCE;
+    uint8_t body = SOLAR_INVALID;
+    timepoint_t watch;              // The watch's time when the sight was taken, as typed, to the second
+    double measured = 0;            // Radians, the sextant's reading as typed
+    double indexCorrection = 0;     // Radians, added to the reading
+    uint8_t placeSource = 0;        // plan_place_t
+    file_string placeName = {};
+    double latitude = 0;            // Degrees, geodetic
+    double longitude = 0;
+    uint8_t outcome = 0;            // lunar_time_t's
+    timepoint_t found;              // UTC, all zero without a time found
+    bool farLimb = false;
+    double rate = 0;                // Radians a second, signed
+    double positionSeconds = 0;
+} time_entry_t;
+
+static_assert(TIME_LOG_HEADER_SIZE == 17, "the time log's header is the result log's, ArchiveHeader");
+
+class TimeRecord : public TimeLogRecordLayout {
+public:
+    typedef time_entry_t entry_t;
+
+    uint32_t getLineIndex() const {
+        return getLine();
+    }
+    void setLineIndex(const uint32_t index) {
+        placeAt(index);
+    }
+
+    void setEntry(const time_entry_t &entry);
+
+    void getEntry(time_entry_t *entry) const;
+
+    void saveLine() {
+        save(false);
+    }
+};
+
+// The time log at a place of the result log: the card's copies and the flash's history, not the last result's
+inline bool time_log_place(const uint8_t place) {
+    return place < RESULT_LOG_LAST;
+}
+
+/*
+ * A time sight, appended to the time log in the history in use and then in every other copy of it on the card. True if
+ * every copy in use has it
+ */
+bool log_time_sight(const time_entry_t &entry);
+
+/*
+ * The flash's time log, written without the card, added to every copy on the card, and deleted from the flash once
+ * every copy has it. True if there was none, or it is added everywhere
+ */
+bool add_flash_times_to_card();
+
+// Deletes the time log at a place; true if it is not left
+bool remove_time_log(uint8_t place);
+
+// The time log at a place, to read: for the self test
+ArchiveFile<TimeRecord> &time_log_at(uint8_t place);
 
 // The result log at one of its places (result_log_path)
 class ResultLog {

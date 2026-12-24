@@ -167,11 +167,11 @@ void ObservationWizard::process() {
 bool ObservationWizard::wrapProcess() {
     observation = observation_t{};
 
-    // Index correction is zero for now; height of eye is the setting, kept with the observation
+    // The index correction and the height of eye are the settings, kept with the observation
     step0_set_measurements(
         &observation,
         body, get_now(), altitudeInput.altitude, limbInput.limb,
-        0, Persistence.getHeightOfEye());
+        Persistence.getIndexCorrection(), Persistence.getHeightOfEye());
 
     for (int i = 0; i < reduce_sight.length && observation.state != observation_t::ERROR; i++) {
         reduce_sight.bullets[i](&observation);

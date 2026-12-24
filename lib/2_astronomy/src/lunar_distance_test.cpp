@@ -4,6 +4,8 @@
 #include <self_test.h>
 #include <geodesy.h>
 #include <logging.h>
+#include <records.h>
+#include <string.h>
 
 // Arcseconds: the places agree to some 0.01" (the Horizon suite), the outline's contact is found to far less
 static constexpr double LUNAR_TOLERANCE = 0.2;
@@ -121,10 +123,26 @@ static void test_lunar_times(self_test_t *test) {
     }
 }
 
-// The pairs at each reference's date, at its first place: in order, the fastest first, and each a good one
+// What the pairs' callback saw: how often it was called, and whether the count it was given never fell
+typedef struct pairs_seen_t {
+    uint32_t calls = 0;
+    uint32_t last = 0;
+    bool growing = true;
+} pairs_seen_t;
+
+static void pairs_kept(const lunar_pair_t *, const uint32_t count, void *context) {
+    pairs_seen_t *seen = static_cast<pairs_seen_t *>(context);
+    seen->growing = seen->growing && count >= seen->last && count > 0;
+    seen->last = count;
+    seen->calls++;
+}
+
+// The pairs at each reference's date, at its first place: in order, the fastest first, and each a good one; shown as
+// they are found, the last showing what is given
 static void test_lunar_pairs(self_test_t *test) {
     lunar_pair_t pairs[12];
     uint32_t total = 0;
+    bool shown = true;
 
     for (size_t i = 0; i < LUNAR_REFERENCE_COUNT; i++) {
         const lunar_reference_t &reference = LUNAR_REFERENCES[i];
@@ -136,7 +154,9 @@ static void test_lunar_pairs(self_test_t *test) {
         }
 
         const position_coords position = position_at_lat_lon(reference.latitude, reference.longitude);
-        const uint32_t count = list_lunar_pairs(reference_date(reference), position, pairs, 12);
+        pairs_seen_t seen;
+        const uint32_t count = list_lunar_pairs(reference_date(reference), position, pairs, 12, pairs_kept, &seen);
+        shown = shown && seen.growing && seen.last == count && (count == 0 || seen.calls >= count);
         bool good = true;
 
         for (uint32_t n = 0; n < count; n++) {
@@ -158,10 +178,58 @@ static void test_lunar_pairs(self_test_t *test) {
     }
 
     check_true(test, "lunar pairs: some found", total > 0);
+    check_true(test, "lunar pairs: shown as they are found, the last as given", shown);
+}
+
+// The lunar plan in the self test's working files: made, pairs put in and read back after it is closed, one taken out
+static void wrap_test_lunar_plan(self_test_t *test) {
+    plan_situation_t situation;
+    situation.known = true;
+    situation.time = test_timepoint({ 2027, 1, 14, 19, 0, 0 });
+    situation.place = PLAN_PLACE_ORIGIN;
+    strncpy(situation.placeName.buffer, "ORIGIN", FILE_STRING_LENGTH);
+    situation.position = position_at_lat_lon(41.2, 1.8);
+
+    lunar_pair_t first;
+    first.body = STAR(4);
+    first.at.farLimb = true;
+    first.at.distance = 1.25;
+    first.rate = 1.2e-4;
+    lunar_pair_t second = first;
+    second.body = SOLAR_SUN;
+    second.at.farLimb = false;
+    lunar_pair_t read;
+
+    check_true(test, "lunar plan: made for a time and place, two pairs put in",
+               lunarPlan.create(situation) && lunarPlan.add(first) && lunarPlan.add(second));
+    lunarPlan.end();
+
+    const bool opened = lunarPlan.begin();
+    check_true(test, "lunar plan: read back, the pairs and the place as written",
+               opened && lunarPlan.count() == 2 && lunarPlan.get(0, &read) && read.body == STAR(4) &&
+               read.at.farLimb && read.at.distance == 1.25 && read.rate == 1.2e-4 && lunarPlan.holds(SOLAR_SUN) &&
+               lunarPlan.situation().position.latitude == 41.2 && lunarPlan.situation().time.hour == 19);
+    check_true(test, "lunar plan: the first taken out, the second moved up",
+               lunarPlan.remove(STAR(4)) && lunarPlan.count() == 1 && lunarPlan.get(0, &read) &&
+               read.body == SOLAR_SUN && !lunarPlan.holds(STAR(4)));
+    check_true(test, "lunar plan: cleared, none left", lunarPlan.clear() && !lunarPlan.begin());
+}
+
+static void test_lunar_plan(self_test_t *test) {
+    const bool switched = use_self_test_files(true);
+
+    if (!check_true(test, "lunar plan: the self test's working files in use", switched)) {
+        return;
+    }
+
+    wrap_test_lunar_plan(test);
+    lunarPlan.clear();
+    use_self_test_files(false);
 }
 
 void test_lunar_distances(self_test_t *test) {
     test_lunar_references(test);
     test_lunar_times(test);
     test_lunar_pairs(test);
+    test_lunar_plan(test);
 }
