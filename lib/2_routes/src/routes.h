@@ -161,19 +161,21 @@ private:
 class WaypointFile;
 
 /*
- * Merges the routes of from into into, all four files open (info/routes.md), after the waypoints of fromWaypoints were
- * merged into intoWaypoints. As the waypoints: by the route's creator, the higher version wins whole, a tie keeping
- * into's; a merge never deletes. Each point's waypoint number is translated: from's number, the identity of its
- * waypoint in fromWaypoints, that identity in intoWaypoints, its number there. A point whose waypoint is in neither is
- * left out, counted into pointsLost. A route replaced here that was followed goes on heading for the same waypoint, if
- * it still holds it. Counted into added and updated. False if it could not be done whole: no memory, or a write failed
+ * Merges the routes of from into into, all four files open (info/routes.md, the user, 2026-12-24), after the waypoints
+ * of fromWaypoints were merged into intoWaypoints. A route is the same as one here when it goes through the same places
+ * in the same order, whoever made it and whatever it is called: then nothing is done, so that swapping cards never
+ * doubles a route. Any other is added, never over one here: its name given a suffix where one here has it, "Passage-2";
+ * each of its ordinary waypoints found here by its identity, merged in first; each of its route-only waypoints copied
+ * in as a new one, for it alone, as deleting a route deletes those, so they are never shared. A point whose waypoint
+ * is in neither is left out, counted into pointsLost. Counted into added and same. False if it could not be done
+ * whole: no memory, or a write failed
  */
 bool merge_routes(RouteFile &from, RouteFile &into, WaypointFile &fromWaypoints, WaypointFile &intoWaypoints,
-                  uint32_t *added, uint32_t *updated, uint32_t *pointsLost);
+                  uint32_t *added, uint32_t *same, uint32_t *pointsLost);
 
 /*
  * The route-only waypoints of waypoints that no point of routes names, any point, in a list or loose: left behind by a
- * merge that replaced a route, or by a change cut short. Their slots into a new array in *slots, for the caller to
+ * change cut short, or brought by a waypoint merge of before (2026-12-24). Their slots into a new array in *slots, for the caller to
  * free, and their count; both files open. False if there was no memory
  */
 bool unused_route_only(RouteFile &routes, WaypointFile &waypoints, uint32_t **slots, uint32_t *count);

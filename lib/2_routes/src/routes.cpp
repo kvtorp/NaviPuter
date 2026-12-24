@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
+#include <math.h>
+#include <strings.h>
 
 // Routes made in this boot, for the creator's sequence: with the device and the boot, never repeated
 static uint16_t madeThisBoot = 0;
@@ -661,50 +663,121 @@ bool RouteFile::walk(route_walk_t *walk, const bool tidy) {
 }
 
 
-// A waypoint by its number and identity, for the translation of a point's number
+// A waypoint by its number and identity, for the translation of a point's number, with where it is
 typedef struct waypoint_key_t {
     waypoint_identity_t identity;
     uint32_t number;
+    uint32_t slot;
+    bool routeOnly;
+    double latitude;
+    double longitude;
 } waypoint_key_t;
 
-// A route of the file merged into: who it is, where, its version
-typedef struct route_key_t {
-    waypoint_identity_t identity;
-    uint32_t slot;
-    uint32_t version;
-} route_key_t;
+// Degrees: two waypoints closer than this, some 0.1 mm, are in the same place
+static constexpr double SAME_PLACE = 1e-9;
 
-// The waypoints of a file that are not deleted, by number and identity; nullptr if there is no memory
-static waypoint_key_t *waypoint_keys(WaypointFile &file, uint32_t *count) {
+static waypoint_key_t key_of(const waypoint_t &waypoint) {
+    return { waypoint.creator, waypoint.number, waypoint.slot, waypoint.routeOnly, waypoint.position.latitude,
+             waypoint.position.longitude };
+}
+
+/*
+ * The waypoints of a file that are not deleted, by number and identity; nullptr if there is no memory. Room is made for
+ * extra more, the copies a merge adds
+ */
+static waypoint_key_t *waypoint_keys(WaypointFile &file, uint32_t *count, const uint32_t extra = 0) {
     waypoint_t waypoint;
     *count = 0;
-    waypoint_key_t *keys = (waypoint_key_t *) malloc(((size_t) file.slotCount() + 1) * sizeof(waypoint_key_t));
+    waypoint_key_t *keys =
+        (waypoint_key_t *) malloc(((size_t) file.slotCount() + extra + 1) * sizeof(waypoint_key_t));
 
     for (uint32_t slot = 0; keys != nullptr && slot < file.slotCount(); slot++) {
         const bool read = file.get(slot, &waypoint);
 
         if (read && !waypoint.deleted) {
-            keys[*count].identity = waypoint.creator;
-            keys[*count].number = waypoint.number;
-            (*count)++;
+            keys[(*count)++] = key_of(waypoint);
         }
     }
 
     return keys;
 }
 
-// A waypoint's number in from, as the number of the same waypoint in into; false if either has none
-static bool translate(const waypoint_key_t *from, const uint32_t fromCount, const waypoint_key_t *into,
-                      const uint32_t intoCount, const uint32_t number, uint32_t *translated) {
-    int found = -1;
-
-    for (uint32_t n = 0; n < fromCount && found < 0; n++) {
-        found = from[n].number == number ? (int) n : -1;
+static int key_numbered(const waypoint_key_t *keys, const uint32_t count, const uint32_t number) {
+    for (uint32_t n = 0; n < count; n++) {
+        if (keys[n].number == number) {
+            return (int) n;
+        }
     }
 
-    for (uint32_t n = 0; n < intoCount && found >= 0; n++) {
-        if (same_identity(into[n].identity, from[found].identity)) {
-            *translated = into[n].number;
+    return -1;
+}
+
+static int key_of_identity(const waypoint_key_t *keys, const uint32_t count, const waypoint_identity_t &identity) {
+    for (uint32_t n = 0; n < count; n++) {
+        if (same_identity(keys[n].identity, identity)) {
+            return (int) n;
+        }
+    }
+
+    return -1;
+}
+
+static bool same_place(const waypoint_key_t &a, const waypoint_key_t &b) {
+    return fabs(a.latitude - b.latitude) < SAME_PLACE && fabs(a.longitude - b.longitude) < SAME_PLACE;
+}
+
+// A point of the route coming in, as it would be here: where its waypoint is, and how it is had here
+typedef struct incoming_point_t {
+    waypoint_key_t place;           // Its waypoint, as from has it
+    uint32_t number;                // Here: the same waypoint's number, or for a route-only one its copy's, once made
+} incoming_point_t;
+
+// Where the files are in a merge, and what it did
+typedef struct route_merge_t {
+    RouteFile *from;
+    RouteFile *into;
+    WaypointFile *fromWaypoints;
+    WaypointFile *intoWaypoints;
+    waypoint_key_t *fromKeys;
+    uint32_t fromCount;
+    waypoint_key_t *intoKeys;
+    uint32_t intoCount;
+    incoming_point_t *points;
+    uint32_t *numbers;
+    uint32_t added;
+    uint32_t same;
+    uint32_t pointsLost;
+} route_merge_t;
+
+/*
+ * Whether a route here goes through the same places as the points coming in, in the same order: the same route, by
+ * where it goes, whoever made it and whatever it is called
+ */
+static bool goes_the_same_way(route_merge_t &merge, const route_t &held, const uint32_t count) {
+    route_point_t point;
+    uint32_t steps = 0;
+
+    if (held.count != count) {
+        return false;
+    }
+
+    for (uint32_t at = held.first; at != ROUTE_NONE && steps < count; at = point.next, steps++) {
+        const bool read = merge.into->getPoint(at, &point) && point.route == held.slot;
+        const int found = read ? key_numbered(merge.intoKeys, merge.intoCount, point.waypoint) : -1;
+
+        if (found < 0 || !same_place(merge.intoKeys[found], merge.points[steps].place)) {
+            return false;
+        }
+    }
+
+    return steps == count;
+}
+
+static bool same_route_here(route_merge_t &merge, const uint32_t count) {
+    route_t held;
+
+    for (uint32_t slot = 0; merge.into->findRoute(slot, &held); slot = held.slot + 1) {
+        if (goes_the_same_way(merge, held, count)) {
             return true;
         }
     }
@@ -712,113 +785,131 @@ static bool translate(const waypoint_key_t *from, const uint32_t fromCount, cons
     return false;
 }
 
-// Where the files are in a merge, and what it did
-typedef struct route_merge_t {
-    RouteFile *from;
-    RouteFile *into;
-    waypoint_key_t *fromKeys;
-    uint32_t fromCount;
-    waypoint_key_t *intoKeys;
-    uint32_t intoCount;
-    route_key_t *routes;
-    uint32_t routeCount;
-    uint32_t *numbers;
-    uint32_t added;
-    uint32_t updated;
-    uint32_t pointsLost;
-} route_merge_t;
-
-// The point headed for in the route replaced, followed here, as an index among the new points; ROUTE_NONE if none
-static uint32_t heading_kept(route_merge_t &merge, const uint32_t slot, const uint32_t count) {
+static bool route_name_taken(RouteFile &routes, const file_string &name) {
     route_t held;
-    route_point_t heading;
 
-    const bool followed = merge.into->getRoute(slot, &held) && held.active &&
-                          merge.into->getPoint(held.heading, &heading);
-
-    for (uint32_t n = 0; followed && n < count; n++) {
-        if (merge.numbers[n] == heading.waypoint) {
-            return n;
+    for (uint32_t slot = 0; routes.findRoute(slot, &held); slot = held.slot + 1) {
+        if (strncasecmp(held.name.buffer, name.buffer, FILE_STRING_LENGTH) == 0) {
+            return true;
         }
     }
 
-    return ROUTE_NONE;
+    return false;
 }
 
+// A name no route here has: the name itself, or with -2, -3 ... cut short where it must to fit, as the waypoints'
+static file_string unique_route_name(RouteFile &routes, const file_string &name) {
+    file_string candidate = name;
+
+    for (int suffix = 2; suffix < 1000 && route_name_taken(routes, candidate); suffix++) {
+        char ending[8];
+        const int endingLength = snprintf(ending, sizeof(ending), "-%d", suffix);
+        const size_t kept = strnlen(name.buffer, FILE_STRING_LENGTH);
+        const size_t room = FILE_STRING_LENGTH - (size_t) endingLength;
+
+        candidate = {};
+        memcpy(candidate.buffer, name.buffer, kept < room ? kept : room);
+        strcat(candidate.buffer, ending);
+    }
+
+    return candidate;
+}
+
+/*
+ * A route-only waypoint of from copied in as one of this device's own, for the route coming in alone: deleting that
+ * route deletes it, so it is never shared, not even with a route here through the same waypoint
+ */
+static bool copy_route_only(route_merge_t &merge, incoming_point_t &incoming) {
+    waypoint_t waypoint;
+    const bool read = merge.fromWaypoints->get(incoming.place.slot, &waypoint);
+
+    if (!read) {
+        return false;
+    }
+
+    waypoint.provenance = WAYPOINT_MERGED;
+    waypoint.routeOnly = true;
+
+    const bool added = merge.intoWaypoints->add(&waypoint);
+
+    if (!added) {
+        return false;
+    }
+
+    incoming.number = waypoint.number;
+    merge.intoKeys[merge.intoCount++] = key_of(waypoint);
+    return true;
+}
+
+/*
+ * A route of from: its points as far as its list holds, each found here, an ordinary waypoint by its identity, merged in
+ * first; one in neither left out. Going the same way as a route here, it is that route, and nothing is done; else
+ * added, its name made unique, its route-only waypoints copied for it
+ */
 static bool merge_route(route_merge_t &merge, route_t &incoming) {
     route_point_t point;
     uint32_t count = 0;
     uint32_t steps = 0;
 
-    int found = -1;
-
-    for (uint32_t n = 0; n < merge.routeCount && found < 0; n++) {
-        found = same_identity(merge.routes[n].identity, incoming.creator) ? (int) n : -1;
-    }
-
-    if (found >= 0 && merge.routes[found].version >= incoming.version) {
-        return true;
-    }
-
-    // Its points, as far as its list holds, each translated
     for (uint32_t at = incoming.first; at != ROUTE_NONE && steps < incoming.count; at = point.next, steps++) {
         const bool read = merge.from->getPoint(at, &point) && point.route == incoming.slot;
 
         if (!read) {
-            LOG_ERROR("ER1621", "Routes: route R%lu %s of %s broken after %lu points; those taken", 
+            LOG_ERROR("ER1621", "Routes: route R%lu %s of %s broken after %lu points; those taken",
                       (unsigned long) incoming.number, incoming.name.buffer, merge.from->path(),
                       (unsigned long) steps);
             break;
         }
 
-        const bool translated = translate(merge.fromKeys, merge.fromCount, merge.intoKeys, merge.intoCount,
-                                          point.waypoint, &merge.numbers[count]);
+        const int there = key_numbered(merge.fromKeys, merge.fromCount, point.waypoint);
+        const bool routeOnly = there >= 0 && merge.fromKeys[there].routeOnly;
+        const int here = there >= 0 && !routeOnly
+                         ? key_of_identity(merge.intoKeys, merge.intoCount, merge.fromKeys[there].identity) : -1;
 
-        if (!translated) {
+        if (there < 0 || (!routeOnly && here < 0)) {
             LOG_ERROR("ER1622", "Routes: route %s, WP%lu of %s not among the waypoints merged; the point left out",
                       incoming.name.buffer, (unsigned long) point.waypoint, merge.from->path());
             merge.pointsLost++;
             continue;
         }
 
+        merge.points[count].place = merge.fromKeys[there];
+        merge.points[count].number = routeOnly ? 0 : merge.intoKeys[here].number;
         count++;
     }
 
-    // That device's following is not this one's
-    const bool replace = found >= 0;
-    incoming.slot = replace ? merge.routes[found].slot : ROUTE_NONE;
-    incoming.heading = replace ? heading_kept(merge, incoming.slot, count) : ROUTE_NONE;
-    incoming.active = incoming.heading != ROUTE_NONE;
-
-    const bool adopted = merge.into->adoptRoute(&incoming, merge.numbers, count, replace);
-
-    if (!adopted) {
-        return false;
-    }
-
-    if (replace) {
-        merge.routes[found].version = incoming.version;
-        merge.updated++;
+    if (same_route_here(merge, count)) {
+        merge.same++;
         return true;
     }
 
-    merge.routes[merge.routeCount].identity = incoming.creator;
-    merge.routes[merge.routeCount].slot = incoming.slot;
-    merge.routes[merge.routeCount].version = incoming.version;
-    merge.routeCount++;
-    merge.added++;
-    return true;
+    for (uint32_t n = 0; n < count; n++) {
+        const bool copied = !merge.points[n].place.routeOnly || copy_route_only(merge, merge.points[n]);
+
+        if (!copied) {
+            LOG_ERROR("ER1626", "Routes: route %s, its route-only WP%lu could not be copied in",
+                      incoming.name.buffer, (unsigned long) merge.points[n].place.number);
+            return false;
+        }
+
+        merge.numbers[n] = merge.points[n].number;
+    }
+
+    // A new route here: that device's following is not this one's
+    incoming.name = unique_route_name(*merge.into, incoming.name);
+    incoming.slot = ROUTE_NONE;
+    incoming.heading = ROUTE_NONE;
+    incoming.active = false;
+
+    const bool adopted = merge.into->adoptRoute(&incoming, merge.numbers, count, false);
+
+    merge.added += adopted ? 1 : 0;
+    return adopted;
 }
 
+// The routes of from read before any is added, so that one added is never met again
 static bool wrap_merge_routes(route_merge_t &merge) {
     route_t route;
-
-    for (uint32_t slot = 0; merge.into->findRoute(slot, &route); slot = route.slot + 1) {
-        merge.routes[merge.routeCount].identity = route.creator;
-        merge.routes[merge.routeCount].slot = route.slot;
-        merge.routes[merge.routeCount].version = route.version;
-        merge.routeCount++;
-    }
 
     for (uint32_t slot = 0; merge.from->findRoute(slot, &route); slot = route.slot + 1) {
         const bool merged = merge_route(merge, route);
@@ -832,26 +923,29 @@ static bool wrap_merge_routes(route_merge_t &merge) {
 }
 
 bool merge_routes(RouteFile &from, RouteFile &into, WaypointFile &fromWaypoints, WaypointFile &intoWaypoints,
-                  uint32_t *added, uint32_t *updated, uint32_t *pointsLost) {
+                  uint32_t *added, uint32_t *same, uint32_t *pointsLost) {
     route_merge_t merge = {};
     merge.from = &from;
     merge.into = &into;
+    merge.fromWaypoints = &fromWaypoints;
+    merge.intoWaypoints = &intoWaypoints;
     merge.fromKeys = waypoint_keys(fromWaypoints, &merge.fromCount);
-    merge.intoKeys = waypoint_keys(intoWaypoints, &merge.intoCount);
-    // Room for every route of into and every one from may add; a route's points are at most from's slots
-    merge.routes = (route_key_t *) malloc(((size_t) into.slotCount() + from.slotCount() + 1) * sizeof(route_key_t));
+    // Room for a copy of every waypoint of from, as each may be a route's own
+    merge.intoKeys = waypoint_keys(intoWaypoints, &merge.intoCount, fromWaypoints.slotCount());
+    // A route's points are at most from's slots
+    merge.points = (incoming_point_t *) malloc(((size_t) from.slotCount() + 1) * sizeof(incoming_point_t));
     merge.numbers = (uint32_t *) malloc(((size_t) from.slotCount() + 1) * sizeof(uint32_t));
 
-    const bool memory = merge.fromKeys != nullptr && merge.intoKeys != nullptr && merge.routes != nullptr &&
+    const bool memory = merge.fromKeys != nullptr && merge.intoKeys != nullptr && merge.points != nullptr &&
                         merge.numbers != nullptr;
     const bool merged = memory && wrap_merge_routes(merge);
 
     free(merge.fromKeys);
     free(merge.intoKeys);
-    free(merge.routes);
+    free(merge.points);
     free(merge.numbers);
     *added = merge.added;
-    *updated = merge.updated;
+    *same = merge.same;
     *pointsLost = merge.pointsLost;
 
     if (!memory) {
@@ -864,8 +958,9 @@ bool merge_routes(RouteFile &from, RouteFile &into, WaypointFile &fromWaypoints,
         return false;
     }
 
-    LOG_STATUS("Routes: %s merged into %s, %lu added, %lu updated, %lu points left out", from.path(), into.path(),
-               (unsigned long) merge.added, (unsigned long) merge.updated, (unsigned long) merge.pointsLost);
+    LOG_STATUS("Routes: %s merged into %s, %lu added, %lu the same as one here, %lu points left out", from.path(),
+               into.path(), (unsigned long) merge.added, (unsigned long) merge.same,
+               (unsigned long) merge.pointsLost);
     return true;
 }
 

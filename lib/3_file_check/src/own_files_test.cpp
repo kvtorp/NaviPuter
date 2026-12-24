@@ -9,6 +9,7 @@
 #include <self_test.h>
 #include <fcntl.h>
 #include <string.h>
+#include <math.h>
 
 static const Vector3D TEST_INTERCEPTS[] = {
     { .x = 1, .y = 0, .z = 0 },
@@ -671,6 +672,17 @@ static bool find_route(RouteFile &file, const char *name, route_t *route, uint32
     return false;
 }
 
+// The waypoint of a number, not deleted, by a look through the file
+static bool waypoint_numbered(WaypointFile &file, const uint32_t number, waypoint_t *found) {
+    for (uint32_t slot = 0; slot < file.slotCount(); slot++) {
+        if (file.get(slot, found) && !found->deleted && found->number == number) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static bool numbers_are(const uint32_t *numbers, const uint32_t count, const uint32_t *expected,
                         const uint32_t expectedCount) {
     bool same = count == expectedCount;
@@ -683,9 +695,10 @@ static bool numbers_are(const uint32_t *numbers, const uint32_t count, const uin
 }
 
 /*
- * A friend's waypoints and routes on the card, written by another device: two waypoints of theirs and a copy of
- * Home; a passage of theirs (Cape, Light, Home, and a waypoint they no longer have), and their copy of the route
- * Local made here, changed since (Home, Light)
+ * A friend's waypoints and routes on the card, written by another device: two waypoints of theirs, and copies of
+ * Home, Reef and the route-only Mid made here, as a card from a spare device would hold them. Their routes: a passage
+ * of theirs (Cape, Light, Home, and a waypoint they no longer have); their copy of Local, changed in nothing but its
+ * version, through the same places; and a Local of their own, changed since (Home, Mid)
  */
 static bool write_friends_routes(const route_t &local) {
     const write_mark_t mark = current_write_mark();
@@ -696,9 +709,12 @@ static bool write_friends_routes(const route_t &local) {
     WaypointFile waypoints = WaypointFile(waypointsOnly, false);
     RouteFile routes = RouteFile(routesOnly, false);
     waypoint_t home;
+    waypoint_t reef;
+    waypoint_t mid;
 
-    // Home as this device has it, to be copied into theirs
-    const bool homeRead = mainWaypoints.begin() && mainWaypoints.get(0, &home);
+    // Home, Reef and Mid as this device has them, to be copied into theirs
+    const bool ownRead = mainWaypoints.begin() && mainWaypoints.get(0, &home) && mainWaypoints.get(1, &reef) &&
+                         mainWaypoints.get(2, &mid);
     mainWaypoints.end();
 
     unlink(waypointsPath);
@@ -712,9 +728,10 @@ static bool write_friends_routes(const route_t &local) {
     cape.creator = { OTHER_DEVICE, 3, 2 };
     cape.version = 1;
 
-    // Theirs numbered 1, 2 and Home 3
-    const bool waypointsWritten = homeRead && waypoints.begin() && waypoints.adopt(&light, false) &&
-                                  waypoints.adopt(&cape, false) && waypoints.adopt(&home, false);
+    // Theirs numbered Light 1, Cape 2, Home 3, Reef 4, Mid 5
+    const bool waypointsWritten = ownRead && waypoints.begin() && waypoints.adopt(&light, false) &&
+                                  waypoints.adopt(&cape, false) && waypoints.adopt(&home, false) &&
+                                  waypoints.adopt(&reef, false) && waypoints.adopt(&mid, false);
     waypoints.end();
 
     route_t passage;
@@ -729,10 +746,15 @@ static bool write_friends_routes(const route_t &local) {
     theirLocal.changed = { OTHER_DEVICE, 3 };
     theirLocal.heading = ROUTE_NONE;
     theirLocal.active = false;
-    const uint32_t localPoints[] = { 3, 1 };
+    const uint32_t samePoints[] = { 3, 5, 4 };
+
+    route_t changedLocal = theirLocal;
+    changedLocal.creator = { OTHER_DEVICE, 3, 7 };
+    const uint32_t changedPoints[] = { 3, 5 };
 
     const bool routesWritten = routes.begin() && routes.adoptRoute(&passage, passagePoints, 4, false) &&
-                               routes.adoptRoute(&theirLocal, localPoints, 2, false);
+                               routes.adoptRoute(&theirLocal, samePoints, 3, false) &&
+                               routes.adoptRoute(&changedLocal, changedPoints, 2, false);
     routes.end();
     set_write_mark(mark);
 
@@ -781,8 +803,8 @@ static void test_route_lists(self_test_t *test) {
 
     const bool walked = routes.begin() && routes.walk(&walk, false);
     routes.end();
-    check_true(test, "route lists: walked, two routes, five points, none broken or loose",
-               walked && walk.routes == 2 && walk.points == 5 && walk.broken == 0 && walk.loose == 0 &&
+    check_true(test, "route lists: walked, three routes, eight points, none broken or loose",
+               walked && walk.routes == 3 && walk.points == 8 && walk.broken == 0 && walk.loose == 0 &&
                !walk.freeMiscounted);
     check_near(test, "route lists: the file check finds nothing", check_own_copies(), 0, 0, " files");
 
@@ -813,7 +835,7 @@ static void test_route_lists(self_test_t *test) {
     const bool walkedAgain = routes.begin() && routes.walk(&walk, false);
     routes.end();
     check_true(test, "route lists: the file repair frees them, the free slots counted right",
-               repaired == 1 && failed == 0 && walkedAgain && walk.routes == 1 && walk.points == 2 &&
+               repaired == 1 && failed == 0 && walkedAgain && walk.routes == 2 && walk.points == 5 &&
                walk.loose == 0 && !walk.freeMiscounted);
 
     // Local's second point linked back to nothing: the list broken, reported, its points left for the navigator
@@ -836,7 +858,7 @@ static void test_route_lists(self_test_t *test) {
     const bool removed = routes.removeRoute(local.slot) && routes.walk(&walk, false);
     routes.end();
     check_true(test, "route lists: the broken route deleted, nothing loose",
-               removed && walk.routes == 0 && walk.loose == 0 && !walk.freeMiscounted);
+               removed && walk.routes == 1 && walk.loose == 0 && !walk.freeMiscounted);
 }
 
 static void test_routes_merged(self_test_t *test) {
@@ -885,30 +907,41 @@ static void test_routes_merged(self_test_t *test) {
                copies_same(waypointsPath) && copies_same(routesPath) &&
                reconcile_high_loss_file(*routesInfo, routesPath) == OWN_SAME);
 
-    // Light and Cape added here as WP4 and WP5; Home theirs as WP3, here WP1
+    // Light and Cape added here as WP4 and WP5; Home theirs as WP3, here WP1. Mid, route-only, not merged as a waypoint
     const uint32_t passageHere[] = { 5, 4, 1 };
     const bool passageFound = routes.begin() && find_route(routes, "Passage", &found, numbers, &count);
     check_true(test, "routes merged: the friend's added, each point's waypoint by its number here, the one missing "
                "left out", passageFound && numbers_are(numbers, count, passageHere, 3) && found.version == 4 &&
                found.creator.device == OTHER_DEVICE && !found.active);
 
-    const uint32_t localHere[] = { 1, 4 };
+    const uint32_t localHere[] = { 1, 3, 2 };
     const bool localFound = find_route(routes, "Local", &found, numbers, &count) &&
                             routes.getPoint(found.heading, &heading);
-    check_true(test, "routes merged: one made here, changed there since, taken whole, its number kept",
-               localFound && numbers_are(numbers, count, localHere, 2) && found.version == local.version + 1 &&
-               found.number == local.number && found.slot == local.slot);
-    check_true(test, "routes merged: the one followed here goes on heading for the same waypoint",
-               localFound && found.active && heading.waypoint == home.number);
+    check_true(test, "routes merged: their copy going the same way as Local is Local: nothing changed, still followed",
+               localFound && numbers_are(numbers, count, localHere, 3) && found.version == local.version &&
+               found.slot == local.slot && found.active && heading.waypoint == home.number);
+
+    // Their own Local, changed: beside ours as Local-2, through Home and a copy of Mid of its own, WP6
+    const uint32_t changedHere[] = { 1, 6 };
+    const bool changedFound = find_route(routes, "Local-2", &found, numbers, &count);
     routes.end();
+    check_true(test, "routes merged: a route going another way added beside, renamed Local-2, not followed",
+               changedFound && numbers_are(numbers, count, changedHere, 2) && !found.active);
 
-    waypoint_t gone;
-    const bool midRead = mainWaypoints.begin() && mainWaypoints.get(mid.slot, &gone);
+    waypoint_t midNow;
+    waypoint_t copy;
+    const bool waypointsRead = mainWaypoints.begin() && mainWaypoints.get(mid.slot, &midNow) &&
+                               waypoint_numbered(mainWaypoints, 6, &copy);
     mainWaypoints.end();
-    check_true(test, "routes merged: the route-only waypoint only the replaced route held, deleted, on both media",
-               midRead && gone.deleted && copies_same(waypointsPath));
+    check_true(test, "routes merged: the route-only Mid kept for Local, and copied for Local-2, a waypoint of its own",
+               waypointsRead && !midNow.deleted && copy.routeOnly && !same_identity(copy.creator, mid.creator) &&
+               fabs(copy.position.latitude - mid.position.latitude) < 1e-12 && copies_same(waypointsPath));
 
-    // The same card again: nothing new
+    // The same card again: nothing new, not a route nor a waypoint
+    uint32_t waypointsBefore = 0;
+    const bool countedBefore = mainWaypoints.begin();
+    waypointsBefore = countedBefore ? mainWaypoints.slotCount() : 0;
+    mainWaypoints.end();
     const bool cardAgain = write_friends_routes(local);
     const bool mergedAgain = cardAgain && reconcile_high_loss_file(*waypointsInfo, waypointsPath) == OWN_MERGED;
     uint32_t routeCount = 0;
@@ -919,10 +952,13 @@ static void test_routes_merged(self_test_t *test) {
     }
 
     const bool sameAgain = find_route(routes, "Local", &found, numbers, &count) &&
-                           numbers_are(numbers, count, localHere, 2);
+                           numbers_are(numbers, count, localHere, 3);
     routes.end();
-    check_true(test, "routes merged: the same card again adds and changes nothing",
-               mergedAgain && routeCount == 2 && sameAgain);
+    const bool countedAfter = mainWaypoints.begin();
+    const uint32_t waypointsAfter = countedAfter ? mainWaypoints.slotCount() : 0;
+    mainWaypoints.end();
+    check_true(test, "routes merged: the same card again adds nothing, the routes not doubled",
+               mergedAgain && routeCount == 3 && sameAgain && waypointsAfter == waypointsBefore);
 
     test_route_lists(test);
 

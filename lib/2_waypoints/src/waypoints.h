@@ -95,7 +95,8 @@ private:
  * Merges the waypoints of from into into, both open (info/waypoints.md). A merge only adds and updates, never deletes:
  * a waypoint deleted in from changes nothing, and one deleted in into comes back from from. Otherwise the same waypoint,
  * by its creator, takes the higher version, a tie keeping into's. A waypoint new to into is added with the next
- * number, and a name already used there for another gets a suffix, "Home-2". Counted into added and updated. False if
+ * number, and a name already used there for another gets a suffix, "Home-2". A route-only waypoint is left to its
+ * route's merge, which copies it for the route alone (merge_routes). Counted into added and updated. False if
  * it could not be done whole: there was no memory for the table of into's waypoints, or a write failed
  */
 bool merge_waypoints(WaypointFile &from, WaypointFile &into, uint32_t *added, uint32_t *updated);

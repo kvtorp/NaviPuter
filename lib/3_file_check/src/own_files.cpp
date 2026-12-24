@@ -360,9 +360,12 @@ static bool merge_route_copies(const char *cardPath, const char *flashPath, uint
     WaypointFile flashWaypoints = WaypointFile(flashWaypointsOnly, false);
 
     const bool opened = card.begin() && flash.begin() && cardWaypoints.begin() && flashWaypoints.begin();
-    const bool merged = opened && merge_routes(card, flash, cardWaypoints, flashWaypoints, added, updated, pointsLost);
+    // A route is never updated by a merge: the same as one here, or added beside it (merge_routes)
+    uint32_t same = 0;
+    *updated = 0;
+    const bool merged = opened && merge_routes(card, flash, cardWaypoints, flashWaypoints, added, &same, pointsLost);
 
-    // The route-only waypoints a route replaced held, and the new one does not: deleted in the flash's
+    // Route-only waypoints no route names, as a merge of before left them: deleted in the flash's
     uint32_t *unused = nullptr;
     uint32_t unusedCount = 0;
     const bool looked = merged && unused_route_only(flash, flashWaypoints, &unused, &unusedCount);

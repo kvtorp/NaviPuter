@@ -443,8 +443,9 @@ static bool wrap_merge(WaypointFile &from, WaypointFile &into, merge_entry_t *ta
         const bool read = from.get(slot, &incoming);
 
         // A deleted one there deletes nothing here; one that cannot be read is left out, logged where it was read. The
-        // places there are that device's, not this one's
-        if (!read || incoming.deleted || is_place_number(incoming.number)) {
+        // places there are that device's, not this one's. A route-only one comes with its route, copied for it alone
+        // (merge_routes), never shared with a route here
+        if (!read || incoming.deleted || is_place_number(incoming.number) || incoming.routeOnly) {
             continue;
         }
 
