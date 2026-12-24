@@ -5,6 +5,9 @@
 #include <result_log.h>
 #include <waypoints.h>
 #include <routes.h>
+#include <waypoint_library.h>
+#include <observation_plan.h>
+#include <lunar_distance.h>
 #include <geodesy.h>
 #include <self_test.h>
 #include <fcntl.h>
@@ -1004,14 +1007,26 @@ static void test_flash_only(self_test_t *test) {
                0, 0, " copies");
 }
 
-// The self test's own files, on both media, left by earlier runs: the file check counts every bad copy
+// The self test's own files, on both media, left by earlier runs, as one cut short by a crash: the file check counts
+// every bad copy
 static bool clear_test_own_files() {
     const bool observations = observationList.clear();
     const bool intercepts = interceptList.clear();
     const bool fixes = fixList.clear();
     const bool results = remove_result_logs();
+    const bool times = remove_time_logs();
 
-    return observations && intercepts && fixes && results;
+    mainWaypoints.end();
+    unlink_own_file(working_path(MAIN_ROUTES));
+    unlink_own_file(working_path(MAIN_WAYPOINTS));
+    unlink_own_file(working_path(WAYPOINT_INDEX));
+    unlink_own_file(working_path(LUNAR_PLAN));
+    unlink_own_file(working_path(OBSERVATION_PLAN));
+
+    const bool gone = !own_file_exists(working_path(MAIN_ROUTES)) && !own_file_exists(working_path(MAIN_WAYPOINTS)) &&
+                      !own_file_exists(working_path(LUNAR_PLAN));
+
+    return observations && intercepts && fixes && results && times && gone;
 }
 
 void test_own_files(self_test_t *test) {

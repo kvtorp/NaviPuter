@@ -94,6 +94,9 @@ geodesic_t geodesic_inverse(const position_coords &from, const position_coords &
  * The positions that cut the geodesic from one position to another into parts of equal length: parts + 1 of them,
  * from and to included, into points
  */
+// The point a fraction of the way along the geodesic from one position to another, by distance: 0 from, 1 to
+position_coords geodesic_point(const position_coords &from, const position_coords &to, double fraction);
+
 void geodesic_division(const position_coords &from, const position_coords &to, uint32_t parts,
                        position_coords *points);
 

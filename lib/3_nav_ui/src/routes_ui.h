@@ -67,6 +67,36 @@ private:
 };
 
 /*
+ * A leg split along its great circle (the user, 2026-12-24): the great circle's distance and how much longer the rhumb
+ * line is, then the longest part wanted, nm, 100 on a bare Enter. The leg is cut into equal parts no longer than that,
+ * the points between put in as waypoints for the route alone, each part a rhumb line to steer. No shorter than the
+ * route's screens can show all of
+ */
+class SplitLegWizard : public ScalarWizard {
+public:
+    SplitLegWizard() : ScalarWizard("Split") { }
+
+    // Set before opening: the point the leg is from, the leg's two distances, nm, and the most parts it may take
+    uint32_t from = ROUTE_NONE;
+    double greatCircle = 0;
+    double rhumb = 0;
+    uint32_t mostParts = 1;
+
+protected:
+    void printQuestion() override;
+
+    bool current(double *value) const override;
+
+    const char *currentLabel() const override { return "Default"; }
+
+    double lowest() const override;
+
+    void formatValue(char *text, size_t size, double value) const override;
+
+    void done() override;
+};
+
+/*
  * A route's screen: its name and total, then its legs, each from a point to the next with the rhumb course and
  * distance; the arrows move the mark, - and = a page. Enter on the route: what can be done to it (points at the start
  * and the end, the points' positions, removing the first point, deleting the route); on a leg: what can be done to
@@ -115,6 +145,7 @@ private:
     char questionText[MESSAGE_LENGTH] = {};
     LegView legView;
     PointPositions positions;
+    SplitLegWizard splitWizard;
 
     uint32_t legCount() const;
     bool load();

@@ -257,6 +257,18 @@ geodesic_t geodesic_inverse(const position_coords &from, const position_coords &
     return result;
 }
 
+position_coords geodesic_point(const position_coords &from, const position_coords &to, const double fraction) {
+    geod_geodesicline line = {};
+    geod_inverseline(&line, &wgs84_geodesic(), from.latitude, from.longitude, to.latitude, to.longitude,
+                     GEOD_LATITUDE | GEOD_LONGITUDE | GEOD_DISTANCE_IN);
+
+    double latitude = 0;
+    double longitude = 0;
+    geod_genposition(&line, GEOD_NOFLAGS, line.s13 * fraction, &latitude, &longitude, nullptr, nullptr, nullptr,
+                     nullptr, nullptr, nullptr);
+    return position_at_lat_lon(latitude, longitude);
+}
+
 void geodesic_division(const position_coords &from, const position_coords &to, const uint32_t parts,
                        position_coords *points) {
     geod_geodesicline line = {};

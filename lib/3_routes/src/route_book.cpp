@@ -149,40 +149,51 @@ bool RouteBook::addPlace(const uint32_t routeSlot, const uint32_t after, const b
                        places.description(origin));
 }
 
-bool RouteBook::splitLeg(const uint32_t from, uint32_t *parts) {
-    route_point_t start;
+// The two ends of the leg from the point in slot from; false if there is no next point, or a waypoint is missing
+static bool leg_ends(RouteBook &book, WaypointLibrary &library, const uint32_t from, route_point_t *start,
+                     waypoint_t *startWaypoint, waypoint_t *endWaypoint) {
     route_point_t end;
+
+    return book.point(from, start) && start->next != ROUTE_NONE && book.point(start->next, &end) &&
+           library.findNumber(start->waypoint, startWaypoint) && library.findNumber(end.waypoint, endWaypoint);
+}
+
+bool RouteBook::legWays(const uint32_t from, leg_ways_t *ways) {
+    route_point_t start;
+    waypoint_t startWaypoint;
+    waypoint_t endWaypoint;
+
+    if (!leg_ends(*this, library, from, &start, &startWaypoint, &endWaypoint)) {
+        return false;
+    }
+
+    ways->greatCircle = geodesic_inverse(startWaypoint.position, endWaypoint.position);
+    loxodrome_course_distance(startWaypoint.position, endWaypoint.position, &ways->rhumbCourse, &ways->rhumbDistance);
+    return true;
+}
+
+bool RouteBook::splitLeg(const uint32_t from, const double longest, uint32_t *parts) {
+    route_point_t start;
     waypoint_t startWaypoint;
     waypoint_t endWaypoint;
     *parts = 0;
 
-    const bool read = point(from, &start) && start.next != ROUTE_NONE && point(start.next, &end) &&
-                      library.findNumber(start.waypoint, &startWaypoint) &&
-                      library.findNumber(end.waypoint, &endWaypoint);
-
-    if (!read) {
+    if (!leg_ends(*this, library, from, &start, &startWaypoint, &endWaypoint) || !(longest > 0)) {
         return false;
     }
 
     const geodesic_t geodesic = geodesic_inverse(startWaypoint.position, endWaypoint.position);
-    uint32_t legs = (uint32_t) ceil(geodesic.distance / GREAT_CIRCLE_PART_NM);
-    legs = legs < 1 ? 1 : legs > GREAT_CIRCLE_MOST_PARTS ? GREAT_CIRCLE_MOST_PARTS : legs;
+    const double wanted = ceil(geodesic.distance / longest);
+    const uint32_t legs = wanted < 1 ? 1 : wanted > GREAT_CIRCLE_MOST_PARTS ? GREAT_CIRCLE_MOST_PARTS : (uint32_t) wanted;
     *parts = legs;
 
-    if (legs == 1) {
-        return true;
-    }
-
-    // Kept off the stack, some 1.5 KB: the screens run one at a time
-    static position_coords points[GREAT_CIRCLE_MOST_PARTS + 1] = {};
-    geodesic_division(startWaypoint.position, endWaypoint.position, legs, points);
-
-    // Each after the one before: in order along the leg
+    // Each after the one before, in order along the leg, each by its share of the distance: no table of them all
     uint32_t after = from;
     route_point_t added;
 
     for (uint32_t n = 1; n < legs; n++) {
-        const bool inserted = addPosition(start.route, after, points[n], WAYPOINT_CALCULATED, &added);
+        const position_coords at = geodesic_point(startWaypoint.position, endWaypoint.position, (double) n / legs);
+        const bool inserted = addPosition(start.route, after, at, WAYPOINT_CALCULATED, &added);
 
         if (!inserted) {
             return false;

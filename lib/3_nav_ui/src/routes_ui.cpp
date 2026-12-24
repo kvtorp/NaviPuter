@@ -5,7 +5,9 @@
 #include <places.h>
 #include <geodesy.h>
 #include <angles.h>
+#include <logging.h>
 #include <string.h>
+#include <math.h>
 
 // The waypoint to add, found as in Positions > Waypoints > Find, Enter taking the first
 static FindWaypoint routeWaypointFinder("Waypoint", FIND_CHOOSE);
@@ -452,27 +454,80 @@ void RouteView::addPlace(const bool origin, const uint32_t after) {
                                     : "NOT added");
 }
 
+// The leg's two ways for the wizard, and the most parts the route's screens leave room for
 void RouteView::split(const uint32_t from) {
-    char text[MESSAGE_LENGTH];
-    uint32_t parts = 0;
+    leg_ways_t ways;
     state = ROWS;
 
-    const bool done = routeBook.splitLeg(shown->points[from].slot, &parts);
+    const bool known = routeBook.legWays(shown->points[from].slot, &ways);
 
-    if (!done) {
-        screen.message.show(this, parts > 1 ? "Split part way:\nsee the legs" : "NOT split");
+    if (!known) {
+        screen.message.show(this, "A waypoint of the\nleg is not there:\nNOT split");
+        return;
+    }
+
+    const uint32_t room = ROUTE_SHOWN_POINTS > shown->count ? ROUTE_SHOWN_POINTS - shown->count : 0;
+    splitWizard.from = shown->points[from].slot;
+    splitWizard.greatCircle = ways.greatCircle.distance;
+    splitWizard.rhumb = ways.rhumbDistance;
+    splitWizard.mostParts = room + 1 < GREAT_CIRCLE_MOST_PARTS ? room + 1 : GREAT_CIRCLE_MOST_PARTS;
+    splitWizard.open(this);
+}
+
+
+// ************** Splitting a leg
+
+void SplitLegWizard::printQuestion() {
+    const double longer = rhumb - greatCircle;
+
+    screen.printf("Great circle %.0f nm\n", greatCircle);
+
+    if (longer < 0.5) {
+        screen.printf("Rhumb %.0f, no longer\n", rhumb);
+    } else {
+        screen.printf("Rhumb %.0f, %.0f more\n", rhumb, longer);
+    }
+
+    screen.println("Longest part, nm");
+}
+
+bool SplitLegWizard::current(double *value) const {
+    *value = GREAT_CIRCLE_DEFAULT_PART_NM;
+    return true;
+}
+
+// Parts no shorter than the route's screens can show all of, nor than a sensible leg
+double SplitLegWizard::lowest() const {
+    const double fewest = ceil(greatCircle / (mostParts > 0 ? mostParts : 1));
+    return fewest > GREAT_CIRCLE_SHORTEST_PART_NM ? fewest : GREAT_CIRCLE_SHORTEST_PART_NM;
+}
+
+void SplitLegWizard::formatValue(char *text, const size_t size, const double value) const {
+    snprintf(text, size, "%.0f nm", value);
+}
+
+void SplitLegWizard::done() {
+    char text[MESSAGE_LENGTH];
+    uint32_t parts = 0;
+
+    const bool split = routeBook.splitLeg(from, input, &parts);
+
+    if (!split) {
+        screen.message.show(parent, parts > 1 ? "Split part way:\nsee the legs" : "NOT split");
         return;
     }
 
     if (parts == 1) {
-        snprintf(text, sizeof(text), "Under %.0f nm:\nkept as one leg", GREAT_CIRCLE_PART_NM);
-        screen.message.show(this, text);
+        snprintf(text, sizeof(text), "Not over %.0f nm:\nkept as one leg", input);
+        screen.message.show(parent, text);
         return;
     }
 
-    snprintf(text, sizeof(text), "Split along the\ngreat circle into\n%lu rhumb legs,\n%lu points added",
-             (unsigned long) parts, (unsigned long) parts - 1);
-    screen.message.show(this, text);
+    LOG_STATUS("Leg split along the great circle into %lu parts of %.1f nm", (unsigned long) parts,
+               greatCircle / parts);
+    snprintf(text, sizeof(text), "Split along the\ngreat circle into\n%lu legs of %.0f nm,\n%lu points added",
+             (unsigned long) parts, greatCircle / parts, (unsigned long) parts - 1);
+    screen.message.show(parent, text);
 }
 
 void RouteView::follow(const uint32_t from) {

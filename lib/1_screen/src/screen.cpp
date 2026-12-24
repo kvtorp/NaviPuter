@@ -1500,7 +1500,7 @@ void ScalarWizard::draw() {
 
     if (current(&now)) {
         formatValue(text, sizeof(text), now);
-        screen.printf("Now %s\n", text);
+        screen.printf("%s %s\n", currentLabel(), text);
     }
 
     if (problem[0] != 0) {

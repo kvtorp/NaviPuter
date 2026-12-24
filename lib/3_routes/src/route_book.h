@@ -8,11 +8,21 @@
 #define NAVIPUTER_ROUTE_BOOK_H
 #include <routes.h>
 #include <navigation.h>
+#include <geodesy.h>
 
-// A leg split along its great circle: parts of at most this length, as Loxo Calcs > Great circle cuts one
-constexpr double GREAT_CIRCLE_PART_NM = 300;
-// Half the earth's circumference in such parts
-constexpr uint32_t GREAT_CIRCLE_MOST_PARTS = 37;
+// A leg split along its great circle: parts of at most the length the navigator asks, this on a bare Enter (the user,
+// 2026-12-24: "about 100 nm segments, but adaptable so that all segments are the same length")
+constexpr double GREAT_CIRCLE_DEFAULT_PART_NM = 100;
+// The shortest part asked for, and the most parts: half the earth's circumference in parts of 50 nm
+constexpr double GREAT_CIRCLE_SHORTEST_PART_NM = 10;
+constexpr uint32_t GREAT_CIRCLE_MOST_PARTS = 216;
+
+// A leg's two ways: the great circle, the geodesic, with its courses, and the rhumb line's course and distance
+typedef struct leg_ways_t {
+    geodesic_t greatCircle;
+    double rhumbCourse = 0;         // Degrees true
+    double rhumbDistance = 0;       // nm
+} leg_ways_t;
 
 // Following a route: what became of the origin and destination
 typedef struct route_leg_t {
@@ -69,12 +79,16 @@ public:
      */
     bool addPlace(uint32_t routeSlot, uint32_t after, bool origin, route_point_t *point);
 
+    // The leg from the point in slot from to the next, both ways; false if there is no next, or a waypoint is missing
+    bool legWays(uint32_t from, leg_ways_t *ways);
+
     /*
      * The leg from the point in slot from to the next split along its great circle into parts of equal length, at
-     * most 300 nm: the points between put in as waypoints for the route alone, calculated, each part then a rhumb
-     * line to steer. parts: how many the leg is now, 1 if it was short enough already
+     * most longest nm, and at most GREAT_CIRCLE_MOST_PARTS of them: the points between put in as waypoints for the
+     * route alone, calculated, each part then a rhumb line to steer. parts: how many the leg is now, 1 if it was short
+     * enough already
      */
-    bool splitLeg(uint32_t from, uint32_t *parts);
+    bool splitLeg(uint32_t from, double longest, uint32_t *parts);
 
     // The route followed no longer followed; true if none is
     bool stopFollowing();

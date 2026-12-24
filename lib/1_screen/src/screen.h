@@ -782,6 +782,9 @@ protected:
     // The value now, shown and taken by Enter on an empty prompt; false where there is none
     virtual bool current(double *value) const;
 
+    // What the value shown is called: Now, or Default where it is not a setting's
+    virtual const char *currentLabel() const { return "Now"; }
+
     // The circle the value goes around, such as 360 for a course; 0 for a value with ends
     virtual double circle() const { return 0; }
 

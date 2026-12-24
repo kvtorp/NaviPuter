@@ -1,4 +1,6 @@
 #include "route_book_test.h"
+#include <memory>
+#include <new>
 #include "route_book.h"
 #include <waypoint_library.h>
 #include <places.h>
@@ -63,7 +65,7 @@ static bool holds(RouteBook &book, const uint32_t routeSlot, const uint32_t *exp
     return same;
 }
 
-// An ocean leg split along its great circle: Gibraltar to New York, some 3100 nm, in parts of at most 300. A function
+// An ocean leg split along its great circle: Gibraltar to New York, some 3100 nm, in parts of at most 100. A function
 // of its own, so that its waypoints are off the stack of the rest
 static void test_split(self_test_t *test, WaypointLibrary &library, RouteBook &book) {
     waypoint_t gibraltar = make_waypoint("Gibraltar", 36.1400, -5.3500);
@@ -76,9 +78,15 @@ static void test_split(self_test_t *test, WaypointLibrary &library, RouteBook &b
                            book.addWaypoint(ocean.slot, ROUTE_NONE, gibraltar.number, &start) &&
                            book.addWaypoint(ocean.slot, start.slot, newYork.number, &end);
     const geodesic_t whole = geodesic_inverse(gibraltar.position, newYork.position);
-    const uint32_t expectedParts = (uint32_t) ceil(whole.distance / GREAT_CIRCLE_PART_NM);
+    leg_ways_t ways;
+    const bool waysKnown = oceanMade && book.legWays(start.slot, &ways);
+    check_true(test, "routes: an ocean leg's great circle, the geodesic, shorter than its rhumb line by some 2%",
+               waysKnown && fabs(ways.greatCircle.distance - whole.distance) < 1e-9 &&
+               ways.rhumbDistance > ways.greatCircle.distance * 1.01 &&
+               ways.rhumbDistance < ways.greatCircle.distance * 1.05);
+    const uint32_t expectedParts = (uint32_t) ceil(whole.distance / GREAT_CIRCLE_DEFAULT_PART_NM);
     uint32_t parts = 0;
-    const bool split = oceanMade && book.splitLeg(start.slot, &parts);
+    const bool split = oceanMade && book.splitLeg(start.slot, GREAT_CIRCLE_DEFAULT_PART_NM, &parts);
     const bool reread = book.route(ocean.slot, &ocean) && book.point(start.slot, &start);
     check_true(test, "routes: a great circle leg split, a point for each part's end between",
                split && reread && parts == expectedParts && parts > 1 && ocean.count == parts + 1);
@@ -230,10 +238,11 @@ static void wrap_test_routes(self_test_t *test, WaypointLibrary &library, Places
     route_point_t palmaAgain;
     uint32_t parts = 0;
     const bool shortMade = book.addWaypoint(third.slot, reused.slot, palma.number, &palmaAgain);
-    const bool shortSplit = shortMade && book.splitLeg(reused.slot, &parts);
-    check_true(test, "routes: a leg under 300 nm left as one",
+    const bool shortSplit = shortMade && book.splitLeg(reused.slot, GREAT_CIRCLE_DEFAULT_PART_NM, &parts);
+    check_true(test, "routes: a leg under 100 nm left as one",
                shortSplit && parts == 1 && book.route(third.slot, &third) && third.count == 2);
-    check_true(test, "routes: no leg after the last point", !book.splitLeg(palmaAgain.slot, &parts));
+    check_true(test, "routes: no leg after the last point",
+               !book.splitLeg(palmaAgain.slot, GREAT_CIRCLE_DEFAULT_PART_NM, &parts));
 }
 
 void test_routes(self_test_t *test) {
@@ -248,14 +257,27 @@ void test_routes(self_test_t *test) {
     unlink_own_file(working_path(MAIN_WAYPOINTS));
     unlink_own_file(working_path(WAYPOINT_INDEX));
 
-    WaypointLibrary library;
-    library.initialise();
-    Places testPlaces = Places(library);
-    RouteBook book = RouteBook(library, testPlaces);
+    // From the heap, some 4 KB: on the stack, they left too little under them for the split's waypoints and index
+    std::unique_ptr<WaypointLibrary> library(new (std::nothrow) WaypointLibrary());
 
-    check_true(test, "routes: none at first", book.routeCount() == 0);
-    wrap_test_routes(test, library, testPlaces, book);
-    test_split(test, library, book);
+    if (!check_true(test, "routes: memory for the test's waypoint library", library != nullptr)) {
+        use_self_test_files(false);
+        return;
+    }
+
+    library->initialise();
+    std::unique_ptr<Places> testPlaces(new (std::nothrow) Places(*library));
+    std::unique_ptr<RouteBook> book(testPlaces != nullptr ? new (std::nothrow) RouteBook(*library, *testPlaces)
+                                                          : nullptr);
+
+    if (!check_true(test, "routes: memory for the test's places and route book", book != nullptr)) {
+        use_self_test_files(false);
+        return;
+    }
+
+    check_true(test, "routes: none at first", book->routeCount() == 0);
+    wrap_test_routes(test, *library, *testPlaces, *book);
+    test_split(test, *library, *book);
 
     unlink_own_file(working_path(MAIN_ROUTES));
     unlink_own_file(working_path(MAIN_WAYPOINTS));
