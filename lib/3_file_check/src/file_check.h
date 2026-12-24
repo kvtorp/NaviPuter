@@ -65,6 +65,13 @@ typedef struct file_repair_counts_t {
 // Whether anything is marked for repair: a copy or header copy of a data file, or the body index
 bool files_marked();
 
+/*
+ * At startup, with the card and the flash both mounted: each master missing from the flash, as on a new or formatted
+ * flash, marked damaged, so that the way in offers the file check and its repair, which make the flash set again from
+ * the card's (the user, 2026-12-23). Without the card there is nothing to make it from, and nothing is marked
+ */
+void mark_missing_flash_copies();
+
 // Repairs every copy and header copy marked damaged, and rebuilds the body index if the last check found it bad;
 // then checks the data files again
 file_repair_counts_t repair_files();

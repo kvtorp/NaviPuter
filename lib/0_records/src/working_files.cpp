@@ -8,12 +8,14 @@ static bool selfTestFiles = false;
 static bool testDataCopies = false;
 static uint32_t switches = 0;
 static data_read_again_hook_t readAgainHook = nullptr;
+static file_progress_t progressListener = nullptr;
 
 // The health of every copy of every data file, in the order of DATA_FILES: the navigator's copies, then the self
 // test's
 static copy_health_t health[2][DATA_FILE_COUNT][DATA_COPIES] = {};
 static copy_health_t healthOverflow = {};
 static bool cardMounted = false;
+static bool flashMounted = true;
 static write_mark_t writeMark = {};
 
 
@@ -23,6 +25,42 @@ static bool make_folder(const char *folder) {
     const int madeFolder = folderExists ? 0 : mkdir(folder, 0777);
 
     return madeFolder == 0 || errno == EEXIST;
+}
+
+void set_file_progress(const file_progress_t progress) {
+    progressListener = progress;
+}
+
+void file_progress(const char *file, const uint8_t copy, const uint32_t done, const uint32_t total) {
+    const bool due = done % FILE_PROGRESS_STEP == 0 || done == total;
+
+    if (progressListener != nullptr && due) {
+        progressListener(file, copy, done, total);
+    }
+}
+
+bool make_parent_folders(const char *path) {
+    char folder[DATA_PATH_LENGTH];
+    const size_t length = strlen(path);
+    bool made = length < sizeof(folder);
+
+    // Each folder on the way, past the medium's own: /flash/navi, then /flash/navi/1
+    for (size_t at = 1; made && at < length; at++) {
+        if (path[at] != '/') {
+            continue;
+        }
+
+        memcpy(folder, path, at);
+        folder[at] = 0;
+        const bool medium = strcmp(folder, "/sd") == 0 || strcmp(folder, "/flash") == 0 || strcmp(folder, "/ram") == 0;
+        made = medium || make_folder(folder);
+    }
+
+    if (!made) {
+        LOG_ERROR("ER0151", "The folders of %s could not be made", path);
+    }
+
+    return made;
 }
 
 uint8_t data_header_copies(const uint8_t copy) {
@@ -211,6 +249,10 @@ bool same_data_set(const uint8_t copy, const uint8_t other) {
     return (copy < DATA_SET_SD_COPIES) == (other < DATA_SET_SD_COPIES);
 }
 
+bool data_header_from_source(const uint8_t copy, const uint8_t fileType) {
+    return copy >= DATA_SET_SD_COPIES && copy < DATA_COPIES && data_set_flash_shares_header(fileType);
+}
+
 uint8_t data_set_first_copy(const uint8_t copy) {
     return copy < DATA_SET_SD_COPIES ? 0 : DATA_SET_SD_COPIES;
 }
@@ -260,6 +302,14 @@ void set_card_mounted(const bool mounted) {
 
 bool card_mounted() {
     return cardMounted;
+}
+
+void set_flash_mounted(const bool mounted) {
+    flashMounted = mounted;
+}
+
+bool flash_mounted() {
+    return flashMounted;
 }
 
 void set_write_mark(const write_mark_t &mark) {
@@ -464,7 +514,7 @@ bool copy_whole_file(const char *fromPath, const char *toPath) {
 }
 
 bool data_copy_reachable(const uint8_t copy) {
-    return copy >= DATA_SET_SD_COPIES || cardMounted;
+    return copy >= DATA_SET_SD_COPIES ? flashMounted : cardMounted;
 }
 
 

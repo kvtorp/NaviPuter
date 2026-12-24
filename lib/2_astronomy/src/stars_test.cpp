@@ -1226,6 +1226,88 @@ static void test_respan(self_test_t *test) {
     unlink(RESPAN_EXPECTED);
 }
 
+// The masters a flash holds, made again on an empty one
+static const char *const FLASH_MASTERS[] = { FILE_NAME_STAR_CATALOGUE, FILE_NAME_STAR_POSITIONS, FILE_NAME_SOLAR_CATALOGUE,
+                                             FILE_NAME_SOLAR_EPHEMERIS, FILE_NAME_JUPITER_ECLIPSES };
+
+// The flash set's test copies taken away, their header copies and folders too, as a new or formatted flash has none
+static bool empty_test_flash() {
+    char path[DATA_PATH_LENGTH];
+    char headerFolder[DATA_PATH_LENGTH] = {};
+    const uint8_t flash = DATA_SET_SD_COPIES;
+    bool emptied = true;
+
+    for (const char *file : FLASH_MASTERS) {
+        emptied = emptied && data_copy_path(flash, file, path, sizeof(path)) && unlink(path) == 0;
+
+        for (uint8_t number = 0; number < data_header_copies(flash); number++) {
+            const bool named = data_header_copy_path(flash, number, file, path, sizeof(path));
+            emptied = emptied && named && unlink(path) == 0;
+            snprintf(headerFolder, sizeof(headerFolder), "%s", path);
+            char *slash = strrchr(headerFolder, '/');
+            *(slash != nullptr ? slash : headerFolder) = 0;
+        }
+    }
+
+    const bool copyFolderGone = data_copy_folder(flash, path, sizeof(path)) && rmdir(path) == 0;
+    const bool headerFolderGone = headerFolder[0] == 0 || rmdir(headerFolder) == 0;
+
+    if (!emptied || !copyFolderGone || !headerFolderGone) {
+        LOG_ERROR("ER1028", "Self test: the flash test copies not all taken away: files %s, %s %s, %s %s",
+                  emptied ? "gone" : "not", path, copyFolderGone ? "gone" : "not", headerFolder,
+                  headerFolderGone ? "gone" : "not");
+    }
+
+    return emptied && copyFolderGone && headerFolderGone;
+}
+
+/*
+ * An empty flash made again from the card (the user, 2026-12-23): the file check finds every master missing there, and
+ * the repair makes each again, its folders too: the catalogues and the stars, the same in both sets, with the card's
+ * header (data_header_from_source), the planets over a span of their own (the whole of the test's short card), the
+ * eclipses over the planets'
+ */
+static void test_empty_flash(self_test_t *test) {
+    const uint8_t flash = DATA_SET_SD_COPIES;
+    const size_t masters = sizeof(FLASH_MASTERS) / sizeof(FLASH_MASTERS[0]);
+
+    if (!check_true(test, "empty flash: the flash test copies, header copies and folders taken away",
+                    empty_test_flash())) {
+        return;
+    }
+
+    const file_check_counts_t found = check_data_files();
+    check_near(test, "empty flash: the file check finds every master and header copy missing there", found.copiesBad,
+               (double) masters * (1 + data_header_copies(flash)), 0, " copies");
+
+    const file_repair_counts_t repaired = repair_files();
+    check_near(test, "empty flash: every master made again", repaired.copiesRepaired, masters, 0, " copies");
+    check_near(test, "empty flash: no copy failed", repaired.copiesFailed, 0, 0, " copies");
+    // A header copy repaired before its own copy was made fails, though a later one succeeds (seen 2026-12-24)
+    check_near(test, "empty flash: no set of header copies failed", repaired.headerSetsFailed, 0, 0, " sets");
+    check_true(test, "empty flash: nothing marked any more", !copies_damaged());
+
+    check_true(test, "empty flash: the catalogues and the stars the card's, byte for byte",
+               copies_same(FILE_NAME_STAR_CATALOGUE, flash, 0) && copies_same(FILE_NAME_STAR_POSITIONS, flash, 0) &&
+               copies_same(FILE_NAME_SOLAR_CATALOGUE, flash, 0));
+
+    uint32_t cardStart = 0;
+    uint32_t cardDays = 0;
+    uint32_t start = 0;
+    uint32_t days = 0;
+    uint32_t eclipseStart = 0;
+    uint32_t eclipseDays = 0;
+    const bool spanned = solarSystemEphemeris.span(0, &cardStart, &cardDays) &&
+                         solarSystemEphemeris.span(flash, &start, &days) &&
+                         eclipseCalendar.span(flash, &eclipseStart, &eclipseDays);
+    check_true(test, "empty flash: the planets over the card's short span, the eclipses over the planets'",
+               spanned && start == cardStart && days == cardDays && eclipseStart == start && eclipseDays == days);
+
+    const file_check_counts_t checked = check_data_files();
+    check_near(test, "empty flash: the file check finds every copy and header copy whole", checked.copiesBad, 0, 0,
+               " copies");
+}
+
 void test_file_repair(self_test_t *test) {
     if (!check_true(test, "a copy on the card to repair from, and one in flash",
                     DATA_SET_SD_COPIES >= 2 && DATA_SET_FLASH_COPIES >= 1)) {
@@ -1238,6 +1320,7 @@ void test_file_repair(self_test_t *test) {
         wrap_test_file_repair(test);
         test_respan(test);
         test_eclipse_copies(test);
+        test_empty_flash(test);
     }
 
     use_test_data_copies(false);

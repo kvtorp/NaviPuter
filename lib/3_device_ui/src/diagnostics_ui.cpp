@@ -95,12 +95,65 @@ void SelfTest::enter() {
 
 // ************** File check and repair
 
+// What is being checked or repaired, kept for the progress
+static const char *workingTitle = "";
+static unsigned long workingStarted = 0;
+static unsigned long progressShown = 0;
+static uint32_t filesStarted = 0;
+
+// The progress drawn at most this often: often enough to be seen moving, not so often as to slow the reading
+static constexpr unsigned long PROGRESS_EVERY_MS = 500;
+
 static void show_working(const char *title, const char *doing) {
+    workingTitle = title;
+    workingStarted = millis();
+    progressShown = 0;
+    filesStarted = 0;
+
     screen.clearScreen();
     screen.println(title);
     screen.println(doing);
     screen.println("Details in the log");
     screen.update();
+}
+
+/*
+ * The file being read through and how far, so that a long check is seen to run (the user, 2026-12-23: a check that
+ * takes a while is reassuring, one that seems to hang invites a reset); a new file shown at once, else every half second
+ */
+static void show_file_progress(const char *file, const uint8_t copy, const uint32_t done, const uint32_t total) {
+    const unsigned long now = millis();
+    const bool newFile = done == 0;
+    filesStarted += newFile ? 1 : 0;
+
+    if (!newFile && now - progressShown < PROGRESS_EVERY_MS) {
+        return;
+    }
+
+    progressShown = now;
+    const unsigned long seconds = (now - workingStarted) / 1000;
+    const unsigned percent = total > 0 ? (unsigned) ((uint64_t) done * 100 / total) : 100;
+    char where[16];
+
+    if (copy < DATA_SET_SD_COPIES) {
+        snprintf(where, sizeof(where), "card %u", (unsigned) copy + 1);
+    } else {
+        snprintf(where, sizeof(where), "flash");
+    }
+
+    screen.clearScreen();
+    screen.println(workingTitle);
+    screen.printf("%s, %s\n", file, where);
+    screen.printf("%lu of %lu\n", (unsigned long) done, (unsigned long) total);
+    screen.printf("%u%%, file %lu\n", percent, (unsigned long) filesStarted);
+    screen.printf("%lu min %02lu s\n", seconds / 60, seconds % 60);
+    screen.print("Details in the log");
+    screen.update();
+}
+
+// The progress told while a check or repair runs, and no longer
+static void listen_to_progress(const bool listening) {
+    set_file_progress(listening ? show_file_progress : nullptr);
 }
 
 // What a repair did, in six lines; the last without a newline, which would scroll the heading off
@@ -120,6 +173,7 @@ static void show_repair(const file_repair_counts_t &counts) {
 
 void FileCheck::enter() {
     show_working("File check", "Reading the essentials");
+    listen_to_progress(true);
 
     const file_check_counts_t counts = check_files();
     save_system_store();
@@ -127,11 +181,13 @@ void FileCheck::enter() {
     if (files_marked()) {
         show_working("File check: damage", "Repairing");
         const file_repair_counts_t repaired = repair_files();
+        listen_to_progress(false);
         save_system_store();
         show_repair(repaired);
         return;
     }
 
+    listen_to_progress(false);
     screen.clearScreen();
     screen.println(counts.bad + counts.ownCopiesBad == 0 ? "File check: all OK" : "File check: BAD");
     screen.printf("%d OK, %d absent\n", counts.ok, counts.absent);
@@ -142,6 +198,7 @@ void FileCheck::enter() {
 
 void BackgroundCheck::enter() {
     show_working("Background check", "Reading the charted");
+    listen_to_progress(true);
 
     const file_check_counts_t counts = check_background_files();
     save_system_store();
@@ -149,11 +206,13 @@ void BackgroundCheck::enter() {
     if (files_marked()) {
         show_working("Background: damage", "Repairing");
         const file_repair_counts_t repaired = repair_files();
+        listen_to_progress(false);
         save_system_store();
         show_repair(repaired);
         return;
     }
 
+    listen_to_progress(false);
     screen.clearScreen();
     screen.println(counts.bad == 0 ? "Background: all OK" : "Background: BAD");
     screen.printf("%d OK, %d absent\n", counts.ok, counts.absent);
@@ -172,7 +231,9 @@ void FileRepair::enter() {
     }
 
     show_working("File repair", "Repairing");
+    listen_to_progress(true);
     const file_repair_counts_t repaired = repair_files();
+    listen_to_progress(false);
     save_system_store();
     show_repair(repaired);
 }

@@ -88,6 +88,11 @@ inline int pc_mkdir(const char *path, int) {
     return ::mkdir(pc_path(path, &buffer));
 }
 
+inline int pc_rmdir(const char *path) {
+    std::string buffer;
+    return ::rmdir(pc_path(path, &buffer));
+}
+
 inline int fsync(int fileDescriptor) {
     return _commit(fileDescriptor);
 }
@@ -97,3 +102,4 @@ inline int fsync(int fileDescriptor) {
 #define access pc_access
 #define unlink pc_unlink
 #define mkdir pc_mkdir
+#define rmdir pc_rmdir

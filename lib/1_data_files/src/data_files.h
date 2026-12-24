@@ -191,7 +191,8 @@ public:
 
     /*
      * Repairs a copy from the others: its header from its own, another copy of its set, or a header copy, whichever
-     * is first sound; then every record not sound in it, read from another copy where it is sound, given its place in
+     * is first sound, or, on an empty flash, the set's it is built from where it is the same (data_header_from_source);
+     * then every record not sound in it, read from another copy where it is sound, given its place in
      * this copy (record.placeAt, law 3), and saved. A copy missing, or of another length than its header says, is
      * rebuilt whole. record is bound to header. translate finds a record in a source copy (sameHeader for files whose
      * copies all have the same header). A copy marked out of order (its records sound, but not following each other,
@@ -231,7 +232,11 @@ public:
             unlink(path);
         }
 
-        const int targetDescriptor = rebuild ? open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666) : open_file(path, O_RDWR);
+        // Rebuilt whole, perhaps on an empty flash, where its folder is not there yet
+        const bool foldersMade = !rebuild || make_parent_folders(path);
+        const int targetDescriptor = !foldersMade ? -1
+                                     : rebuild ? open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666)
+                                     : open_file(path, O_RDWR);
 
         if (targetDescriptor < 0) {
             LOG_ERROR("ER1113", "%s: copy %u could not be opened for repair, %s", name, (unsigned) copy + 1, path);
@@ -554,6 +559,17 @@ private:
             }
         }
 
+        // An empty or formatted flash: a file the same in both sets takes the header of the set it is built from
+        for (uint8_t other = 0; data_header_from_source(copy, fileType) && other < copies; other++) {
+            const bool sourceFound = !same_data_set(copy, other) && data_copy_reachable(other) &&
+                                     data_copy_path(other, name, path, sizeof(path)) && targetAt(path);
+            if (sourceFound) {
+                LOG_STATUS("%s: the header of copy %u from copy %u, of the set it is built from", name,
+                           (unsigned) copy + 1, (unsigned) other + 1);
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -592,6 +608,7 @@ private:
         uint32_t failed = 0;
 
         for (uint32_t index = 0; index < count; index++) {
+            file_progress(name, copy, index, count);
             header = target;
             const bool sound = !rebuild && recordSound(targetDescriptor, index, record);
 
@@ -729,7 +746,7 @@ private:
             unlink(path);
         }
 
-        const int descriptor = open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+        const int descriptor = make_parent_folders(path) ? open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
 
         if (descriptor < 0) {
             LOG_ERROR("ER1123", "%s: copy %u could not be made afresh, %s", name, (unsigned) copy + 1, path);
@@ -772,7 +789,7 @@ private:
             unlink(path);
         }
 
-        const int descriptor = open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+        const int descriptor = make_parent_folders(path) ? open_file(path, O_RDWR | O_CREAT | O_EXCL, 0666) : -1;
 
         if (descriptor < 0) {
             LOG_ERROR("ER1119", "%s: header copy %u could not be made, %s", name, (unsigned) number + 1, path);

@@ -526,6 +526,27 @@ def types_header(definitions):
         lines.append(f"constexpr uint8_t DATA_SET_{upper(data_set.name)}_COPIES = {data_set.copies};")
         lines.append(f"constexpr uint8_t DATA_SET_{upper(data_set.name)}_HEADER_COPIES = {data_set.header_copies};")
 
+    # The placement (generation.toml, medium and built_from): the device lays its copies out by it
+    lines += ["", "// Where each set's copies are kept, on the card or in the flash, and the set the device builds it from"]
+    by_name = {s.name: s for s in definitions.data_sets}
+    masters = [t for t in definitions.file_types if t.storage == "master"]
+
+    for data_set in definitions.data_sets:
+        name = upper(data_set.name)
+        lines.append(f"constexpr bool DATA_SET_{name}_ON_CARD = {'true' if data_set.medium == 'card' else 'false'};")
+        source = by_name.get(data_set.built_from)
+        lines.append(f"constexpr bool DATA_SET_{name}_BUILT_FROM_{upper(source.name) if source else 'NONE'} = true;")
+
+        if source is None:
+            continue
+
+        shared = [t for t in masters if data_set.same_span(source, t.span)]
+        lines += [f"// Whether a file of the {data_set.name} set has the header of the {source.name} set's: it follows no span,",
+                  "// or the same span in both (file_types.toml, span)",
+                  f"constexpr bool data_set_{data_set.name}_shares_header(const uint8_t fileType) {{",
+                  "    return " + " || ".join(f"fileType == FILE_TYPE_{t.name}" for t in shared) + ";"
+                  if shared else "    return false;", "}"]
+
     lines += bodies_lines(definitions)
     lines += location_hash_lines(definitions)
     lines += text_lines(definitions)

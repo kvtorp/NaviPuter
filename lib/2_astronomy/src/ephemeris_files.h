@@ -126,7 +126,10 @@ public:
     // its set that are marked damaged
     bool repairStars(uint8_t copy);
     bool repairSolar(uint8_t copy);
-    bool repairHeaderCopies(uint8_t copy);
+    // Each catalogue's header copies on their own: on an empty flash the solar catalogue's copy is made after the
+    // star catalogue's, and its header copies can only be repaired after it
+    bool repairStarHeaderCopies(uint8_t copy);
+    bool repairSolarHeaderCopies(uint8_t copy);
 
 private:
     DataFile<StarCatalogueHeader> stars;

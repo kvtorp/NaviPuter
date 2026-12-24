@@ -38,6 +38,18 @@ private:
 };
 
 
+/*
+ * The main menu, with a mark under its entries while anything is less than sound (the user, 2026-12-23; law 2): files
+ * marked for repair, or a flash that does not mount. It stays until the repair, as the way in tells it only once
+ */
+class MainMenu : public MenuBase {
+public:
+    MainMenu() : MenuBase("Main") { }
+
+protected:
+    void enter() override;
+};
+
 // Builds the menu tree, once, and returns its root
 Page *getRootMenu();
 

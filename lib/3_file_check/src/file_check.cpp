@@ -13,11 +13,17 @@
 #include <system_store.h>
 #include <collections.h>
 #include <fcntl.h>
+#include <device_clock.h>
+#include <stars_calc.h>
 
 // What the last check found that the copies do not cover: the body index, rebuilt by repair, and the navigator's own
 // files, which have no copies yet
 static bool bodyIndexDamaged = false;
 static int userFilesDamaged = 0;
+
+// The data file and copy being read through, for its progress; nullptr for a file read too quickly to tell
+static const char *progressLabel = nullptr;
+static uint8_t progressCopy = 0;
 
 /*
  * Joins: what the file check adds for the data files whose records follow each other in time, to find a record that is
@@ -182,6 +188,10 @@ static file_check_t wrap_check_file(const char *label, const int fileDescriptor,
     }
 
     for (uint32_t line = 0; line < lines; line++) {
+        if (progressLabel != nullptr) {
+            file_progress(progressLabel, progressCopy, line, lines);
+        }
+
         record.reset();
         record.readAt(line);
 
@@ -317,9 +327,12 @@ static void check_data_file(file_check_counts_t &counts, const char *label, cons
         snprintf(name, sizeof(name), "%s in %s", label, pathMade ? folder : "?");
 
         J joins;
+        progressLabel = label;
+        progressCopy = copy;
         const file_check_t result = pathMade
             ? check_file(name, path, fileType, false, header, record, lineCount, R::bufferLength, joins)
             : FILE_CHECK_BAD;
+        progressLabel = nullptr;
 
         tally(counts, result, false);
         counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
@@ -577,6 +590,30 @@ bool files_marked() {
     return copies_damaged() || bodyIndexDamaged || own_copies_marked();
 }
 
+void mark_missing_flash_copies() {
+    char path[DATA_PATH_LENGTH];
+    uint32_t missing = 0;
+
+    for (uint8_t slot = 0; card_mounted() && flash_mounted() && slot < DATA_FILE_COUNT; slot++) {
+        const data_file_t &file = DATA_FILES[slot];
+        const bool carried = file_storage(file.fileType) == STORAGE_MASTER &&
+                             DATA_SET_SD_COPIES < data_file_copies(file.fileType);
+        const bool pathMade = carried && data_copy_path(DATA_SET_SD_COPIES, file.name, path, sizeof(path));
+
+        if (!pathMade || file_exists(path)) {
+            continue;
+        }
+
+        file_copy_health(slot, DATA_SET_SD_COPIES).damaged = true;
+        missing++;
+    }
+
+    if (missing > 0) {
+        LOG_ERROR("ER0558", "%lu masters missing from the flash, marked to be made again from the card",
+                  (unsigned long) missing);
+    }
+}
+
 // A repair of a copy of a data file: of the file of number among those of its type (the collection's), copy
 typedef bool (*copy_repair_t)(uint8_t number, uint8_t copy);
 
@@ -626,26 +663,113 @@ static void repair_data_file(file_repair_counts_t &counts, const uint8_t fileTyp
     }
 }
 
+/*
+ * The span a flash copy of the planets is given where it has none, as on an empty or formatted flash, whose header and
+ * header copies are gone (the user, 2026-12-23: as much as possible made again on an empty flash): one year, the year
+ * of the navigator's time, else the card's first; within the card's span, the whole of a card of less. The navigator
+ * chooses another with Flash span
+ */
+static bool default_flash_span(uint32_t *start, uint16_t *days) {
+    uint32_t cardStart = 0;
+    uint32_t cardDays = 0;
+    uint32_t cardYear = 0;
+    uint32_t month = 0;
+    uint32_t day = 0;
+
+    const bool cardSpanned = solarSystemEphemeris.span(0, &cardStart, &cardDays);
+    if (!cardSpanned) {
+        return false;
+    }
+
+    calendar_date_of(cardStart, &cardYear, &month, &day);
+    const uint32_t nowYear = get_now().year;
+
+    for (const uint32_t year : { nowYear, cardYear }) {
+        const uint32_t first = julian_day_number(year, 1, 1);
+        const uint32_t next = julian_day_number(year + 1, 1, 1);
+
+        if (year > 0 && first >= cardStart && next <= cardStart + cardDays) {
+            *start = first;
+            *days = (uint16_t) (next - first);
+            return true;
+        }
+    }
+
+    // A card of less than a year, as the self test's copies: the whole of it
+    if (cardDays <= 366) {
+        *start = cardStart;
+        *days = (uint16_t) cardDays;
+        return true;
+    }
+
+    return false;
+}
+
+// Whether copy is the flash's, and no header of it is left to give its span: the planets' or the eclipses'
+template<typename F>
+static bool spanless_flash_copy(F &file, const uint8_t copy) {
+    uint32_t start = 0;
+    uint32_t days = 0;
+
+    return copy >= DATA_SET_SD_COPIES && !file.span(copy, &start, &days);
+}
+
+// The planets' flash copy repaired, or, with no span left, made afresh over the default span
+static bool repair_planets(const uint8_t copy) {
+    uint32_t start = 0;
+    uint16_t days = 0;
+
+    if (!spanless_flash_copy(solarSystemEphemeris, copy)) {
+        return solarSystemEphemeris.repair(copy);
+    }
+
+    const bool spanFound = default_flash_span(&start, &days);
+    LOG_STATUS("Planet ephemeris: the flash copy has no span left; %s", spanFound ? "made over one year" : "none found");
+
+    // A span made is not damage repaired (DataFile::respan): the mark is cleared here, as the copy is now whole
+    const bool made = spanFound && solarSystemEphemeris.respan(copy, start, days);
+    file_copy_health(data_file_slot(FILE_TYPE_SOLAR_EPHEMERIS, 0), copy).damaged = !made;
+
+    return made;
+}
+
+// The eclipses' flash copy repaired, or, with no span left, made afresh over the planets' span in the flash
+static bool repair_eclipses(const uint8_t copy) {
+    uint32_t start = 0;
+    uint32_t planetDays = 0;
+
+    if (!spanless_flash_copy(eclipseCalendar, copy)) {
+        return eclipseCalendar.repair(copy);
+    }
+
+    const bool spanFound = solarSystemEphemeris.span(copy, &start, &planetDays) && planetDays <= UINT16_MAX;
+    LOG_STATUS("Eclipses: the flash copy has no span left; %s", spanFound ? "made over the planets'" : "none found");
+
+    const bool made = spanFound && eclipseCalendar.respan(copy, start, (uint16_t) planetDays);
+    file_copy_health(data_file_slot(FILE_TYPE_JUPITER_ECLIPSES, 0), copy).damaged = !made;
+
+    return made;
+}
+
 file_repair_counts_t repair_files() {
     file_repair_counts_t counts;
     LOG_STATUS("File repair started");
 
     repair_data_file(counts, FILE_TYPE_STAR_CATALOGUE, 0,
                      [](uint8_t, const uint8_t copy) -> bool { return starNames.repairStars(copy); },
-                     [](uint8_t, const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
+                     [](uint8_t, const uint8_t copy) -> bool { return starNames.repairStarHeaderCopies(copy); });
     repair_data_file(counts, FILE_TYPE_STAR_POSITIONS, 0,
                      [](uint8_t, const uint8_t copy) -> bool { return starPositions.repair(copy); },
                      [](uint8_t, const uint8_t copy) -> bool { return starPositions.repairHeaderCopies(copy); });
     repair_data_file(counts, FILE_TYPE_SOLAR_EPHEMERIS, 0,
-                     [](uint8_t, const uint8_t copy) -> bool { return solarSystemEphemeris.repair(copy); },
+                     [](uint8_t, const uint8_t copy) -> bool { return repair_planets(copy); },
                      [](uint8_t, const uint8_t copy) -> bool { return solarSystemEphemeris.repairHeaderCopies(copy); });
-    // The solar catalogue's header copies are repaired with the star catalogue's, by HeavenlyBodies
     repair_data_file(counts, FILE_TYPE_SOLAR_CATALOGUE, 0,
                      [](uint8_t, const uint8_t copy) -> bool { return starNames.repairSolar(copy); },
-                     [](uint8_t, const uint8_t copy) -> bool { return starNames.repairHeaderCopies(copy); });
+                     [](uint8_t, const uint8_t copy) -> bool { return starNames.repairSolarHeaderCopies(copy); });
 
     repair_data_file(counts, FILE_TYPE_JUPITER_ECLIPSES, 0,
-                     [](uint8_t, const uint8_t copy) -> bool { return eclipseCalendar.repair(copy); },
+                     [](uint8_t, const uint8_t copy) -> bool { return repair_eclipses(copy); },
                      [](uint8_t, const uint8_t copy) -> bool { return eclipseCalendar.repairHeaderCopies(copy); });
 
     for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {

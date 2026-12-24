@@ -10,6 +10,7 @@
 #include <persistence.h>
 #include <system_store.h>
 #include <file_check.h>
+#include <esp_system.h>
 
 /*
  * Device > Maintenance: the vitals, where the log goes, and the years of the planets kept in the flash
@@ -537,4 +538,42 @@ void FlashSpanWizard::build() {
     screen.printf("In %lu s\n", seconds);
     screen.print(built ? "Every record sound" : "Run File check");
     screen.update();
+}
+
+
+// ************** Format flash
+
+bool FormatFlash::ask(char *text, const size_t size) {
+    if (!card_mounted()) {
+        snprintf(text, size, "Format flash\nNot without the card:\nthe flash is made\nagain from it");
+        return false;
+    }
+
+    snprintf(text, size, "Format flash?\n%s\nAll on it lost, made\nagain from the card\nafter a restart",
+             flash_mounted() ? "It mounts and works" : "It does not mount");
+    return true;
+}
+
+void FormatFlash::act() {
+    screen.clearScreen();
+    screen.println("Format flash");
+    screen.println("Formatting");
+    screen.print("Then a restart");
+    screen.update();
+
+    // What the device knows of itself, on the card as well, from which the startup takes it back
+    save_system_store();
+    LOG_STATUS("Format flash: the navigator's choice; formatting the flash data partition");
+    const unsigned long started = millis();
+    const bool formatted = LittleFS.format();
+
+    if (!formatted) {
+        LOG_ERROR("ER0904", "Format flash: the partition could not be formatted");
+        screen.message.show(parent, "Format flash\nNOT formatted\nDetails in the log");
+        return;
+    }
+
+    LOG_STATUS("Format flash: formatted in %lu ms; restarting to make it again from the card", millis() - started);
+    delay(500);
+    esp_restart();
 }

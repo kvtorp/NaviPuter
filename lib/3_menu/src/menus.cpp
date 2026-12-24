@@ -12,9 +12,41 @@
 
 
 
+// The colour of what must be seen, yellow, as a call to the user is: red by its brightness at night
+static constexpr uint16_t MARK_COLOUR = TFT_YELLOW;
+
+void MainMenu::enter() {
+    MenuBase::enter();
+
+    const bool flashLost = !flash_mounted();
+    if (!flashLost && !files_marked()) {
+        return;
+    }
+
+    screen.println("");
+    screen.canvas->setTextColor(MARK_COLOUR, TFT_BLACK);
+    screen.print(flashLost ? "! Flash does not mount" : "! Files: repair needed");
+    screen.canvas->setTextColor(TFT_WHITE, TFT_BLACK);
+    screen.update();
+}
+
 void Welcome::showDamage() {
     screen.restoreLayout();
     screen.clearScreen();
+
+    // A flash that does not mount is left as it is: only the navigator formats it
+    if (!flash_mounted()) {
+        screen.println("Flash does not mount");
+        screen.println("Left as it is");
+        screen.println("");
+        screen.println("To make it again from");
+        screen.println("the card: Device >");
+        screen.println("Maintenance > Format");
+        screen.print("Any key: on to menu");
+        screen.update();
+        return;
+    }
+
     screen.println("Files: damage recorded");
     screen.println(copies_damaged() ? "Data copies marked" : "Own file copies marked");
     screen.println("");
@@ -27,7 +59,7 @@ void Welcome::showDamage() {
 
 // The splash image, on the whole display; a word of damage instead, when some is recorded
 void Welcome::enter() {
-    damageShown = files_marked();
+    damageShown = files_marked() || !flash_mounted();
 
     if (damageShown) {
         LOG_STATUS("Damage to the files recorded: File check offered at the way in");
@@ -60,7 +92,7 @@ void Welcome::notifyEsc() {
 }
 
 void Welcome::notifyEnter() {
-    if (damageShown) {
+    if (damageShown && flash_mounted()) {
         screen.restoreLayout();
         fileCheck->open(mainMenu);
         return;
@@ -76,7 +108,7 @@ void Welcome::leaveView() {
 
 
 Page *getRootMenu() {
-    MenuBase *mainMenu = new MenuBase("Main");
+    MenuBase *mainMenu = new MainMenu();
 
     MenuBase *positions = mainMenu->add(new MenuBase("Positions"));
 
@@ -191,6 +223,7 @@ Page *getRootMenu() {
     maintenance->add(new LoggingChoice());
     maintenance->add(new FlashSpanWizard());
     maintenance->add(new CompactWaypoints());
+    maintenance->add(new FormatFlash());
     // A plain place until the menu redesign
     device->add(new NightChoice());
 

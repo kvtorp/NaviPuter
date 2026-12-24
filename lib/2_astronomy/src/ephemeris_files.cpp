@@ -337,11 +337,12 @@ bool HeavenlyBodies::repairSolar(const uint8_t copy) {
     return solar.repair(copy, solarRecord, DataFile<SolarCatalogHeader>::sameHeader);
 }
 
-bool HeavenlyBodies::repairHeaderCopies(const uint8_t copy) {
-    const bool starsRepaired = stars.repairHeaderCopies(copy);
-    const bool solarRepaired = solar.repairHeaderCopies(copy);
+bool HeavenlyBodies::repairStarHeaderCopies(const uint8_t copy) {
+    return stars.repairHeaderCopies(copy);
+}
 
-    return starsRepaired && solarRepaired;
+bool HeavenlyBodies::repairSolarHeaderCopies(const uint8_t copy) {
+    return solar.repairHeaderCopies(copy);
 }
 
 uint32_t HeavenlyBodies::firstReadsFailed() const {

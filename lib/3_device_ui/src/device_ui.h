@@ -280,6 +280,25 @@ private:
 };
 
 /*
+ * Device > Maintenance > Format flash (the user, 2026-12-23): the flash formatted, guarded as a deletion is, and made
+ * again from the card. A flash that does not mount is never formatted unasked, at the boot or anywhere: this is the one
+ * way. Not without the card, which it is made from. The device restarts after formatting; its startup puts the
+ * navigator's own files and its store back from the card's copies, and the way in offers the file check, whose repair
+ * makes the masters again (the planets over one year: Flash span chooses others)
+ */
+class FormatFlash : public GuardedAction {
+public:
+    FormatFlash() : GuardedAction("Format flash") { }
+
+protected:
+    bool ask(char *text, size_t size) override;
+
+    const char *verb() const override { return "Format"; }
+
+    void act() override;
+};
+
+/*
  * A call to the user, from the PC over Serial in a debug build (serial_files.h, SAY): the text in letters as large as
  * fit, flashing a few times, then held at full backlight until a key is pressed, which goes back to the page under it.
  * Such as LOAD SD, when a card must go to the PC's reader; | starts a new line

@@ -72,7 +72,8 @@ void BodyIndexFile::rebuildAndCheck(const uint32_t expectedMatches) {
     // Not rebuilt again: a mismatch that a rebuild does not cure, such as a damaged catalogue or two names that read
     // the same, would only repeat. The index is used as it is
     if (getMatchCount() != expectedMatches) {
-        // TODO self-heal (info/verification-and-integrity.md): flag the body index for the file manager's repair
+        // A warning, not damage (the user, 2026-12-23): the index is made from the catalogues, so the cause is in them,
+        // which the file check reads and repairs; marking the index would only rebuild it to the same count
         LOG_ERROR("ER0394", "Body index rebuilt with %lu names, the catalogues have %lu",
                   (unsigned long) getMatchCount(), (unsigned long) expectedMatches);
     }

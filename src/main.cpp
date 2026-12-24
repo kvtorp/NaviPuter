@@ -100,6 +100,30 @@ static bool mount_flash() {
 }
 
 /*
+ * Mounts the card at /sd, never formatting it: a card that does not mount, its file table damaged or not FAT at all, is
+ * left as it is (the user, 2026-12-23), as the flash is. Tried at 25 MHz, then at 4 MHz, the safe floor of SPI mode,
+ * where a worn card or a poor contact may still answer
+ */
+static bool mount_card() {
+    static constexpr uint32_t CARD_CLOCKS[] = { 25000000, 4000000 };
+    static constexpr bool NEVER_FORMAT = false;
+
+    for (const uint32_t clock : CARD_CLOCKS) {
+        const bool mounted = SD.begin(SD_SPI_CS_PIN, SPI, clock, "/sd", 20, NEVER_FORMAT);
+
+        if (mounted) {
+            LOG_STATUS("Card mounted at %lu MHz", (unsigned long) (clock / 1000000));
+            return true;
+        }
+
+        LOG_ERROR("ER0715", "Card did not mount at %lu MHz", (unsigned long) (clock / 1000000));
+        SD.end();
+    }
+
+    return false;
+}
+
+/*
  * The low-loss files newer in the flash than on the card, as after a voyage without it: the navigator chooses what
  * becomes of each before any is opened. Esc leaves them for the next startup
  */
@@ -199,12 +223,19 @@ void setup() {
 #endif
 
     SPI.begin(SD_SPI_SCK_PIN, SD_SPI_MISO_PIN, SD_SPI_MOSI_PIN, SD_SPI_CS_PIN);
-    const bool cardMounted = SD.begin(SD_SPI_CS_PIN, SPI, 25000000, "/sd", 20, true);
+    const bool cardMounted = mount_card();
 
     if (!cardMounted) {
         LOG_ERROR("ER0710", "Card failed, or not present");
     }
-    mount_flash();
+    const bool flashMounted = mount_flash();
+
+    // A flash new or formatted holds not even its own folder, which everything written there needs: made here,
+    // before the system store, the waypoints or the result log write to it (logged where it fails)
+    if (flashMounted) {
+        make_parent_folders(FLASH_BASE_PATH "/navi/");
+    }
+    set_flash_mounted(flashMounted);
     screen.init(&canvas);
 
     /*
@@ -215,6 +246,8 @@ void setup() {
     const bool cardUsed = cardMounted && card_agreed(merging);
     set_card_mounted(cardUsed);
     system_store_begin();
+    // An empty flash, new or formatted, is made again from the card: what is missing of it marked for the file check
+    mark_missing_flash_copies();
 
     // The device's own files, before any is opened: the flash's copies seen to, by their storage class, and the
     // navigator's choice where a low-loss file is newer in the flash

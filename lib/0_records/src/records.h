@@ -105,6 +105,31 @@ bool data_header_copy_path(uint8_t copy, uint8_t number, const char *file, char 
 // Whether two copies belong to the same data set, the card's or the flash's: their headers are then the same
 bool same_data_set(uint8_t copy, uint8_t other);
 
+// The copies laid out by NaviFication's placement (generation.toml, medium and built_from): the card's set first, on
+// the card, then the flash's, built by the device from the card's
+static_assert(DATA_SET_SD_ON_CARD && !DATA_SET_FLASH_ON_CARD && DATA_SET_FLASH_BUILT_FROM_SD,
+              "The copies are laid out as the sd set on the card, then the flash set built from it");
+
+/*
+ * The progress of a long reading or writing of a data file, so that the navigator sees it run and does not take it for
+ * a device that hangs (the user, 2026-12-23): its name or label, the copy, the records done of total. Told every
+ * FILE_PROGRESS_STEP records and at the end; the screen shows it as often as it likes. nullptr tells nothing
+ */
+typedef void (*file_progress_t)(const char *file, uint8_t copy, uint32_t done, uint32_t total);
+constexpr uint32_t FILE_PROGRESS_STEP = 1024;
+
+void set_file_progress(file_progress_t progress);
+
+// Tells the progress to whoever listens: at done 0, every FILE_PROGRESS_STEP, and at done == total
+void file_progress(const char *file, uint8_t copy, uint32_t done, uint32_t total);
+
+// Makes every folder of path that is not there, as on an empty or formatted flash; true if they are all there
+bool make_parent_folders(const char *path);
+
+// Whether a copy of a file of fileType may take its header from the set its own is built from, the flash's from the
+// card's: a file of no span, or of the same span in both sets (data_set_flash_shares_header), as on an empty flash
+bool data_header_from_source(uint8_t copy, uint8_t fileType);
+
 /*
  * What the device has found of each copy of each data file since it started (info/file-hardening.md), kept here until
  * the system store keeps it across restarts. The self test's copies have their own, so that its planted faults never
@@ -177,6 +202,14 @@ uint8_t data_file_slot_named(uint8_t fileType, const char *name);
  */
 void set_card_mounted(bool mounted);
 bool card_mounted();
+
+/*
+ * Whether the flash mounted at startup. One that holds data and does not mount is left as it is, never formatted
+ * unasked (the user, 2026-12-23): its copies are then out of reach, as the card's without the card, until the
+ * navigator formats it (Device > Maintenance > Format flash)
+ */
+void set_flash_mounted(bool mounted);
+bool flash_mounted();
 
 /*
  * The write mark (info/file-hardening.md): the device and the boot of a write, kept in the header of every file the
@@ -255,7 +288,7 @@ bool flash_copy_kept_apart(const char *cardPath);
 // Brings every flash copy kept apart back into use: for the self test, after its test of another device's copy
 void bring_flash_copies_back();
 
-// Whether a data copy is on a medium in use: the card's only when the card is mounted
+// Whether a data copy is on a medium in use: the card's only when the card is mounted, the flash's when the flash is
 bool data_copy_reachable(uint8_t copy);
 
 /*
