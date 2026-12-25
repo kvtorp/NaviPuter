@@ -22,7 +22,7 @@ Import("env")  # noqa: F821, given by PlatformIO
 DEFAULT_NAVIMERIS = "../../PycharmProjects/NaviMeris"
 FLASH_SET = os.path.join("output", "flash", "1")
 FLASH_HEADERS = os.path.join("output", "flash", "headers", "1")
-CARD_FILES = ("solar-catalog.bin", "solar.bin", "stars-catalog.bin", "stars.bin", "eclipses.bin")
+CARD_FILES = ("solar-catalog.bin", "solar.bin", "stars-catalog.bin", "stars.bin", "eclipses.bin", "magnetic.bin")
 
 
 def copy_flash_set(target, source, env):

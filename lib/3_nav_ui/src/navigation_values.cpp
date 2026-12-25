@@ -4,6 +4,9 @@
 #include <places.h>
 #include <geodesy.h>
 #include <angles.h>
+#include <headings.h>
+#include <logging.h>
+#include <math.h>
 
 
 // Origin
@@ -55,22 +58,49 @@ static void show_set(Page *parent, const char *what, const char *text) {
 }
 
 
+/*
+ * The course is typed and shown as the navigator chose, true or magnetic by the variation at the origin (info/magnetic.md),
+ * and kept true. Where headings are magnetic and the origin has no variation, it is typed true, and says so
+ */
 void CourseWizard::printQuestion() {
-    screen.println("Course, degrees");
+    double variation = 0;
+    const bool magnetic = heading_variation(places.origin(), &variation);
+    const bool unknown = !magnetic && heading_reference() == HEADING_MAGNETIC;
+
+    screen.printf("Course, degrees%s\n", magnetic ? " M" : unknown ? " T" : "");
+
+    if (unknown) {
+        screen.println("No variation known at");
+        screen.println("the origin: true");
+    }
 }
 
 bool CourseWizard::current(double *value) const {
-    return set_value(Persistence.getCourse(), value);
+    double variation = 0;
+    heading_variation(places.origin(), &variation);
+    const bool set = set_value(Persistence.getCourse(), value);
+    *value = fmod(fmod(*value - variation, 360) + 360, 360);
+
+    return set;
 }
 
 void CourseWizard::formatValue(char *text, const size_t size, const double value) const {
-    format_bearing(text, size, value);
+    double variation = 0;
+    const bool magnetic = heading_variation(places.origin(), &variation);
+    char bearing[16];
+
+    format_bearing(bearing, sizeof(bearing), value);
+    snprintf(text, size, "%s%s", bearing, magnetic ? "M" : heading_reference() == HEADING_MAGNETIC ? "T" : "");
 }
 
 void CourseWizard::done() {
     char text[24];
-    Persistence.setCourse(input, PROVIDED);
-    formatValue(text, sizeof(text), input);
+    double variation = 0;
+    heading_variation(places.origin(), &variation);
+    const double course = fmod(fmod(input + variation, 360) + 360, 360);
+
+    Persistence.setCourse(course, PROVIDED);
+    format_heading(text, sizeof(text), course, places.origin());
     show_set(parent, "Course", text);
 }
 
@@ -163,7 +193,7 @@ static void show_scalar(Page *parent, const scalar_p &scalar, const char *unit, 
     char text[MESSAGE_LENGTH];
 
     if (unit == nullptr) {
-        format_bearing(value, sizeof(value), scalar.value);
+        format_heading(value, sizeof(value), scalar.value, places.origin());
     } else {
         snprintf(value, sizeof(value), "%.1f%s", scalar.value, unit);
     }
@@ -371,10 +401,13 @@ uint8_t PlaceValue::describe() {
     }
 
     char position[32];
+    char variation[24];
     format_position(position, sizeof(position), place.position);
+    format_variation(variation, sizeof(variation), place);
     screen.printf("%s, %s\n", name, provenance_word(place.provenance));
     screen.println(position);
-    return 3;
+    screen.printf("Variation %s\n", variation);
+    return 4;
 }
 
 uint8_t ScalarValue::describe() {
@@ -390,7 +423,7 @@ uint8_t ScalarValue::describe() {
     char text[24];
 
     if (kind == COURSE) {
-        format_bearing(text, sizeof(text), value.value);
+        format_heading(text, sizeof(text), value.value, places.origin());
     } else {
         snprintf(text, sizeof(text), kind == DURATION ? "%.2f h" : kind == SPEED ? "%.1f kn" : "%.1f nm", value.value);
     }
@@ -404,4 +437,54 @@ uint8_t OdometerValue::describe() {
     screen.println("Odometer");
     screen.printf("%.1f nm\n", Persistence.getOdometer());
     return 2;
+}
+
+
+// ************** Headings
+
+static const char *heading_reference_name(const heading_reference_t reference) {
+    return reference == HEADING_MAGNETIC ? "magnetic" : "true";
+}
+
+void HeadingsChoice::enter() {
+    draw();
+}
+
+void HeadingsChoice::draw() {
+    char variation[24];
+    format_variation(variation, sizeof(variation), places.origin());
+
+    screen.clearScreen();
+    screen.printf("Headings: %s\n", heading_reference_name(heading_reference()));
+    screen.println("1: True");
+    screen.println("2: Magnetic");
+    screen.println();
+
+    if (places.origin().provenance == NOT_SET) {
+        screen.print("No origin: no\nvariation");
+    } else {
+        screen.printf("Variation at the\norigin %s", variation);
+    }
+
+    screen.update();
+}
+
+bool HeadingsChoice::notifyCharacter(const char c) {
+    const bool chosen = c >= '1' && c < '1' + HEADING_REFERENCES;
+
+    if (!chosen) {
+        return false;
+    }
+
+    const heading_reference_t reference = (heading_reference_t) (c - '1');
+    Persistence.setHeadingReference(reference);
+    const bool saved = save_persistence();
+
+    if (!saved) {
+        LOG_ERROR("ER0802", "The heading reference could not be saved");
+    }
+
+    LOG_STATUS("Headings shown and typed %s", heading_reference_name(reference));
+    draw();
+    return false;
 }

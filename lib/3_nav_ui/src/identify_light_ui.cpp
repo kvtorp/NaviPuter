@@ -6,6 +6,7 @@
 #include <places.h>
 #include <geodesy.h>
 #include <angles.h>
+#include <headings.h>
 #include <vector.h>
 #include <logging.h>
 #include <Arduino.h>
@@ -482,7 +483,7 @@ void LightCandidates::drawShown() {
 
     format_position(positionText, sizeof(positionText), place.position);
     loxodrome_course_distance(around, place.position, &course, &nm);
-    format_bearing(bearing, sizeof(bearing), course);
+    format_heading(bearing, sizeof(bearing), course, around);
 
     screen.printf("%s%s\n", place_mark(candidate.collection, place.description.buffer), place.name.buffer);
     screen.printf("%s\n", place.description.buffer[0] != 0 ? place.description.buffer : "Character unknown");

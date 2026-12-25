@@ -2,6 +2,7 @@
 #include <persistence.h>
 #include <places.h>
 #include <angles.h>
+#include <headings.h>
 
 
 // The values a calculation could not do without, a line each
@@ -41,7 +42,7 @@ void LoxoDistanceCalculation::enter() {
     }
 
     char bearing[24];
-    format_bearing(bearing, sizeof(bearing), result.course);
+    format_heading(bearing, sizeof(bearing), result.course, places.origin());
     screen.printf("Course: %s\n", bearing);
     screen.printf("Distance: %.1f nm\n", result.distance);
 
@@ -109,8 +110,8 @@ void CourseOffsetCalculation::enter() {
 
     char base[24];
     char course[24];
-    format_bearing(base, sizeof(base), result.toDestination.course);
-    format_bearing(course, sizeof(course), result.course);
+    format_heading(base, sizeof(base), result.toDestination.course, places.origin());
+    format_heading(course, sizeof(course), result.course, places.origin());
     screen.printf("Base course: %s\n", base);
     screen.printf("Course offset: %.1f°\n", result.offset);
     screen.printf("New course: %s\n", course);
@@ -331,8 +332,8 @@ void GreatCircleCalculation::draw() {
 void GreatCircleCalculation::drawSummary() {
     char initial[24];
     char final[24];
-    format_bearing(initial, sizeof(initial), geodesic.initialCourse);
-    format_bearing(final, sizeof(final), geodesic.finalCourse);
+    format_heading(initial, sizeof(initial), geodesic.initialCourse, places.origin());
+    format_heading(final, sizeof(final), geodesic.finalCourse, places.destination());
 
     screen.printf("Great circle %.1f nm\n", geodesic.distance);
     screen.printf("Course %s to %s\n", initial, final);
@@ -374,7 +375,7 @@ void GreatCircleCalculation::drawPoints() {
         }
 
         char course[24];
-        format_bearing(course, sizeof(course), legCourse[n]);
+        format_heading(course, sizeof(course), legCourse[n], points[n]);
         screen.printf("  %s %.1f nm\n", course, legDistance[n]);
     }
 }

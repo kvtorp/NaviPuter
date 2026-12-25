@@ -34,9 +34,9 @@ public:
         return getShort(1);
     }
     // 2: origin and destination with their locations; 3: the logging destination; 4: origin and destination out, kept
-    // as waypoints (info/waypoints.md)
+    // as waypoints (info/waypoints.md); 5: the heading reference (info/magnetic.md)
     void setVersion() {
-        updateShort(1, 4);
+        updateShort(1, 5);
     }
 
     // Every header saved carries the write mark of this boot
@@ -77,6 +77,7 @@ public:
  * Backlight by day 1 byte, out of 255, 0 for the default (Screen::setBrightness)
  * Backlight at night 1 byte, the same
  * Index correction 8 bytes, radians: added to every sextant reading, the index error turned over
+ * Heading reference 1 byte, heading_reference_t: headings shown and typed true or magnetic
  *
  * Checksum 2 bytes
  *
@@ -86,7 +87,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<82, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<83, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -254,6 +255,15 @@ public:
     }
     void setIndexCorrection(const double radians) {
         updateDouble(72, radians);
+    }
+
+    // How headings are shown and typed; a value out of range is true
+    heading_reference_t getHeadingReference() const {
+        const uint8_t reference = getByte(80);
+        return reference < HEADING_REFERENCES ? (heading_reference_t) reference : HEADING_TRUE;
+    }
+    void setHeadingReference(const heading_reference_t reference) {
+        updateByte(80, reference);
     }
 
 

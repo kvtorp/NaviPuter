@@ -558,6 +558,14 @@ def types_header(definitions):
               f"constexpr double CHECK_SERIES_ACCURACY = {checks.series_accuracy!r};",
               f"constexpr double CHECK_STAR_SMOOTHNESS = {checks.star_smoothness!r};"]
 
+    magnetic = definitions.magnetic
+    lines += ["", "// The magnetic model (decisions/magnetic.toml): the horizontal field, nT, below which a compass is not to",
+              "// be trusted at all (NOAA's Blackout Zone), and only with care (its Caution Zone); and how far the field",
+              "// may stray from NOAA's test values, nT",
+              f"constexpr double MAGNETIC_BLACKOUT_H = {magnetic.blackout_h!r};",
+              f"constexpr double MAGNETIC_CAUTION_H = {magnetic.caution_h!r};",
+              f"constexpr double MAGNETIC_TEST_FIELD = {magnetic.test_field!r};"]
+
     for file_format in definitions.formats.values():
         prefix = upper(file_format.name)
         file_name = file_format.file_type.file or "a collection's file"

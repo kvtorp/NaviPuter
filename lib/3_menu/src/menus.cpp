@@ -11,6 +11,7 @@
 #include <persistence.h>
 #include <places.h>
 #include <angles.h>
+#include <headings.h>
 #include "menus.h"
 #include "splash.h"
 
@@ -60,7 +61,7 @@ void MainMenu::enter() {
 
     if (course.provenance != NOT_SET) {
         char bearing[24];
-        format_bearing(bearing, sizeof(bearing), course.value);
+        format_heading(bearing, sizeof(bearing), course.value, places.origin());
         const int written = snprintf(line, sizeof(line), "%s ", bearing);
         length = written > 0 && (size_t) written < sizeof(line) ? (size_t) written : 0;
     }
@@ -189,6 +190,9 @@ static const char *const HELP_SHAPE_RATIO =
     "Default 2.0, to set\nfrom real sights";
 static const char *const HELP_PLAN_DISPLAY =
     "How Execute shows\nthe plan: a list,\nor the planisphere\nA plan without a\ntime: always a list";
+static const char *const HELP_HEADINGS =
+    "Courses and bearings\nshown and typed true\nor magnetic, by the\nvariation where they\nstart. Kept true\n"
+    "inside. Sky azimuths\nstay true";
 static const char *const HELP_PLACE =
     "Where calculations\nstart, or go to\n1 Type it  2 From\nthe fix  3 From a\nwaypoint  Q Nearby\n"
     "W Clear: asks, and\n0 clears";
@@ -354,6 +358,7 @@ Page *getRootMenu() {
     settings->add(new PlanViewChoice())->helpNote = HELP_PLAN_DISPLAY;
     settings->add(new NightChoice());
     settings->add(new LoggingChoice());
+    settings->add(new HeadingsChoice())->helpNote = HELP_HEADINGS;
 
     // Maintenance is to have refreshing the copies as well
     MenuBase *maintenance = device->add(new MenuBase("Maintenance"));

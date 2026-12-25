@@ -289,4 +289,19 @@ protected:
     uint8_t describe() override;
 };
 
+// How headings are shown and typed: 1 true, 2 magnetic by the variation where they are steered from (info/magnetic.md);
+// kept at once. Other keys nothing, Esc leaves
+class HeadingsChoice : public View {
+public:
+    HeadingsChoice() : View("Headings") { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+private:
+    void draw();
+};
+
 #endif //NAVIPUTER_NAVIGATION_VALUES_H

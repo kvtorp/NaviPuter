@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <device_clock.h>
 #include <stars_calc.h>
+#include <magnetic_model.h>
 
 // What the last check found that the copies do not cover: the body index, rebuilt by repair, and the navigator's own
 // files, which have no copies yet
@@ -288,6 +289,8 @@ static SolarCatalogHeader solarCatalogHeader;
 static SolarCatalogBody solarCatalogBody;
 static EclipsesHeader eclipsesHeader;
 static EclipseRecord eclipseRecord;
+static MagneticModelHeader magneticHeader;
+static MagneticCoefficient magneticCoefficient;
 static IndexHeader indexHeader;
 static IndexVertex indexVertex;
 static PersistenceHeader persistenceHeader;
@@ -345,10 +348,10 @@ static void check_data_file(file_check_counts_t &counts, const char *label, cons
     }
 }
 
-// Whether the first length bytes of two files are the same
+// Whether the first length bytes of two files are the same: up to 64, the longest header
 static bool same_start(const char *pathA, const char *pathB, const size_t length) {
-    uint8_t a[32];
-    uint8_t b[32];
+    uint8_t a[64];
+    uint8_t b[64];
 
     const int descriptorA = open_file(pathA, O_RDONLY);
     const int descriptorB = open_file(pathB, O_RDONLY);
@@ -455,6 +458,8 @@ file_check_counts_t check_data_files() {
         solarCatalogHeader, solarCatalogBody, solar_catalogue_records);
     check_data_file<EclipseOrder>(counts, "Eclipses", FILE_NAME_JUPITER_ECLIPSES, FILE_TYPE_JUPITER_ECLIPSES,
         eclipsesHeader, eclipseRecord, eclipses_records);
+    check_data_file<NoJoins>(counts, "Magnetic model", FILE_NAME_MAGNETIC_MODEL, FILE_TYPE_MAGNETIC_MODEL,
+        magneticHeader, magneticCoefficient, magnetic_model_records);
 
     check_header_copies(counts, "Star catalogue", FILE_NAME_STAR_CATALOGUE, FILE_TYPE_STAR_CATALOGUE,
         starCatalogueHeader);
@@ -465,6 +470,12 @@ file_check_counts_t check_data_files() {
     check_header_copies(counts, "Solar catalogue", FILE_NAME_SOLAR_CATALOGUE, FILE_TYPE_SOLAR_CATALOGUE,
         solarCatalogHeader);
     check_header_copies(counts, "Eclipses", FILE_NAME_JUPITER_ECLIPSES, FILE_TYPE_JUPITER_ECLIPSES, eclipsesHeader);
+    static_assert(MagneticModelHeader::bufferLength <= 64, "same_start compares a header of up to 64 bytes");
+    check_header_copies(counts, "Magnetic model", FILE_NAME_MAGNETIC_MODEL, FILE_TYPE_MAGNETIC_MODEL, magneticHeader);
+
+    // A newer model in a sound copy takes the place of the older in the others (info/magnetic.md): they are removed,
+    // and counted bad, for the repair to make again
+    counts.copiesBad += magneticModel.supersede();
 
     return counts;
 }
@@ -771,6 +782,9 @@ file_repair_counts_t repair_files() {
     repair_data_file(counts, FILE_TYPE_JUPITER_ECLIPSES, 0,
                      [](uint8_t, const uint8_t copy) -> bool { return repair_eclipses(copy); },
                      [](uint8_t, const uint8_t copy) -> bool { return eclipseCalendar.repairHeaderCopies(copy); });
+    repair_data_file(counts, FILE_TYPE_MAGNETIC_MODEL, 0,
+                     [](uint8_t, const uint8_t copy) -> bool { return magneticModel.repair(copy); },
+                     [](uint8_t, const uint8_t copy) -> bool { return magneticModel.repairHeaderCopies(copy); });
 
     for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
         repair_data_file(counts, FILE_TYPE_BACKGROUND_WAYPOINTS, number,

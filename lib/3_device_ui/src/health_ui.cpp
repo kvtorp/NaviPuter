@@ -36,6 +36,8 @@ static const char *data_type_label(const uint8_t fileType) {
             return "Solar cat";
         case FILE_TYPE_JUPITER_ECLIPSES:
             return "Eclipses";
+        case FILE_TYPE_MAGNETIC_MODEL:
+            return "Magnetic";
         case FILE_TYPE_BACKGROUND_WAYPOINTS:
             return "Places";
         case FILE_TYPE_BACKGROUND_INDEX:

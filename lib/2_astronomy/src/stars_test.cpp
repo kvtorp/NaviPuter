@@ -1034,13 +1034,15 @@ static bool make_repair_copies() {
     char positions[DATA_PATH_LENGTH];
     char solar[DATA_PATH_LENGTH];
     char eclipses[DATA_PATH_LENGTH];
+    char magnetic[DATA_PATH_LENGTH];
 
     // The navigator's files, found before switching to the test's copies
     const bool found = navigator_data_file(FILE_NAME_STAR_CATALOGUE, source, sizeof(source)) &&
                        navigator_data_file(FILE_NAME_SOLAR_EPHEMERIS, planets, sizeof(planets)) &&
                        navigator_data_file(FILE_NAME_STAR_POSITIONS, positions, sizeof(positions)) &&
                        navigator_data_file(FILE_NAME_SOLAR_CATALOGUE, solar, sizeof(solar)) &&
-                       navigator_data_file(FILE_NAME_JUPITER_ECLIPSES, eclipses, sizeof(eclipses));
+                       navigator_data_file(FILE_NAME_JUPITER_ECLIPSES, eclipses, sizeof(eclipses)) &&
+                       navigator_data_file(FILE_NAME_MAGNETIC_MODEL, magnetic, sizeof(magnetic));
 
     if (!found) {
         LOG_ERROR("ER1022", "Self test: the navigator's data files to make the repair test's copies from");
@@ -1054,6 +1056,7 @@ static bool make_repair_copies() {
            make_test_copies(FILE_NAME_STAR_POSITIONS, positions, StarPositionsHeader::bufferLength) &&
            make_test_copies(FILE_NAME_SOLAR_CATALOGUE, solar, SolarCatalogHeader::bufferLength) &&
            make_test_copies(FILE_NAME_JUPITER_ECLIPSES, eclipses, EclipsesHeader::bufferLength) &&
+           make_test_copies(FILE_NAME_MAGNETIC_MODEL, magnetic, MAGNETIC_MODEL_HEADER_SIZE) &&
            make_test_planet_copies(planets);
 }
 
@@ -1228,7 +1231,8 @@ static void test_respan(self_test_t *test) {
 
 // The masters a flash holds, made again on an empty one
 static const char *const FLASH_MASTERS[] = { FILE_NAME_STAR_CATALOGUE, FILE_NAME_STAR_POSITIONS, FILE_NAME_SOLAR_CATALOGUE,
-                                             FILE_NAME_SOLAR_EPHEMERIS, FILE_NAME_JUPITER_ECLIPSES };
+                                             FILE_NAME_SOLAR_EPHEMERIS, FILE_NAME_JUPITER_ECLIPSES,
+                                             FILE_NAME_MAGNETIC_MODEL };
 
 // The flash set's test copies taken away, their header copies and folders too, as a new or formatted flash has none
 static bool empty_test_flash() {

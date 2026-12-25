@@ -5,6 +5,7 @@
 #include <places.h>
 #include <geodesy.h>
 #include <angles.h>
+#include <headings.h>
 #include <logging.h>
 #include <string.h>
 #include <math.h>
@@ -120,11 +121,11 @@ void LegView::enter() {
     }
 
     char bearing[24];
-    format_bearing(bearing, sizeof(bearing), course);
+    format_heading(bearing, sizeof(bearing), course, from.position);
     screen.printf("Rhumb %s %.1f nm\n", bearing, distance);
 
     const geodesic_t geodesic = geodesic_inverse(from.position, to.position);
-    format_bearing(bearing, sizeof(bearing), geodesic.initialCourse);
+    format_heading(bearing, sizeof(bearing), geodesic.initialCourse, from.position);
     screen.printf("Great circle %.1f nm\n", geodesic.distance);
     screen.printf("starting on %s", bearing);
     screen.update();
@@ -278,7 +279,7 @@ void RouteView::drawRows() {
         const bool ends = leg_rhumb(*shown, n, &course, &distance);
         const bool current = shown->route.active && shown->route.heading == shown->points[n + 1].slot;
         char bearing[24];
-        format_bearing(bearing, sizeof(bearing), course);
+        format_heading(bearing, sizeof(bearing), course, shown->points[n].position);
 
         if (ends) {
             screen.printf("  %s %.1f nm%s\n", bearing, distance, current ? " now" : "");
@@ -714,7 +715,7 @@ void CurrentLeg::enter() {
     double distance = 0;
     const bool ends = leg_rhumb(followed, to - 1, &course, &distance);
     char bearing[24];
-    format_bearing(bearing, sizeof(bearing), course);
+    format_heading(bearing, sizeof(bearing), course, followed.points[to - 1].position);
 
     if (ends) {
         screen.printf("%s %.1f nm\n", bearing, distance);

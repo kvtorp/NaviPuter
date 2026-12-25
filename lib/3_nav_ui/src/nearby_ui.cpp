@@ -5,6 +5,7 @@
 #include <location_hash.h>
 #include <geodesy.h>
 #include <angles.h>
+#include <headings.h>
 #include <logging.h>
 #include <string.h>
 
@@ -375,7 +376,7 @@ void NearbyPlaces::drawChosen() {
     double nm = 0;
     format_position(positionText, sizeof(positionText), chosen.position);
     loxodrome_course_distance(around, chosen.position, &course, &nm);
-    format_bearing(bearing, sizeof(bearing), course);
+    format_heading(bearing, sizeof(bearing), course, around);
     format_distance(distance, sizeof(distance), nm);
 
     screen.clearScreen();
