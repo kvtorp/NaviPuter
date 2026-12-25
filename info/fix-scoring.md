@@ -249,7 +249,27 @@ fixed and evaluated in the same order every time, and the estimate is the
 **average of the CEP-inliers**, not the winning point itself. Two points
 with similar high scores are expected to share nearly the same CEP-inliers,
 so a change of winner barely moves the average. Two distinct pools of about
-half the points each would mean very degenerate geometry.
+half the points each would not be degenerate geometry, but an error shared by
+part of the sights: a sextant knocked, or the horizon changed, between the
+halves of a round.
+
+**[built]** *What it takes not to converge (tried 2026-12-25, a sweep in the
+PC self test, not kept):* an estimate moves the intercepts only through what
+depends on the observer's place: the Earth's flattening, the Moon's parallax,
+the run. The self test's fixes shrink the movement 100 to 500 times each
+iteration, so the 10-iteration guard is out of reach, short of a run of
+several hundred nm above about 80° latitude. A growing movement needs a jump,
+and the one found is a 2-cycle in the selection: two pool points almost
+equally far from the winner, one or the other the median, each estimate
+moving the intercepts just enough to swap them. The jump is their gap over the
+number averaged, so it reaches `SETTLED_MOVEMENT` only when the spread is tens
+of nm. Triggered by the same six bodies sighted from two places 60 nm apart,
+each half with 0.1′ to 0.5′ of noise, the second half's noise scaled through
+151 steps: 4 of them did not converge, a band of about 3% of the sweep, the
+estimate alternating between two points 2.34 nm apart, CEP50 42 nm. At 5, 20
+and 120 nm apart, none did. Not converging thus shows only on sets that step
+3's spread condemns anyway; a tight set's flip is a fraction of a nm and
+settles.
 
 ### Termination
 
