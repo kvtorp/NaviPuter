@@ -906,6 +906,10 @@ public:
     // and from that the menu
     void resume() override;
 
+    // Before opening: an emergency fix from these two sights alone, numbers in the observation list, the body on the
+    // left hand first (calculate_two_sight_fix); given false, every sight, as Calculate
+    void setHand(bool given, uint32_t left = 0, uint32_t right = 0);
+
 protected:
     void enter() override;
 
@@ -918,12 +922,50 @@ private:
     bool keepToAsk = false;   // Whether to keep a diverged estimate as FIX is still to be asked
     bool asking = false;      // Back from that question
     YesNoInput keepQuestion;
+    bool handGiven = false;   // Two sights, the left and the right
+    uint32_t leftSight = 0;
+    uint32_t rightSight = 0;
 
     // After the question: the estimate kept as FIX if 0 answered it, and what became of it shown
     void keepEstimate();
 
     // Runs the calculation; leaves the outcome in resultMessage and fixFound
     void wrapCalculate();
+};
+
+
+/*
+ * Observations > Two-sight fix: the emergency fix, with no position to start from and only two sights. Of the two
+ * points where their circles cross, the one the navigator stands at has the first body on the left hand and the
+ * second on the right, facing between them; so the navigator says which was on the left, and the fix is that point
+ * alone (calculate_two_sight_fix). The two latest sights of the list are taken, the earlier listed first; then the
+ * result as Calculate shows it
+ */
+class TwoSightFix : public View {
+public:
+    TwoSightFix() : View("Two-sight fix") { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+private:
+    // Kept here rather than on the stack, it holds a full almanac
+    observation_t observation;
+    ChoiceInput sideInput;
+    CalculateIntercepts calculate;
+    bool asked = false;
+
+    // The two latest sights, the earlier first: their numbers in the list, and their lines for the question
+    uint32_t numbers[2] = {};
+    double times[2] = {};
+    char lines[2][24] = {};
+    const char *choices[2] = { lines[0], lines[1] };
+    char contextText[32] = {};
+
+    // The sights that can be used counted, and the two latest found; false if the list could not be read
+    bool wrapFindLatest(uint32_t *count);
 };
 
 

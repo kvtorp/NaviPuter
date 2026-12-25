@@ -278,7 +278,8 @@ bool compute_intercepts(
     const observation_t *rightBody,
     Vector3D *intercept,
     Vector3D *inverseIntercept,
-    pair_check_t *check) {
+    pair_check_t *check,
+    const bool handed) {
 
 /*
  * Calculation:
@@ -294,7 +295,9 @@ bool compute_intercepts(
  * does not depend on the order, and the plane normal changes sign
  * 5. The pair of bodies must be in general position: Not too close (more than 20 degrees), and providing two intercepts
  * that are at a distance of at least 1000 nm, which translates to a z_squared check: z_squared < 0.021
- * Zero-intercept and single-intercept pairs are rejected
+ * Zero-intercept and single-intercept pairs are rejected. Not where the pair is handed: the navigator has said which
+ * body was on the left, so intercept is the position however near its twin, and only circles that do not cross at
+ * all are rejected; how well they cross is still checked, in 6
  * 6. The lines of position must cross well: the azimuth difference at the intercept must be between 20 and 160
  * degrees. Near-parallel lines amplify any altitude error (the first-pass Moon parallax in particular) along the
  * line of position
@@ -324,7 +327,7 @@ bool compute_intercepts(
         return false;
     }
 
-    if (z_squared <= 0.021) {
+    if (z_squared <= (handed ? 0.0 : 0.021)) {
         check->outcome = pair_check_t::BARELY_CROSSING;
         return false;
     }

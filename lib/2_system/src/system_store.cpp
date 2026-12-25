@@ -23,31 +23,6 @@ static StoreHeader storeHeader;
 static DeviceRecord deviceRecord;
 static DeviceRecord deviceOnFile;
 
-/*
- * The device record of before the time log (2026-12-24), its marks those of the first five files alone: read when the
- * record is not, so that the boot count, the clock of the write marks, goes on. Written in the new layout at the next
- * save. To go once every device has saved its store again
- */
-class EarlierDeviceRecord : public LineRecord<27, StoreHeader::bufferLength> {
-public:
-    void into(device_record_t *record) const {
-        *record = device_record_t();
-        record->boots = getInteger(0);
-        record->bootsWithoutCard = getInteger(4);
-        record->selfTestBoot = getInteger(8);
-        record->selfTestPassed = getInteger(12);
-        record->selfTestFailed = getInteger(16);
-
-        for (uint8_t slot = 0; slot < 5; slot++) {
-            record->ownMarks[slot] = getByte(20 + slot);
-        }
-    }
-
-protected:
-    uint32_t getIndex() const override { return 0; }
-};
-
-static EarlierDeviceRecord earlierRecord;
 static HealthLine healthLine;
 static HealthLine healthOnFile;
 static MediumRecord mediumRecord;
@@ -169,25 +144,12 @@ static bool wrap_read_system(const int fd, system_store_t *store) {
         deviceRecord.readAt(0);
     }
 
-    if (deviceRecord.getState() == RecordState::Synced) {
-        store->record = deviceRecord.get();
-        return true;
-    }
-
-    earlierRecord.setFileDescriptor(fd);
-    earlierRecord.reset();
-
-    if (holds(fd, StoreHeader::bufferLength, EarlierDeviceRecord::bufferLength)) {
-        earlierRecord.readAt(0);
-    }
-
-    if (earlierRecord.getState() != RecordState::Synced) {
+    if (deviceRecord.getState() != RecordState::Synced) {
         LOG_ERROR("ER1202", "System store: the device record not sound");
         return false;
     }
 
-    LOG_STATUS("System store: the device record of before the time log, read; saved anew at the next write");
-    earlierRecord.into(&store->record);
+    store->record = deviceRecord.get();
     return true;
 }
 

@@ -597,6 +597,61 @@ static void test_watch(self_test_t *test) {
     }
 }
 
+/*
+ * The emergency fix from two sights (fix-scoring.md, scenario 4): with the body on the left given, the true point is
+ * found; given the other way round, its mirror, far off. Two bodies a third of the horizon apart, so they cut well;
+ * facing between them, the left one is the one whose azimuth the right one's follows clockwise, by under 180
+ */
+static void test_two_sight_fix(self_test_t *test) {
+    const position_coords truth = position_at_lat_lon(45.5, -30.25);
+    const timepoint_t time = sight_time(0);
+    uint8_t bodies[SECTORS];
+    const uint32_t count = choose_bodies(time, truth.location, bodies);
+
+    if (!check_at_least(test, "Two-sight fix: bodies to choose from", count, 3, "")) {
+        return;
+    }
+
+    horizon_position_t first;
+    horizon_position_t second;
+    const bool placed = horizon_position(bodies[0], time, truth.location, &first) &&
+                        horizon_position(bodies[2], time, truth.location, &second);
+    const bool made = placed && clear_working_files() && add_sight(bodies[0], time, truth.location) &&
+                      add_sight(bodies[2], sight_time(1), truth.location);
+
+    if (!check_true(test, "Two-sight fix: two sights made", made)) {
+        return;
+    }
+
+    const double clockwise = fmod(second.azimuth - first.azimuth + 4 * M_PI, 2 * M_PI);
+    const uint32_t left = clockwise < M_PI ? 0 : 1;
+    test_note(test, "Two-sight fix: bodies %u at %.0f and %u at %.0f degrees, observation %lu on the left",
+              (unsigned) bodies[0], first.azimuth * RAD_TO_DEG, (unsigned) bodies[2], second.azimuth * RAD_TO_DEG,
+              (unsigned long) (left + 1));
+
+    fix_result_t result;
+    const bool calculated = calculate_two_sight_fix(left, 1 - left, DEFAULT_SHAPE_RATIO_THRESHOLD, 0, 0, &result);
+    const double miss = calculated && result.outcome == fix_result_t::CONVERGED
+                            ? great_circle_nm(result.position.location, truth.location) : INFINITY;
+    check_at_most(test, "Two-sight fix: left and right as seen, the true point", miss, FIX_TOLERANCE, " nm");
+    check_true(test, "Two-sight fix: one intercept, the observer's", calculated && result.interceptCount == 1);
+
+    fix_result_t mirror;
+    const bool swapped = calculate_two_sight_fix(1 - left, left, DEFAULT_SHAPE_RATIO_THRESHOLD, 0, 0, &mirror);
+    const double mirrorMiss = swapped && mirror.outcome == fix_result_t::CONVERGED
+                                  ? great_circle_nm(mirror.position.location, truth.location) : 0;
+    check_at_least(test, "Two-sight fix: left and right swapped, the mirror point, far off", mirrorMiss, 300, " nm");
+
+    // The other sights are not in a two-sight fix: a third one, far off, changes nothing
+    const bool third = add_sight(bodies[1], sight_time(2), position_at_lat_lon(10, 10).location);
+    fix_result_t withThird;
+    const bool again = third &&
+                       calculate_two_sight_fix(left, 1 - left, DEFAULT_SHAPE_RATIO_THRESHOLD, 0, 0, &withThird);
+    const double thirdMiss = again && withThird.outcome == fix_result_t::CONVERGED
+                                 ? great_circle_nm(withThird.position.location, truth.location) : INFINITY;
+    check_at_most(test, "Two-sight fix: a third sight, far off, left out", thirdMiss, FIX_TOLERANCE, " nm");
+}
+
 // No fix, and why: one sight; the same star twice, a minute apart, too close together to cut
 static void test_no_fix(self_test_t *test) {
     const watch_scenario_t right = { "No fix", 23, 18, 0, false, 0, false };
@@ -627,6 +682,7 @@ void test_fixes(self_test_t *test) {
     test_entered_fixes(test);
     test_watch(test);
     test_no_fix(test);
+    test_two_sight_fix(test);
 
     use_self_test_files(false);
 }

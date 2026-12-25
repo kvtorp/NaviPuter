@@ -96,7 +96,8 @@ bool compute_intercepts(
     const observation_t *rightBody,
     Vector3D *intercept,
     Vector3D *inverseIntercept,
-    pair_check_t *check);
+    pair_check_t *check,
+    bool handed = false);
 
 bool compute_left_intercept(const observation_t *leftBody, const observation_t *rightBody, Vector3D *intercept);
 

@@ -98,6 +98,15 @@ static double *distances = nullptr;
 // For counting the observations before there is memory to load them into
 static observation_t countingObservation;
 
+// An emergency fix from two sights, the left and the right, numbers in the observation list; otherwise all in scope
+typedef struct fix_hand_t {
+    bool given = false;
+    uint32_t left = 0;
+    uint32_t right = 0;
+} fix_hand_t;
+
+static fix_hand_t hand;
+
 
 static double square(const double value) {
     return value * value;
@@ -157,9 +166,14 @@ static void free_working_memory() {
  * Loading and saving the observations
  */
 
-static bool is_in_scope(const observation_t &observation) {
+static bool is_reduced(const observation_t &observation) {
     return observation.state == observation_t::COMPLETE || observation.state == observation_t::INACCURATE ||
            observation.state == observation_t::SUSPECT;
+}
+
+// Of a two-sight fix, its two sights only
+static bool is_in_scope(const observation_t &observation, const uint32_t number) {
+    return is_reduced(observation) && (!hand.given || number == hand.left || number == hand.right);
 }
 
 static bool wrap_load_sights(fix_result_t *result) {
@@ -173,7 +187,7 @@ static bool wrap_load_sights(fix_result_t *result) {
             return false;
         }
 
-        result->sightCount += is_in_scope(countingObservation) ? 1 : 0;
+        result->sightCount += is_in_scope(countingObservation, number) ? 1 : 0;
     }
 
     if (result->sightCount > FIX_MAX_SIGHTS) {
@@ -201,7 +215,7 @@ static bool wrap_load_sights(fix_result_t *result) {
             return false;
         }
 
-        if (!is_in_scope(countingObservation)) {
+        if (!is_in_scope(countingObservation, number)) {
             continue;
         }
 
@@ -370,7 +384,52 @@ static void count_rejection(const pair_check_t &check, fix_result_t *result) {
     result->pairsCuttingBadly += check.outcome == pair_check_t::CROSSING_BADLY ? 1 : 0;
 }
 
+// The index among the sights of an observation's number; sightCount if not loaded
+static uint32_t sight_index(const uint32_t number) {
+    uint32_t index = 0;
+
+    while (index < sightCount && sights[index].number != number) {
+        index++;
+    }
+
+    return index;
+}
+
+// The emergency fix: the left-handed intercept of the pair as the navigator gave it, the observer's, alone
+static void compute_handed_intercept(fix_result_t *result) {
+    const uint32_t left = sight_index(hand.left);
+    const uint32_t right = sight_index(hand.right);
+
+    if (left >= sightCount || right >= sightCount || left == right) {
+        LOG_STATUS("Two-sight fix: observations %lu and %lu are not two reduced sights",
+                   (unsigned long) (hand.left + 1), (unsigned long) (hand.right + 1));
+        return;
+    }
+
+    Vector3D intercept;
+    Vector3D inverseIntercept;
+    pair_check_t check;
+
+    const bool accepted = compute_intercepts(&sights[left].observation, &sights[right].observation, &intercept,
+                                             &inverseIntercept, &check, true);
+
+    if (!accepted) {
+        log_rejection(left, right, check);
+        count_rejection(check, result);
+        return;
+    }
+
+    LOG_STATUS("Two-sight fix: observation %lu on the left, %lu on the right", (unsigned long) (hand.left + 1),
+               (unsigned long) (hand.right + 1));
+    add_intercept(left, right, intercept);
+}
+
 static void compute_all_intercepts(fix_result_t *result) {
+    if (hand.given) {
+        compute_handed_intercept(result);
+        return;
+    }
+
     for (uint32_t left = 0; left < sightCount; left++) {
         for (uint32_t right = left + 1; right < sightCount; right++) {
             Vector3D intercept;
@@ -1129,7 +1188,7 @@ static result_observation_t describe_observation(const uint32_t number, observat
 
     const bool positioned = result.outcome == fix_result_t::CONVERGED || result.outcome == fix_result_t::DIVERGED;
 
-    if (!positioned || !is_in_scope(*observation)) {
+    if (!positioned || !is_reduced(*observation)) {
         LOG_STATUS("Observation %lu, %s, %s: not reduced at the fix", (unsigned long) (number + 1), name, verdict);
         return entry;
     }
@@ -1307,6 +1366,18 @@ bool calculate_fix(const double shapeRatioThreshold, const double runCourse, con
     free_working_memory();
 
     LOG_STATUS("Fix calculation took %lu us", (unsigned long) (micros() - started));
+
+    return calculated;
+}
+
+bool calculate_two_sight_fix(const uint32_t leftNumber, const uint32_t rightNumber, const double shapeRatioThreshold,
+                             const double runCourse, const double runSpeed, fix_result_t *result) {
+    hand.given = true;
+    hand.left = leftNumber;
+    hand.right = rightNumber;
+
+    const bool calculated = calculate_fix(shapeRatioThreshold, runCourse, runSpeed, result);
+    hand = fix_hand_t();
 
     return calculated;
 }

@@ -78,6 +78,12 @@ void CalculateIntercepts::keepEstimate() {
 }
 
 
+void CalculateIntercepts::setHand(const bool given, const uint32_t left, const uint32_t right) {
+    handGiven = given;
+    leftSight = left;
+    rightSight = right;
+}
+
 void CalculateIntercepts::wrapCalculate() {
     fixFound = false;
 
@@ -86,8 +92,12 @@ void CalculateIntercepts::wrapCalculate() {
     const scalar_p speed = Persistence.getSpeed();
     const bool running = course.provenance != NOT_SET && speed.provenance != NOT_SET && speed.value > 0;
 
-    const bool calculated = calculate_fix(Persistence.getShapeRatioThreshold(), running ? course.value : 0,
-                                          running ? speed.value : 0, &result);
+    const double runCourse = running ? course.value : 0;
+    const double runSpeed = running ? speed.value : 0;
+    const double threshold = Persistence.getShapeRatioThreshold();
+    const bool calculated = handGiven
+                                ? calculate_two_sight_fix(leftSight, rightSight, threshold, runCourse, runSpeed, &result)
+                                : calculate_fix(threshold, runCourse, runSpeed, &result);
 
     if (!calculated && result.sightCount > FIX_MAX_SIGHTS) {
         snprintf(resultMessage, sizeof(resultMessage), "Too many sights\n%lu, at most %lu",

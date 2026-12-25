@@ -37,4 +37,14 @@ constexpr double FIX_MAX_RUN = 20.0;
  */
 bool calculate_fix(double shapeRatioThreshold, double runCourse, double runSpeed, fix_result_t *result);
 
+/*
+ * The emergency fix from two sights, the left and the right (info/fix-scoring.md, scenario 4): numbers in the
+ * observation list, of the body on the navigator's left hand and the one on the right, facing between them. Of the
+ * two points where their circles cross, the left-handed one is the observer's, so no pool is needed to tell them
+ * apart; the other observations are left out, and keep their verdicts. As calculate_fix otherwise; NO_FIX if the pair
+ * does not cut, the reason counted in the result
+ */
+bool calculate_two_sight_fix(uint32_t leftNumber, uint32_t rightNumber, double shapeRatioThreshold, double runCourse,
+                             double runSpeed, fix_result_t *result);
+
 #endif //NAVIPUTER_STARS_FIX_H

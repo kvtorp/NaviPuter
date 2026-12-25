@@ -203,6 +203,8 @@ Page *getRootMenu() {
     observations->add(new ClearObservations());
     observations->add(new ResetObservations());
     observations->add(new PlotResult());
+    // Without a position, from two sights and which was on the left
+    observations->add(new TwoSightFix());
     // Ways to find the time from the sky
     MenuBase *timeMenu = ortho->add(new MenuBase("Time"));
     timeMenu->add(new EclipseList());
