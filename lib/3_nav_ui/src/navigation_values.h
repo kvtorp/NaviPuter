@@ -246,4 +246,47 @@ protected:
     void enter() override;
 };
 
+
+/*
+ * The values on value pages (info/menus.md): each shown with where it came from, its keys under it. The pages that act
+ * on them are given by the menu tree, as they are also asked for by the calculations that find a value missing
+ */
+
+// The origin or the destination: the position on two lines, and set or calculated
+class PlaceValue : public ValuePage {
+public:
+    explicit PlaceValue(const bool origin) : ValuePage(origin ? "Origin" : "Destination"), origin(origin) { }
+
+protected:
+    uint8_t describe() override;
+
+private:
+    const bool origin;
+};
+
+// A course, speed, distance or duration: the value with its unit, and set or calculated
+class ScalarValue : public ValuePage {
+public:
+    enum scalar_kind_t { COURSE, SPEED, DISTANCE, DURATION };
+
+    explicit ScalarValue(const scalar_kind_t kind)
+        : ValuePage(kind == COURSE ? "Course" : kind == SPEED ? "Speed" : kind == DISTANCE ? "Distance" : "Duration"),
+          kind(kind) { }
+
+protected:
+    uint8_t describe() override;
+
+private:
+    const scalar_kind_t kind;
+};
+
+// The odometer: the distance travelled since it was cleared
+class OdometerValue : public ValuePage {
+public:
+    OdometerValue() : ValuePage("Odometer") { }
+
+protected:
+    uint8_t describe() override;
+};
+
 #endif //NAVIPUTER_NAVIGATION_VALUES_H

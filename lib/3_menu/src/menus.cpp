@@ -7,6 +7,10 @@
 #include <device_ui.h>
 #include <stars_ui.h>
 #include <file_check.h>
+#include <device_clock.h>
+#include <persistence.h>
+#include <places.h>
+#include <angles.h>
 #include "menus.h"
 #include "splash.h"
 
@@ -15,18 +19,72 @@
 // The colour of what must be seen, yellow, as a call to the user is: red by its brightness at night
 static constexpr uint16_t MARK_COLOUR = TFT_YELLOW;
 
-void MainMenu::enter() {
-    MenuBase::enter();
-
+// The start page's top lines: the warning, in the colour of what must be seen, or Now and the last fix
+void MainMenu::printStatus() {
     const bool flashLost = !flash_mounted();
-    if (!flashLost && !files_marked()) {
+
+    if (flashLost || files_marked()) {
+        screen.canvas->setTextColor(MARK_COLOUR, TFT_BLACK);
+        screen.println(flashLost ? "! Flash does not" : "! Files: repair");
+        screen.println(flashLost ? "mount: Device >" : "needed: Device >");
+        screen.println(flashLost ? "Maint. > Format" : "Health > File check");
+        screen.canvas->setTextColor(TFT_WHITE, TFT_BLACK);
         return;
     }
 
-    screen.println("");
-    screen.canvas->setTextColor(MARK_COLOUR, TFT_BLACK);
-    screen.print(flashLost ? "! Flash does not mount" : "! Files: repair needed");
-    screen.canvas->setTextColor(TFT_WHITE, TFT_BLACK);
+    // Now is set by the navigator, not a running clock: the line says what was set, the year on Now's own page
+    const timepoint_t now = get_now();
+    screen.printf("Now %02lu-%02lu %02lu:%02lu\n", (unsigned long) now.month, (unsigned long) now.day,
+                  (unsigned long) now.hour, (unsigned long) now.minute);
+
+    const position_p fix = places.fix();
+    char position[32] = "";
+
+    if (fix.provenance != NOT_SET) {
+        format_position_line(position, sizeof(position), fix.position);
+    }
+
+    screen.println(fix.provenance == NOT_SET ? "No fix" : fix.provenance == CALCULATED ? "Fix, NOT converged" : "Fix");
+    screen.println(position);
+}
+
+void MainMenu::enter() {
+    screen.clearScreen();
+    printStatus();
+
+    // The passage, where any of it is set
+    const scalar_p course = Persistence.getCourse();
+    const scalar_p speed = Persistence.getSpeed();
+    char line[48] = "";
+    size_t length = 0;
+
+    if (course.provenance != NOT_SET) {
+        char bearing[24];
+        format_bearing(bearing, sizeof(bearing), course.value);
+        const int written = snprintf(line, sizeof(line), "%s ", bearing);
+        length = written > 0 && (size_t) written < sizeof(line) ? (size_t) written : 0;
+    }
+
+    if (speed.provenance != NOT_SET) {
+        snprintf(line + length, sizeof(line) - length, "%.1f kn", speed.value);
+    }
+
+    screen.println(line);
+
+    // The choices, a row of keys a line
+    for (uint32_t row = 0; row * 3 < entryCount; row++) {
+        char choices[48] = "";
+        size_t used = 0;
+
+        for (uint32_t n = row * 3; n < row * 3 + 3 && n < entryCount && used < sizeof(choices) - 1; n++) {
+            const int written = snprintf(choices + used, sizeof(choices) - used, "%s%c %s", used == 0 ? "" : " ",
+                                         choice_key(n), labels[n]);
+            used += written > 0 ? (size_t) written : 0;
+        }
+
+        screen.println(choices);
+    }
+
     screen.update();
 }
 
@@ -107,23 +165,120 @@ void Welcome::leaveView() {
 }
 
 
+/*
+ * The help Opt shows (the user, 2026-12-25), a screen each, about 20 characters a line: the keys a page does not say,
+ * and what a setting is for. The silent features are told here (q, X, Tab, the Moon first and last)
+ */
+static const char *const HELP_START =
+    "Keys in a block:\n1 2 3 / Q W E / A S\nEsc: back a page\nOpt: help, where ?\nis shown, else the\n"
+    "splash; Esc there:\nnight mode";
+static const char *const HELP_EXECUTE =
+    "The plan's bodies,\nin the plan's order\nX skips a body\nPlanisphere: Q zooms\nto a slice, W whole\n"
+    "List or chart: Plan\ndisplay, Settings";
+static const char *const HELP_PLAN =
+    "A round of sights,\nplanned by body\nThe Moon first and\nlast: the two agree\nonly if the watch\nis right";
+static const char *const HELP_PLANISPHERE =
+    "The sky at the plan\nQ zooms to a slice\nW the whole sky\nArrows , . ; / mark\nthe next body\nNorth always up";
+static const char *const HELP_TWO_SIGHT =
+    "No position needed\nThe 2 latest sights\nFacing between the\nbodies: which was\non your left\nA rough fix, no\nrings";
+static const char *const HELP_LIGHT_SEEN =
+    "A light by what is\nseen: kind, flashes\nin a group, colour,\nperiod. Tab at each\ngroup's start times\n"
+    "the period. Nearest\nfirst, then near";
+static const char *const HELP_SHAPE_RATIO =
+    "CEP75/CEP50 limit:\nabove, HEAVY TAIL;\nat or under it,\nCONSISTENT. Normal\nscatter 1.41-1.71\n"
+    "Default 2.0, to set\nfrom real sights";
+static const char *const HELP_PLAN_DISPLAY =
+    "How Execute shows\nthe plan: a list,\nor the planisphere\nA plan without a\ntime: always a list";
+static const char *const HELP_PLACE =
+    "Where calculations\nstart, or go to\n1 Type it  2 From\nthe fix  3 From a\nwaypoint  Q Nearby\n"
+    "W Clear: asks, and\n0 clears";
+static const char *const HELP_SCALAR =
+    "1 Set: type it\nW Clear: asks, and\n0 clears\nCalculations set\nit too: shown as\ncalculated";
+static const char *const HELP_ODOMETER =
+    "Distance travelled\n1 Travel: origin to\ndestination added,\nthe destination the\norigin now\n"
+    "W Clear: asks, and\n0 clears";
+static const char *const HELP_NOW =
+    "The time as set:\nnot a running clock\nSet it before each\nround of sights\n1 Date  2 Time, UTC";
+
+
 Page *getRootMenu() {
-    MenuBase *mainMenu = new MainMenu();
+    MainMenu *start = new MainMenu();
+    start->helpNote = HELP_START;
 
-    MenuBase *positions = mainMenu->add(new MenuBase("Positions"));
+    // The pages more than one menu opens: each made once
+    Page *executePlan = new ExecutePlan();
+    executePlan->helpNote = HELP_EXECUTE;
+    Page *newSight = new ObservationWizard("New sight");
+    Page *calculate = new CalculateIntercepts();
 
-    MenuBase *origin = positions->add(new MenuBase("Origin"));
-    Page *originWizard = origin->add(new OriginPointWizard());
-    Page *originFromFix = origin->add(new PlaceFromFix("From last fix", true));
-    Page *originFromWaypoint = origin->add(new FindWaypoint("From waypoint", FIND_ORIGIN));
-    origin->add(new DisplayOrigin());
-    origin->add(new ClearOrigin());
-    origin->add(new NearbyPlaces(true));
+    // ************** 1 2 3: the sights' three steps, as the work goes
+    start->add(executePlan, "Exec");
+    start->add(newSight, "Sight");
+    start->add(calculate, "Fix");
 
-    MenuBase *destination = positions->add(new MenuBase("Destination"));
-    Page *destinationWizard = destination->add(new DestinationPointWizard());
-    Page *destinationFromFix = destination->add(new PlaceFromFix("From last fix", false));
-    Page *destinationFromWaypoint = destination->add(new FindWaypoint("From waypoint", FIND_DESTINATION));
+    // ************** Q: Sky, the sights and their plan
+    MenuBase *sky = start->add(new MenuBase("Sky"), "Sky");
+    sky->add(executePlan);
+    sky->add(newSight);
+    sky->add(calculate);
+    // Without a position, from two sights and which was on the left
+    sky->add(new TwoSightFix())->helpNote = HELP_TWO_SIGHT;
+    sky->add(new PlotResult());
+
+    MenuBase *observations = sky->add(new MenuBase("Observations"));
+    observations->add(new ListObservations());
+    observations->add(new ClearObservations());
+    observations->add(new ResetObservations());
+
+    MenuBase *plan = sky->add(new MenuBase("Plan"));
+    plan->helpNote = HELP_PLAN;
+    plan->add(new PlanWizard())->helpNote = HELP_PLAN;
+    plan->add(new ShowPlan());
+    plan->add(new SkyList());
+    plan->add(new SkyPlanisphere())->helpNote = HELP_PLANISPHERE;
+    // Without a position: the sky of every twilight of the date
+    plan->add(new TwilightSky());
+    plan->add(new ClearPlan());
+
+    // ************** W: Time
+    MenuBase *time = start->add(new MenuBase("Time"), "Time");
+    ValuePage *now = static_cast<ValuePage *>(time->add(new NowValue()));
+    now->helpNote = HELP_NOW;
+    now->add('1', "Date", new DateWizard());
+    now->add('2', "Time", new TimeWizard());
+    time->add(new DayAlmanacView());
+    time->add(new AlmanacChooser());
+    // The lunar distances as the sights go: plan, then shoot; or one at once
+    MenuBase *lunar = time->add(new MenuBase("Lunar distances"));
+    lunar->add(new LunarExecute());
+    lunar->add(new LunarPlanView());
+    lunar->add(new LunarDistanceWizard());
+    time->add(new EclipseList());
+
+    // ************** E: Places
+    MenuBase *placesMenu = start->add(new MenuBase("Places"), "Place");
+
+    Page *originWizard = new OriginPointWizard();
+    Page *originFromFix = new PlaceFromFix("From last fix", true);
+    Page *originFromWaypoint = new FindWaypoint("From waypoint", FIND_ORIGIN);
+    ValuePage *origin = static_cast<ValuePage *>(placesMenu->add(new PlaceValue(true)));
+    origin->helpNote = HELP_PLACE;
+    origin->add('1', "Type", originWizard);
+    origin->add('2', "Fix", originFromFix);
+    origin->add('3', "Waypt", originFromWaypoint);
+    origin->add('q', "Nearby", new NearbyPlaces(true));
+    origin->add('w', "Clear", new ClearOrigin());
+
+    Page *destinationWizard = new DestinationPointWizard();
+    Page *destinationFromFix = new PlaceFromFix("From last fix", false);
+    Page *destinationFromWaypoint = new FindWaypoint("From waypoint", FIND_DESTINATION);
+    ValuePage *destination = static_cast<ValuePage *>(placesMenu->add(new PlaceValue(false)));
+    destination->helpNote = HELP_PLACE;
+    destination->add('1', "Type", destinationWizard);
+    destination->add('2', "Fix", destinationFromFix);
+    destination->add('3', "Waypt", destinationFromWaypoint);
+    destination->add('q', "Nearby", new NearbyPlaces(false));
+    destination->add('w', "Clear", new ClearDestination());
 
     // When a calculation finds a place missing: the same three ways to set it, the same pages
     PlaceStep *originStep = new PlaceStep("No origin set", true);
@@ -134,106 +289,78 @@ Page *getRootMenu() {
     destinationStep->add(destinationWizard);
     destinationStep->add(destinationFromFix);
     destinationStep->add(destinationFromWaypoint);
-    destination->add(new DisplayDestination());
-    destination->add(new ClearDestination());
-    destination->add(new NearbyPlaces(false));
 
-    MenuBase *course = positions->add(new MenuBase("Course/Speed"));
-    Page *courseWizard = course->add(new CourseWizard());
-    course->add(new DisplayCourse());
-    course->add(new ClearCourse());
-    course->add(new SpeedWizard());
-    course->add(new DisplaySpeed());
-    course->add(new ClearSpeed());
-
-    MenuBase *distance = positions->add(new MenuBase("Distance"));
-    Page *distanceWizard = distance->add(new DistanceWizard());
-    distance->add(new DisplayDistance());
-    distance->add(new ClearDistance());
-
-    // Duration has its screens, and waits for its menu: DurationWizard, DisplayDuration, ClearDuration
-
-    MenuBase *waypointsMenu = positions->add(new MenuBase("Waypoints"));
+    MenuBase *waypointsMenu = placesMenu->add(new MenuBase("Waypoints"));
     waypointsMenu->add(new FindWaypoint());
     waypointsMenu->add(new NewWaypoint());
     waypointsMenu->add(new SavePositionWaypoint("Save the fix", true));
     waypointsMenu->add(new SavePositionWaypoint("Save the origin", false));
-    waypointsMenu->add(new FindLight());
-    waypointsMenu->add(new IdentifyLight());
 
-    MenuBase *odometer = positions->add(new MenuBase("Odometer"));
-    odometer->add(new DisplayOdometer());
-    odometer->add(new ClearOdometer());
-    odometer->add(new TravelToDestination());
+    placesMenu->add(new FindLight());
+    placesMenu->add(new IdentifyLight())->helpNote = HELP_LIGHT_SEEN;
 
-    MenuBase *routes = positions->add(new MenuBase("Routes"));
+    MenuBase *routes = placesMenu->add(new MenuBase("Routes"));
     RouteView *routeView = new RouteView();
     routes->add(new RouteList(routeView));
     routes->add(new NewRoute(routeView));
     routes->add(new CurrentLeg());
 
-    MenuBase *loxo = mainMenu->add(new MenuBase("Loxo Calcs"));
-    loxo->add(new LoxoDistanceWizard(originStep, destinationStep));
-    loxo->add(new LoxoDestinationWizard(originStep, courseWizard, distanceWizard));
-    loxo->add(new CourseOffsetCalculationWizard(originStep, destinationStep));
-    loxo->add(new GreatCircleWizard(originStep, destinationStep));
+    // ************** A: Passage, the values of the way and the calculations on them
+    MenuBase *passage = start->add(new MenuBase("Passage"), "Passage");
 
-    MenuBase *ortho = mainMenu->add(new MenuBase("Ortho"));
-    MenuBase *almanacMenu = ortho->add(new MenuBase("Almanac"));
-    almanacMenu->add(new DateWizard());
-    almanacMenu->add(new TimeWizard());
-    almanacMenu->add(new DisplayDate());
-    almanacMenu->add(new DisplayTime());
-    almanacMenu->add(new AlmanacChooser());
-    almanacMenu->add(new DayAlmanacView());
-    // Before the observations, as the work goes: plan, then shoot
-    MenuBase *plan = ortho->add(new MenuBase("Plan"));
-    plan->add(new PlanWizard());
-    plan->add(new ShowPlan());
-    plan->add(new ExecutePlan());
-    plan->add(new SkyList());
-    plan->add(new SkyPlanisphere());
-    plan->add(new ClearPlan());
-    // Without a position: the sky of every twilight of the date
-    plan->add(new TwilightSky());
-    MenuBase *observations = ortho->add(new MenuBase("Observations"));
-    observations->add(new ObservationWizard());
-    observations->add(new ListObservations());
-    observations->add(new CalculateIntercepts());
-    observations->add(new ClearObservations());
-    observations->add(new ResetObservations());
-    observations->add(new PlotResult());
-    // Without a position, from two sights and which was on the left
-    observations->add(new TwoSightFix());
-    // Ways to find the time from the sky
-    MenuBase *timeMenu = ortho->add(new MenuBase("Time"));
-    timeMenu->add(new EclipseList());
-    // The lunar distances as the sights go: plan, then shoot; or one at once
-    timeMenu->add(new LunarPlanView());
-    timeMenu->add(new LunarExecute());
-    timeMenu->add(new LunarDistanceWizard());
-    MenuBase *settings = ortho->add(new MenuBase("Settings"));
-    settings->add(new HeightOfEyeWizard());
-    settings->add(new IndexErrorWizard());
-    settings->add(new ShapeRatioWizard());
-    settings->add(new PlanViewChoice());
+    Page *courseWizard = new CourseWizard();
+    Page *distanceWizard = new DistanceWizard();
+    ValuePage *course = static_cast<ValuePage *>(passage->add(new ScalarValue(ScalarValue::COURSE)));
+    course->add('1', "Set", courseWizard);
+    course->add('w', "Clear", new ClearCourse());
+    ValuePage *speed = static_cast<ValuePage *>(passage->add(new ScalarValue(ScalarValue::SPEED)));
+    speed->add('1', "Set", new SpeedWizard());
+    speed->add('w', "Clear", new ClearSpeed());
+    ValuePage *distance = static_cast<ValuePage *>(passage->add(new ScalarValue(ScalarValue::DISTANCE)));
+    distance->add('1', "Set", distanceWizard);
+    distance->add('w', "Clear", new ClearDistance());
+    ValuePage *duration = static_cast<ValuePage *>(passage->add(new ScalarValue(ScalarValue::DURATION)));
+    duration->add('1', "Set", new DurationWizard());
+    duration->add('w', "Clear", new ClearDuration());
 
-    // Maintenance is to have refreshing the copies as well
-    MenuBase *device = mainMenu->add(new MenuBase("Device"));
+    for (ValuePage *value : { course, speed, distance, duration }) {
+        value->helpNote = HELP_SCALAR;
+    }
+
+    ValuePage *odometer = static_cast<ValuePage *>(passage->add(new OdometerValue()));
+    odometer->helpNote = HELP_ODOMETER;
+    odometer->add('1', "Travel to dest.", new TravelToDestination());
+    odometer->add('w', "Clear", new ClearOdometer());
+
+    MenuBase *calculations = passage->add(new MenuBase("Calculate"));
+    calculations->add(new LoxoDistanceWizard(originStep, destinationStep));
+    calculations->add(new LoxoDestinationWizard(originStep, courseWizard, distanceWizard));
+    calculations->add(new CourseOffsetCalculationWizard(originStep, destinationStep));
+    calculations->add(new GreatCircleWizard(originStep, destinationStep));
+
+    // ************** S: Device, its health, settings and maintenance
+    MenuBase *device = start->add(new MenuBase("Device"), "Device");
     MenuBase *health = device->add(new MenuBase("Health"));
     health->add(new HealthScreen());
     health->add(new SelfTest());
     Page *fileCheck = health->add(new FileCheck());
     health->add(new BackgroundCheck());
     health->add(new FileRepair());
+
+    MenuBase *settings = device->add(new MenuBase("Settings"));
+    settings->add(new HeightOfEyeWizard());
+    settings->add(new IndexErrorWizard());
+    settings->add(new ShapeRatioWizard())->helpNote = HELP_SHAPE_RATIO;
+    settings->add(new PlanViewChoice())->helpNote = HELP_PLAN_DISPLAY;
+    settings->add(new NightChoice());
+    settings->add(new LoggingChoice());
+
+    // Maintenance is to have refreshing the copies as well
     MenuBase *maintenance = device->add(new MenuBase("Maintenance"));
     maintenance->add(new VitalsScreen());
-    maintenance->add(new LoggingChoice());
     maintenance->add(new FlashSpanWizard());
     maintenance->add(new CompactWaypoints());
     maintenance->add(new FormatFlash());
-    // A plain place until the menu redesign
-    device->add(new NightChoice());
 
-    return new Welcome(mainMenu, fileCheck);
+    return new Welcome(start, fileCheck);
 }

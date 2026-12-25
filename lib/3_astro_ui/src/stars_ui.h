@@ -901,8 +901,9 @@ class CalculateIntercepts : public CalculationBase {
 public:
     CalculateIntercepts() : CalculationBase("Calculate") { }
 
-    // Only the result with a fix returns here. A fix not converging: what that means, then whether to keep the
-    // estimate as FIX anyway. Then the warning of the Moon off the stars, if it is, then the run, as Plot shows it,
+    // Only the result with a fix returns here. A fix not converging: what that means, then the choice of taking the
+    // estimate as FIX anyway, by a key that says so, and only then the question, 0 taking it (info/menus.md, section
+    // 6: the key that starts a dangerous action names it, so that a reflexive 0 never takes a fix that is none). Then the warning of the Moon off the stars, if it is, then the run, as Plot shows it,
     // and from that the menu
     void resume() override;
 
@@ -919,8 +920,10 @@ private:
     bool fixFound = false;    // The calculation gave a position, kept as FIX
     bool moonToShow = false;  // The warning of the Moon is still to be shown
     bool divergenceToShow = false;  // What not converging means is still to be shown
-    bool keepToAsk = false;   // Whether to keep a diverged estimate as FIX is still to be asked
-    bool asking = false;      // Back from that question
+    bool keepToAsk = false;   // Whether to keep a diverged estimate as FIX is still to be offered
+    bool offering = false;    // Back from that choice
+    bool asking = false;      // Back from the question after it
+    ChoiceInput keepChoice;
     YesNoInput keepQuestion;
     bool handGiven = false;   // Two sights, the left and the right
     uint32_t leftSight = 0;
@@ -1179,7 +1182,7 @@ void describe_index_correction(char *text, size_t size, double correction);
 // How Plan > Execute shows the plan: 1 the list, 2 the planisphere; kept at once. Other keys nothing, Esc leaves
 class PlanViewChoice : public View {
 public:
-    PlanViewChoice() : View("Execute as") { }
+    PlanViewChoice() : View("Plan display") { }
 
     bool notifyCharacter(char c) override;
 

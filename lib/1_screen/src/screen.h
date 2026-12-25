@@ -79,6 +79,25 @@ public:
     // over its room
     virtual bool takesTyping() const { return false; }
 
+    /*
+     * What Opt shows on this page (the user, 2026-12-25): its keys, and what it is for; a mark at the top right says
+     * there is some. An input, or a question, shows the help of the page that opened it. Null where there is none: Opt
+     * then goes to the start, as it does from the help itself, so that Opt twice always does
+     */
+    const char *helpText() const;
+
+    // The help of this page, as the menu tree gives it (menus.cpp); none unless given
+    const char *helpNote = nullptr;
+
+protected:
+    // This page's own help: unless overridden, helpNote
+    virtual const char *help() const { return helpNote; }
+
+    // Whether help is the page's that opened it, as an input's is
+    virtual bool helpFromParent() const { return false; }
+
+public:
+
 protected:
     Page *parent = nullptr;
 
@@ -135,13 +154,26 @@ public:
 constexpr uint8_t PROMPTED_LINES = 6;
 constexpr uint8_t SCREEN_LINES = 7;
 
-// A menu takes no typing, a number opens an entry: its lines, the most entries it can show
+/*
+ * The keys of numbered choices, in menus and on pages alike (the user, 2026-12-25): a block in the keyboard's left
+ * corner, found by feel from its edge rather than counted along the row in the dark. 1 2 3, then Q W E under them, then
+ * A S D. 0 is never among them: it is for the 1/0 questions alone (info/ui-consistency.md, R1)
+ */
+constexpr uint8_t CHOICE_KEYS = 9;
+
+// The choice a key makes, from 0, letters in either case; -1 for a key that is none
+int32_t choice_index(char c);
+
+// The key of choice n, as a label shows it: a digit, or a letter in upper case
+char choice_key(uint32_t n);
+
+// A menu takes no typing, a choice key opens an entry: its lines, the most entries it can show
 constexpr uint8_t MENU_MAX_ENTRIES = SCREEN_LINES;
 
-// The entries, numbered from 1; a number opens that entry
+// The entries, each on its line under its choice key; the key opens that entry
 class MenuBase : public Page {
 public:
-    explicit MenuBase(const char *n) : Page(n) { }
+    explicit MenuBase(const char *n, const uint8_t capacity = MENU_MAX_ENTRIES) : Page(n), capacity(capacity) { }
 
     // Adds an entry, and returns it, for building the menu tree. An entry that does not fit stops the device: the
     // menus are built at startup, so this shows on the first boot, with a backtrace on Serial
@@ -157,9 +189,44 @@ protected:
     // A line above the entries, such as the question a menu answers; it takes the room of one entry
     const char *heading = nullptr;
 
-private:
-    Page *entries[MENU_MAX_ENTRIES] = {};
+    Page *entries[CHOICE_KEYS] = {};
     uint8_t entryCount = 0;
+
+private:
+    // The most entries: the lines of the screen, or a start page that lays them out its own way, up to CHOICE_KEYS
+    const uint8_t capacity;
+};
+
+
+/*
+ * One value on one page (info/menus.md, the value page): what it is and where it came from, and under it the keys that
+ * act on it, each row of keys on a line of its own, as the keyboard has them: 1 2 3, Q W E, A S D. Clear is always W.
+ * An action leaves back here, and the page shows the value as it is now
+ */
+class ValuePage : public View {
+public:
+    explicit ValuePage(const char *n) : View(n) { }
+
+    // An action on the value, under a choice key, with a short label as "Type"; returns it, for building the tree
+    Page *add(char key, const char *label, Page *action);
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void enter() override;
+
+    // The value's lines, at most four: returns how many
+    virtual uint8_t describe() = 0;
+
+private:
+    typedef struct value_action_t {
+        char key;
+        const char *label;
+        Page *page;
+    } value_action_t;
+
+    value_action_t actions[CHOICE_KEYS] = {};
+    uint8_t actionCount = 0;
 };
 
 
@@ -209,6 +276,9 @@ class Screen {
 public:
     M5Canvas *canvas = nullptr;
     Message message;
+
+    // The help Opt shows, until a key is pressed
+    Message helpPage;
 
     // Allocates the canvas, once: the size of the whole display
     void init(M5Canvas *c);
@@ -428,6 +498,12 @@ public:
     InputBase() : Page("") { }
 
     void notifyEsc() override;
+
+protected:
+    // An input's help is the page's that asks it
+    bool helpFromParent() const override { return true; }
+
+public:
 
     bool set = false;
     bool skipped = false;

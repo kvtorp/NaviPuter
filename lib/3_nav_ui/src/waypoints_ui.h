@@ -127,7 +127,7 @@ private:
 // Device > Maintenance > Waypoints: the counts of waypoints and of deleted slots, and compacting the file, which 0 does
 class CompactWaypoints : public GuardedAction {
 public:
-    CompactWaypoints() : GuardedAction("Waypoints") { }
+    CompactWaypoints() : GuardedAction("Compact waypoints") { }
 
 protected:
     bool ask(char *text, size_t size) override;

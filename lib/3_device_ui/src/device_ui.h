@@ -27,6 +27,17 @@ protected:
 };
 
 
+// Now, as the navigator set it, on a value page (info/menus.md): the date with its weekday, and the time, UTC. Not a
+// running clock (device_clock.h); its keys set the date and the time
+class NowValue : public ValuePage {
+public:
+    NowValue() : ValuePage("Now") { }
+
+protected:
+    uint8_t describe() override;
+};
+
+
 class DateWizard : public WizardBase {
 public:
     DateWizard() : WizardBase("Set date") { }

@@ -5,16 +5,20 @@ info/release-checklist.md), and the port free: close the serial monitor first.
 
     python tools/serial_keys.py OUT KEYS STOP [--ready LINE] [--timeout S] [--gap S] [--port COM5]
 
-KEYS is typed one key at a time, --gap seconds apart: characters as they are, and {O} Opt (back to the start
-screen), {E} Enter, {X} Esc, {T} Tab, {D} Del, {W} a second's wait. STOP is a line of the log to stop at, such as
-"SELFTEST DONE"; --ready waits for a line before typing, such as "Init done" after a reset. The log is written to OUT
-as it comes. Prints STOP SEEN or TIMEOUT.
+KEYS is typed one key at a time, --gap seconds apart: characters as they are, and {O} Opt, {E} Enter, {X} Esc, {T}
+Tab, {D} Del, {W} a second's wait. Opt shows a page's help where it has some, and goes to the splash from the help or
+from a page without, so {O}{W}{O}{W} reaches the splash from anywhere, and {E} then opens the start page. STOP is a
+line of the log to stop at, such as "SELFTEST DONE"; --ready waits for a line before typing, such as "Init done"
+after a reset. The log is written to OUT as it comes. Prints STOP SEEN or TIMEOUT. USB serial sends the last bytes
+only when more follow, so a STOP on the last line of a quiet screen may never be seen: stop on a later line.
 
-Examples, from any screen, Device > Health: the health screen, {O}{W}{E}{W}41{W}1, its pages turned with . and ;; the
-self test, {O}{W}{E}{W}41{W}2 and SELFTEST DONE; the file check, {O}{W}{E}{W}41{W}3 and "File check done". Device >
-Maintenance: the vitals, {O}{W}{E}{W}42{W}1 and "Vitals:"; the logging destination, {O}{W}{E}{W}42{W}2 then 1, 2 or 3;
-the flash span, {O}{W}{E}{W}42{W}3{W}2026{E}{W}2027{E}{W}{E} and "Flash span: built". Every screen shown is in the log
-as well, a line "SCREEN | ..." for each of its lines. The log goes where Logging says: on SD, Serial is silent after
+Menus take the block of keys, 1 2 3 / Q W E / A S D (info/menus.md). With START = {O}{W}{O}{W}{E}{W}, Device >
+Health: the health screen, START s{W}1{W}1, its pages turned with . and ;; the self test, START s{W}1{W}2 and
+SELFTEST DONE; the file check, START s{W}1{W}3 and "File check done". Device > Settings: the logging destination,
+START s{W}2{W}e then 1, 2 or 3. Device > Maintenance: the vitals, START s{W}3{W}1 and "Vitals:"; the flash span,
+START s{W}3{W}2{W}2026{E}{W}2027{E}{W}{E} and "Flash span: built". Places: Charted, START e{W}q; Light seen,
+START e{W}w. Sky > Two-sight fix, START q{W}q. Every screen shown is in the log as well, a line "SCREEN | ..." for each
+of its lines. The log goes where Logging says: on SD, Serial is silent after
 "Persistence setup", and keys still work. Uses pyserial, which PlatformIO's Python has.
 """
 

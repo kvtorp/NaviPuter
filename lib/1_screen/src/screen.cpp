@@ -81,6 +81,22 @@ void Page::open(Page *returnTo) {
     enter();
 }
 
+const char *Page::helpText() const {
+    const Page *page = this;
+
+    for (int n = 0; page != nullptr && n < MOST_OPEN; n++) {
+        const char *text = page->help();
+
+        if (text != nullptr || !page->helpFromParent() || page->parent == page) {
+            return text;
+        }
+
+        page = page->parent;
+    }
+
+    return nullptr;
+}
+
 bool Page::openUnder(const Page *page, const Page *shown) {
     for (int n = 0; shown != nullptr && n < MOST_OPEN; n++) {
         if (shown == page) {
@@ -167,10 +183,31 @@ void Message::notifyEnter() {
 }
 
 
+// ************** Choice keys
+
+static constexpr char CHOICE_KEY_LABELS[CHOICE_KEYS + 1] = "123QWEASD";
+
+int32_t choice_index(const char c) {
+    const char upper = c >= 'a' && c <= 'z' ? (char) (c - 'a' + 'A') : c;
+
+    for (int32_t n = 0; n < CHOICE_KEYS; n++) {
+        if (CHOICE_KEY_LABELS[n] == upper) {
+            return n;
+        }
+    }
+
+    return -1;
+}
+
+char choice_key(const uint32_t n) {
+    return n < CHOICE_KEYS ? CHOICE_KEY_LABELS[n] : '?';
+}
+
+
 // ************** MenuBase
 
 Page *MenuBase::add(Page *entry) {
-    if (entryCount >= MENU_MAX_ENTRIES) {
+    if (entryCount >= capacity || entryCount >= CHOICE_KEYS) {
         LOG_ERROR("ER0603", "Menu %s is full: %s does not fit", name, entry->name);
         Serial.flush();
         abort();
@@ -196,7 +233,7 @@ void MenuBase::enter() {
     }
 
     for (uint32_t i = 0; i < entryCount; i++) {
-        screen.print(i + 1);
+        screen.print(choice_key(i));
         screen.print(": ");
         screen.println(entries[i]->name);
     }
@@ -205,7 +242,7 @@ void MenuBase::enter() {
 }
 
 bool MenuBase::notifyCharacter(const char c) {
-    const int chosen = c - '1';
+    const int32_t chosen = choice_index(c);
 
     if (chosen < 0 || chosen >= entryCount) {
         // Not a menu entry
@@ -214,6 +251,89 @@ bool MenuBase::notifyCharacter(const char c) {
 
     LOG_STATUS("Menu %s > %s", name, entries[chosen]->name);
     entries[chosen]->open(this);
+
+    return false;
+}
+
+
+// ************** ValuePage
+
+Page *ValuePage::add(const char key, const char *label, Page *action) {
+    const int32_t at = choice_index(key);
+
+    if (at < 0 || actionCount >= CHOICE_KEYS) {
+        LOG_ERROR("ER0613", "Value page %s: %s cannot go on key %c", name, label, key);
+        Serial.flush();
+        abort();
+    }
+
+    actions[actionCount] = { choice_key((uint32_t) at), label, action };
+    actionCount++;
+
+    return action;
+}
+
+// The row of keys a choice key is on: 1 2 3, Q W E, A S D
+static int32_t key_row(const char key) {
+    return choice_index(key) / 3;
+}
+
+void ValuePage::enter() {
+    screen.clearScreen();
+    uint8_t lines = describe();
+
+    // The rows of keys that have actions, at the foot of the screen, so that each row is where its keys are
+    uint8_t rows = 0;
+
+    for (int32_t row = 0; row < CHOICE_KEYS / 3; row++) {
+        bool used = false;
+
+        for (uint8_t n = 0; n < actionCount; n++) {
+            used = used || key_row(actions[n].key) == row;
+        }
+
+        rows += used ? 1 : 0;
+    }
+
+    for (; lines + rows < SCREEN_LINES; lines++) {
+        screen.println();
+    }
+
+    for (int32_t row = 0; row < CHOICE_KEYS / 3; row++) {
+        char line[48] = "";
+        size_t length = 0;
+
+        for (int32_t key = row * 3; key < row * 3 + 3; key++) {
+            for (uint8_t n = 0; n < actionCount; n++) {
+                if (choice_index(actions[n].key) != key || length >= sizeof(line) - 1) {
+                    continue;
+                }
+
+                const int written = snprintf(line + length, sizeof(line) - length, "%s%c %s", length == 0 ? "" : " ",
+                                             actions[n].key, actions[n].label);
+                length += written > 0 ? (size_t) written : 0;
+                length = length < sizeof(line) ? length : sizeof(line) - 1;
+            }
+        }
+
+        if (length > 0) {
+            screen.println(line);
+        }
+    }
+
+    screen.update();
+}
+
+bool ValuePage::notifyCharacter(const char c) {
+    const int32_t chosen = choice_index(c);
+
+    for (uint8_t n = 0; chosen >= 0 && n < actionCount; n++) {
+        if (choice_index(actions[n].key) == chosen) {
+            LOG_STATUS("Value %s > %s", name, actions[n].label);
+            actions[n].page->open(this);
+            return false;
+        }
+    }
 
     return false;
 }
@@ -408,7 +528,33 @@ int32_t Screen::canvasHeight() const {
 }
 
 // Only the canvas of the layout: the rest of the canvas is not used in it
+// The characters of the first line shown, a UTF-8 sequence counting once
+static size_t first_line_length(const char *text) {
+    size_t length = 0;
+
+    for (const char *at = text; *at != 0 && *at != '\n'; at++) {
+        length += ((uint8_t) *at & 0xC0) == 0x80 ? 0 : 1;
+    }
+
+    return length;
+}
+
+// A page with help has a mark at the top right, where its first line leaves room
+static constexpr size_t HELP_MARK_ROOM = 18;
+static constexpr uint16_t HELP_MARK_COLOUR = TFT_CYAN;
+
 void Screen::update() {
+    const Page *shownPage = keys.current();
+    const bool helped = shownPage != nullptr && shownPage != &helpPage && shownPage->helpText() != nullptr;
+
+    if (helped && first_line_length(shown) <= HELP_MARK_ROOM) {
+        canvas->setTextColor(HELP_MARK_COLOUR, TFT_BLACK);
+        canvas->setTextDatum(textdatum_t::top_right);
+        canvas->drawString("?", CANVAS_WIDTH - 1, 0);
+        canvas->setTextDatum(textdatum_t::top_left);
+        canvas->setTextColor(TFT_WHITE, TFT_BLACK);
+    }
+
     logShown();
     push(CANVAS_LEFT, CANVAS_TOP, CANVAS_WIDTH, canvasHeight());
 }
@@ -600,6 +746,16 @@ void KeyboardInput::updateFromSerial() {
 }
 
 void KeyboardInput::press(const key_press_t &keys) {
+    // Opt: the page's help, or the start where it has none, as from the help itself
+    const bool helpAsked = keys.opt && listener != nullptr && listener != &screen.helpPage;
+    const char *help = helpAsked ? listener->helpText() : nullptr;
+
+    if (help != nullptr) {
+        LOG_STATUS("Help: %s", listener->name);
+        screen.helpPage.show(listener, help);
+        return;
+    }
+
     if (keys.opt || !listener) {
         root->open(root);
         return;
@@ -1363,7 +1519,7 @@ void ChoiceInput::printQuestion() {
     screen.println(question);
 
     for (uint32_t n = 0; n < count; n++) {
-        screen.printf("%lu: %s\n", (unsigned long) (n + 1), choices[n]);
+        screen.printf("%c: %s\n", choice_key(n), choices[n]);
     }
 }
 
@@ -1372,11 +1528,13 @@ bool ChoiceInput::notifyCharacter(const char c) {
         return false;
     }
 
-    if (c < '1' || c >= '1' + (char) count) {
+    const int32_t index = choice_index(c);
+
+    if (index < 0 || (uint32_t) index >= count) {
         return false;
     }
 
-    chosen = c - '1';
+    chosen = (uint32_t) index;
     accept();
     return false;
 }

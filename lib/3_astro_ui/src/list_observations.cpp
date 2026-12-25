@@ -19,9 +19,11 @@ bool ListObservations::notifyCharacter(const char c) {
         return false;
     }
 
-    // A line number opens that observation
-    if (c >= '1' && c < '1' + (char) LIST_WINDOW) {
-        open(first + (c - '1'));
+    // A line's choice key opens that observation
+    const int32_t line = choice_index(c);
+
+    if (line >= 0 && (uint32_t) line < LIST_WINDOW) {
+        open(first + (uint32_t) line);
     }
 
     return false;
@@ -72,7 +74,7 @@ void ListObservations::wrapDraw() {
             return;
         }
 
-        screen.print(i + 1);
+        screen.print(choice_key(i));
         // The space after the colon carries the marker: ! for an observation found inaccurate, x for one excluded
         const char *marker =
             observation.state == observation_t::INACCURATE ? ":!" :

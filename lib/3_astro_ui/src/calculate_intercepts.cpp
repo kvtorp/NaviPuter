@@ -20,11 +20,31 @@ void CalculateIntercepts::enter() {
     moonToShow = result.shape == fix_result_t::MOON_OFF;
     divergenceToShow = result.outcome == fix_result_t::DIVERGED;
     keepToAsk = divergenceToShow;
+    offering = false;
     asking = false;
     screen.message.show(this, resultMessage, result.position);
 }
 
+// The choice after a fix not converging: 1 leaves FIX as it is, the common choice; 2 goes on to the question
+static const char *const KEEP_CHOICES[] = { "Leave FIX as it is", "Take it as FIX" };
+
 void CalculateIntercepts::resume() {
+    if (offering) {
+        offering = false;
+
+        if (!keepChoice.set || keepChoice.chosen == 0) {
+            screen.message.show(this, "Not kept: FIX is as\nit was");
+            return;
+        }
+
+        asking = true;
+        keepQuestion.question = "Take the estimate\nas FIX?\nIt is NOT a fix";
+        keepQuestion.keepLabel = "Leave";
+        keepQuestion.goLabel = "Take";
+        keepQuestion.open(this);
+        return;
+    }
+
     if (asking) {
         asking = false;
         keepEstimate();
@@ -41,11 +61,12 @@ void CalculateIntercepts::resume() {
     // The estimate is NOT a fix, but when it is the only position there is, the navigator may want it anyway
     if (keepToAsk) {
         keepToAsk = false;
-        asking = true;
-        keepQuestion.question = "Keep the estimate\nas FIX anyway?\nIt is NOT a fix";
-        keepQuestion.keepLabel = "No";
-        keepQuestion.goLabel = "Keep";
-        keepQuestion.open(this);
+        offering = true;
+        keepChoice.context = "The estimate is\nNOT a fix";
+        keepChoice.question = "";
+        keepChoice.choices = KEEP_CHOICES;
+        keepChoice.count = 2;
+        keepChoice.open(this);
         return;
     }
 

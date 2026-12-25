@@ -218,19 +218,19 @@ void RouteView::draw() {
             screen.println("1: Waypoint at start");
             screen.println("2: Waypoint at end");
             screen.println("3: Origin at start");
-            screen.println("4: Destination at end");
-            screen.println("5: Points' positions");
-            screen.println("6: Remove first point");
-            screen.print("7: Delete the route");
+            screen.println("Q: Destination at end");
+            screen.println("W: Points' positions");
+            screen.println("E: Remove first point");
+            screen.print("A: Delete the route");
             break;
         case LEG_ACTIONS:
             screen.println("1: The leg in full");
             screen.println("2: Waypoint into it");
             screen.println("3: Origin into it");
-            screen.println("4: Destination into it");
-            screen.println("5: Split, great circle");
-            screen.println("6: Follow from here");
-            screen.print("7: Remove its end");
+            screen.println("Q: Destination into it");
+            screen.println("W: Split, great circle");
+            screen.println("E: Follow from here");
+            screen.print("A: Remove its end");
             break;
         default:
             drawRows();
@@ -364,28 +364,28 @@ void RouteView::askRemove(const uint32_t point) {
     question.open(this);
 }
 
-// A digit of the route's actions; any other key nothing
+// A choice key of the route's actions; any other key nothing
 void RouteView::routeAction(const char c) {
     const uint32_t last = shown->count == 0 ? ROUTE_NONE : shown->points[shown->count - 1].slot;
 
-    switch (c) {
-        case '1':
+    switch (choice_index(c)) {
+        case 0:
             choose(ROUTE_NONE);
             return;
-        case '2':
+        case 1:
             choose(last);
             return;
-        case '3':
+        case 2:
             addPlace(true, ROUTE_NONE);
             return;
-        case '4':
+        case 3:
             addPlace(false, last);
             return;
-        case '5':
+        case 4:
             state = ROWS;
             positions.show(this, shown.get());
             return;
-        case '6':
+        case 5:
             if (shown->count == 0) {
                 state = ROWS;
                 screen.message.show(this, "No point to remove");
@@ -394,7 +394,7 @@ void RouteView::routeAction(const char c) {
 
             askRemove(shown->points[0].slot);
             return;
-        case '7':
+        case 6:
             state = DELETING;
             snprintf(questionText, sizeof(questionText), "Delete route\n%.16s,\n%lu points?\nIts own waypoints go",
                      shown->route.name.buffer, (unsigned long) shown->count);
@@ -408,29 +408,29 @@ void RouteView::routeAction(const char c) {
     }
 }
 
-// A digit of the marked leg's actions, the leg from point marked - 1 to point marked; any other key nothing
+// A choice key of the marked leg's actions, the leg from point marked - 1 to point marked; any other key nothing
 void RouteView::legAction(const char c) {
     const uint32_t from = marked - 1;
 
-    switch (c) {
-        case '1':
+    switch (choice_index(c)) {
+        case 0:
             state = ROWS;
             legView.show(this, shown.get(), from);
             return;
-        case '2':
+        case 1:
             choose(shown->points[from].slot);
             return;
-        case '3':
-        case '4':
-            addPlace(c == '3', shown->points[from].slot);
+        case 2:
+        case 3:
+            addPlace(choice_index(c) == 2, shown->points[from].slot);
             return;
-        case '5':
+        case 4:
             split(from);
             return;
-        case '6':
+        case 5:
             follow(from);
             return;
-        case '7':
+        case 6:
             askRemove(shown->points[marked].slot);
             return;
         default:

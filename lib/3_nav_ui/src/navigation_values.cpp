@@ -353,3 +353,55 @@ void TravelToDestination::enter() {
              travel.saved && moved ? "" : "\nNOT saved");
     screen.message.show(parent, text, destination.position);
 }
+
+
+// ************** Value pages
+
+// Where a value came from, as the line under its name says it
+static const char *provenance_word(const provenance_option provenance) {
+    return provenance == PROVIDED ? "set" : provenance == CALCULATED ? "calculated" : "not set";
+}
+
+uint8_t PlaceValue::describe() {
+    const position_p place = origin ? places.origin() : places.destination();
+
+    if (place.provenance == NOT_SET) {
+        screen.printf("No %s\n", origin ? "origin" : "destination");
+        return 1;
+    }
+
+    char position[32];
+    format_position(position, sizeof(position), place.position);
+    screen.printf("%s, %s\n", name, provenance_word(place.provenance));
+    screen.println(position);
+    return 3;
+}
+
+uint8_t ScalarValue::describe() {
+    const scalar_p value = kind == COURSE ? Persistence.getCourse() : kind == SPEED ? Persistence.getSpeed() :
+                           kind == DISTANCE ? Persistence.getDistance() : Persistence.getDuration();
+
+    if (value.provenance == NOT_SET) {
+        screen.printf("No %s\n", kind == COURSE ? "course" : kind == SPEED ? "speed" : kind == DISTANCE ? "distance" :
+                                  "duration");
+        return 1;
+    }
+
+    char text[24];
+
+    if (kind == COURSE) {
+        format_bearing(text, sizeof(text), value.value);
+    } else {
+        snprintf(text, sizeof(text), kind == DURATION ? "%.2f h" : kind == SPEED ? "%.1f kn" : "%.1f nm", value.value);
+    }
+
+    screen.printf("%s, %s\n", name, provenance_word(value.provenance));
+    screen.println(text);
+    return 2;
+}
+
+uint8_t OdometerValue::describe() {
+    screen.println("Odometer");
+    screen.printf("%.1f nm\n", Persistence.getOdometer());
+    return 2;
+}

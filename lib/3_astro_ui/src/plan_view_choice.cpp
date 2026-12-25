@@ -12,7 +12,7 @@ void PlanViewChoice::enter() {
 
 void PlanViewChoice::draw() {
     screen.clearScreen();
-    screen.printf("Execute as %s\n", plan_view_name(Persistence.getPlanView()));
+    screen.printf("Plan display: %s\n", plan_view_name(Persistence.getPlanView()));
     screen.println("1: List");
     screen.println("2: Planisphere");
     screen.println();

@@ -31,6 +31,17 @@ void DisplayTime::enter() {
 }
 
 
+uint8_t NowValue::describe() {
+    const timepoint_t now = get_now();
+    screen.println("Now, as set, UTC");
+    screen.printf("%lu-%02lu-%02lu %s\n", (unsigned long) now.year, (unsigned long) now.month, (unsigned long) now.day,
+                  weekday_name(now.year, now.month, now.day));
+    screen.printf("%02lu:%02lu:%02lu\n", (unsigned long) now.hour, (unsigned long) now.minute,
+                  (unsigned long) now.second);
+    return 3;
+}
+
+
 void DateWizard::enter() {
     dateInput.reference = get_now();
     dateInput.open(this);

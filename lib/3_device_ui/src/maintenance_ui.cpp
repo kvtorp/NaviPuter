@@ -549,8 +549,13 @@ bool FormatFlash::ask(char *text, const size_t size) {
         return false;
     }
 
-    snprintf(text, size, "Format flash?\n%s\nAll on it lost, made\nagain from the card\nafter a restart",
-             flash_mounted() ? "It mounts and works" : "It does not mount");
+    // A flash that mounts holds what the device needs: repaired file by file (Health), never formatted whole
+    if (flash_mounted()) {
+        snprintf(text, size, "Format flash\nIt mounts and holds\nwhat the device\nneeds: not to be\nformatted. Damage:\nHealth > File check");
+        return false;
+    }
+
+    snprintf(text, size, "Format flash?\nIt does not mount\nAll on it lost, made\nagain from the card\nafter a restart");
     return true;
 }
 
