@@ -4,6 +4,7 @@
 #include <lights_ui.h>
 #include <nearby_ui.h>
 #include <routes_ui.h>
+#include <compass_ui.h>
 #include <device_ui.h>
 #include <stars_ui.h>
 #include <file_check.h>
@@ -191,8 +192,14 @@ static const char *const HELP_SHAPE_RATIO =
 static const char *const HELP_PLAN_DISPLAY =
     "How Execute shows\nthe plan: a list,\nor the planisphere\nA plan without a\ntime: always a list";
 static const char *const HELP_HEADINGS =
-    "Courses and bearings\nshown and typed true\nor magnetic, by the\nvariation where they\nstart. Kept true\n"
-    "inside. Sky azimuths\nstay true";
+    "Headings shown and\ntyped true, magnetic\nby the variation\nwhere they start, or\ncompass, by the\n"
+    "deviation too. Kept\ntrue inside";
+static const char *const HELP_DEVIATION =
+    "The deviation at a\ncompass heading, by\ndefault the course\nas the compass would\nsteer it, and the\n"
+    "heading magnetic\nand true";
+static const char *const HELP_CURVE =
+    "Dev = A + B sin h +\nC cos h + D sin 2h +\nE cos 2h, h compass,\nfitted to the log's\nobservations in use.\n"
+    "rms: how well";
 static const char *const HELP_PLACE =
     "Where calculations\nstart, or go to\n1 Type it  2 From\nthe fix  3 From a\nwaypoint  Q Nearby\n"
     "W Clear: asks, and\n0 clears";
@@ -341,6 +348,14 @@ Page *getRootMenu() {
     calculations->add(new LoxoDestinationWizard(originStep, courseWizard, distanceWizard));
     calculations->add(new CourseOffsetCalculationWizard(originStep, destinationStep));
     calculations->add(new GreatCircleWizard(originStep, destinationStep));
+
+    // The boat's compass: its deviation, the curve, the observations it is fitted to (info/magnetic.md)
+    MenuBase *compass = passage->add(new MenuBase("Compass"));
+    compass->add(new DeviationAtHeading())->helpNote = HELP_DEVIATION;
+    compass->add(new DeviationCurveView())->helpNote = HELP_CURVE;
+    compass->add(new CompassList());
+    compass->add(new CardEntryWizard());
+    compass->add(new ClearCompassLog());
 
     // ************** S: Device, its health, settings and maintenance
     MenuBase *device = start->add(new MenuBase("Device"), "Device");

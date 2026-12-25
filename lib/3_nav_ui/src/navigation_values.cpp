@@ -59,45 +59,37 @@ static void show_set(Page *parent, const char *what, const char *text) {
 
 
 /*
- * The course is typed and shown as the navigator chose, true or magnetic by the variation at the origin (info/magnetic.md),
- * and kept true. Where headings are magnetic and the origin has no variation, it is typed true, and says so
+ * The course is typed and shown as the navigator chose, true, magnetic or compass at the origin (info/magnetic.md), and
+ * kept true. Short of a variation or a curve, the next best, and the page says so
  */
 void CourseWizard::printQuestion() {
-    double variation = 0;
-    const bool magnetic = heading_variation(places.origin(), &variation);
-    const bool unknown = !magnetic && heading_reference() == HEADING_MAGNETIC;
+    const char letter = heading_letter(places.origin());
 
-    screen.printf("Course, degrees%s\n", magnetic ? " M" : unknown ? " T" : "");
+    screen.printf("Course, degrees%s%c\n", letter != 0 ? " " : "", letter);
 
-    if (unknown) {
+    if (heading_reference() == HEADING_COMPASS && letter == 'M') {
+        screen.println("No deviation curve:");
+        screen.println("magnetic");
+    } else if (letter == 'T') {
         screen.println("No variation known at");
         screen.println("the origin: true");
     }
 }
 
 bool CourseWizard::current(double *value) const {
-    double variation = 0;
-    heading_variation(places.origin(), &variation);
     const bool set = set_value(Persistence.getCourse(), value);
-    *value = fmod(fmod(*value - variation, 360) + 360, 360);
+    *value = heading_shown(*value, places.origin());
 
     return set;
 }
 
 void CourseWizard::formatValue(char *text, const size_t size, const double value) const {
-    double variation = 0;
-    const bool magnetic = heading_variation(places.origin(), &variation);
-    char bearing[16];
-
-    format_bearing(bearing, sizeof(bearing), value);
-    snprintf(text, size, "%s%s", bearing, magnetic ? "M" : heading_reference() == HEADING_MAGNETIC ? "T" : "");
+    format_heading_in(text, size, value, heading_letter(places.origin()));
 }
 
 void CourseWizard::done() {
     char text[24];
-    double variation = 0;
-    heading_variation(places.origin(), &variation);
-    const double course = fmod(fmod(input + variation, 360) + 360, 360);
+    const double course = heading_typed(input, places.origin());
 
     Persistence.setCourse(course, PROVIDED);
     format_heading(text, sizeof(text), course, places.origin());
@@ -443,7 +435,7 @@ uint8_t OdometerValue::describe() {
 // ************** Headings
 
 static const char *heading_reference_name(const heading_reference_t reference) {
-    return reference == HEADING_MAGNETIC ? "magnetic" : "true";
+    return reference == HEADING_COMPASS ? "compass" : reference == HEADING_MAGNETIC ? "magnetic" : "true";
 }
 
 void HeadingsChoice::enter() {
@@ -458,7 +450,7 @@ void HeadingsChoice::draw() {
     screen.printf("Headings: %s\n", heading_reference_name(heading_reference()));
     screen.println("1: True");
     screen.println("2: Magnetic");
-    screen.println();
+    screen.println("3: Compass");
 
     if (places.origin().provenance == NOT_SET) {
         screen.print("No origin: no\nvariation");

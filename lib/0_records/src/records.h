@@ -310,13 +310,14 @@ bool result_log_reachable(uint8_t place);
 
 /*
  * The own files kept in several copies, by their storage class: the history's files, the result log's three and the
- * time log, at every place of the result log, and the high-loss waypoints and routes, on the card and in the flash. A mark for each copy that is to
+ * time log, at every place of the result log, and the high-loss waypoints, routes and compass log, on the card and in the flash. A mark for each copy that is to
  * be rebuilt from another: set by the file check, cleared by the repair, kept by the system store across restarts
  * (the masters' marks are copy_health's). The self test's files have marks of their own, so that its planted faults
  * never mark the navigator's. copy: for the history its place; for a high-loss file 0 the card's copy, 1 the flash's
  */
 constexpr uint8_t MULTI_COPY_TYPES[] = { FILE_TYPE_RESULTS, FILE_TYPE_RESULT_OBSERVATIONS, FILE_TYPE_RESULT_INTERCEPTS,
-                                         FILE_TYPE_WAYPOINTS, FILE_TYPE_ROUTES, FILE_TYPE_TIME_LOG };
+                                         FILE_TYPE_WAYPOINTS, FILE_TYPE_ROUTES, FILE_TYPE_TIME_LOG,
+                                         FILE_TYPE_COMPASS_LOG };
 constexpr uint8_t MULTI_COPY_COUNT = sizeof(MULTI_COPY_TYPES) / sizeof(MULTI_COPY_TYPES[0]);
 constexpr uint8_t MOST_OWN_COPIES = 8;      // The marks of a file are the bits of a byte
 

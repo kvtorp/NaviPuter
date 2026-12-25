@@ -269,7 +269,7 @@ static void print_merged(const char *label, const bool merged, const bool failed
 
 void CardMerge::showResult() {
     const own_merge_summary_t &summary = own_merge_summary();
-    const bool failed = summary.waypointsFailed || summary.routesFailed;
+    const bool failed = summary.waypointsFailed || summary.routesFailed || summary.compassFailed;
     showingResult = true;
 
     screen.clearScreen();
@@ -277,6 +277,8 @@ void CardMerge::showResult() {
     print_merged("Waypoints", summary.waypointsMerged, summary.waypointsFailed, summary.waypointsAdded,
                  summary.waypointsUpdated);
     print_merged("Routes", summary.routesMerged, summary.routesFailed, summary.routesAdded, summary.routesUpdated);
+    print_merged("Compass", summary.compassMerged, summary.compassFailed, summary.compassAdded,
+                 summary.compassUpdated);
 
     if (summary.pointsLost > 0) {
         screen.printf("%lu route points lost\n", (unsigned long) summary.pointsLost);

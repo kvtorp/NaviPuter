@@ -289,8 +289,8 @@ protected:
     uint8_t describe() override;
 };
 
-// How headings are shown and typed: 1 true, 2 magnetic by the variation where they are steered from (info/magnetic.md);
-// kept at once. Other keys nothing, Esc leaves
+// How headings are shown and typed: 1 true, 2 magnetic by the variation where they are steered from, 3 compass by the
+// deviation curve as well (info/magnetic.md); kept at once. Other keys nothing, Esc leaves
 class HeadingsChoice : public View {
 public:
     HeadingsChoice() : View("Headings") { }

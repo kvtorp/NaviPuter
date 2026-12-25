@@ -29,12 +29,13 @@ typedef enum plan_view_t : uint8_t {
     PLAN_VIEWS = 2
 } plan_view_t;
 
-// How headings are shown and typed (info/magnetic.md): true, or magnetic by the variation of the place they are steered
-// from. They are kept true either way
+// How headings are shown and typed (info/magnetic.md): true; magnetic, by the variation of the place they are steered
+// from; or compass, by the deviation curve as well. They are kept true either way
 typedef enum heading_reference_t : uint8_t {
     HEADING_TRUE = 0,
     HEADING_MAGNETIC = 1,
-    HEADING_REFERENCES = 2
+    HEADING_COMPASS = 2,
+    HEADING_REFERENCES = 3
 } heading_reference_t;
 
 #endif //NAVIPUTER_PERSISTENCE_TYPES_H

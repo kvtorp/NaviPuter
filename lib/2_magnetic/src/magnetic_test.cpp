@@ -1,6 +1,8 @@
 #include "magnetic_test.h"
 #include "magnetic_model.h"
 #include "headings.h"
+#include "compass_log.h"
+#include "deviation.h"
 #include <angles.h>
 #include <persistence.h>
 #include <device_clock.h>
@@ -283,12 +285,219 @@ static void test_headings(self_test_t *test) {
     format_heading(text, sizeof(text), 100, nowhere);
     check_text(test, "headings magnetic, no place: true, marked T", text, "100.0°T");
 
-    const bool converted = heading_to_true(100 - variation, place, &back);
-    check_true(test, "headings magnetic: typed magnetic, made true again", converted && fabs(back - 100) < 1e-9);
+    back = heading_typed(heading_shown(100, place), place);
+    check_true(test, "headings magnetic: typed magnetic, made true again", fabs(back - 100) < 1e-9);
 
-    test_note(test, "a magnetic heading with no place: the ER1907 line is expected");
-    check_true(test, "headings magnetic, no place: a typed heading refused", !heading_to_true(100, nowhere, &back));
+    back = heading_typed(100, nowhere);
+    check_true(test, "headings magnetic, no place: typed true, as marked", back == 100 && heading_letter(nowhere) == 'T');
 
+    Persistence.setHeadingReference(before);
+    set_now(then);
+}
+
+// ************** The deviation curve and the compass log
+
+// A curve of every term, A to E, degrees: the deviation of a boat with an engine aft and a steel tank to starboard
+static deviation_curve_t shaped_curve() {
+    deviation_curve_t curve;
+    const double coefficients[DEVIATION_MOST_TERMS] = { 1.0, 3.0, -2.0, 0.5, -0.3 };
+    curve.terms = 5;
+    memcpy(curve.coefficients, coefficients, sizeof(coefficients));
+    return curve;
+}
+
+static const deviation_curve_t SHAPED = shaped_curve();
+
+static void test_curve(self_test_t *test) {
+    deviation_curve_t curve;
+    DeviationFit fit;
+    const double headings[] = { 0, 45, 90, 135, 180, 225, 270, 315 };
+
+    for (const double heading : headings) {
+        fit.add(heading, curve_deviation(SHAPED, heading));
+    }
+
+    const bool solved = fit.solve(&curve);
+
+    for (const double heading : headings) {
+        fit.residual(curve, heading, curve_deviation(SHAPED, heading));
+    }
+
+    fit.finish(&curve);
+    double worst = 0;
+
+    for (int i = 0; i < DEVIATION_MOST_TERMS; i++) {
+        worst = fmax(worst, fabs(curve.coefficients[i] - SHAPED.coefficients[i]));
+    }
+
+    check_true(test, "deviation curve: 8 headings, 5 terms, checked", solved && curve.terms == 5 && curve.checked);
+    check_at_most(test, "deviation curve: A to E found again", worst, 1e-9, "degrees");
+    check_at_most(test, "deviation curve: no residual", curve.largest, 1e-9, "degrees");
+
+    // Three headings: A B C alone; with one off by a degree, nothing to check the curve by
+    DeviationFit three;
+    three.add(10, 2.0);
+    three.add(130, -1.0);
+    three.add(250, 0.5);
+    const bool threeSolved = three.solve(&curve);
+    check_true(test, "deviation curve: 3 observations, 3 terms, unchecked", threeSolved && curve.terms == 3);
+    check_near(test, "deviation curve: through the three", curve_deviation(curve, 130), -1.0, 1e-9, "degrees");
+
+    // North and south alone: sin is 0 at both, B cannot be told, so A alone
+    DeviationFit northSouth;
+    northSouth.add(0, 1.0);
+    northSouth.add(180, 2.0);
+    northSouth.add(0, 1.2);
+    const bool northSouthSolved = northSouth.solve(&curve);
+    check_true(test, "deviation curve: north and south alone, A alone", northSouthSolved && curve.terms == 1);
+    check_near(test, "deviation curve: A the mean", curve.coefficients[0], 4.2 / 3, 1e-9, "degrees");
+
+    // Compass from magnetic, and back: the iteration converges
+    double worstBack = 0;
+
+    for (int magnetic = 0; magnetic < 360; magnetic += 15) {
+        const double compass = compass_from_magnetic(SHAPED, magnetic);
+        const double again = compass + curve_deviation(SHAPED, compass);
+        worstBack = fmax(worstBack, fabs(remainder(again - magnetic, 360)));
+    }
+
+    check_at_most(test, "compass from magnetic, and back, every 15 degrees", worstBack, 1e-9, "degrees");
+}
+
+static compass_observation_t card_entry(const double compass, const double deviation) {
+    compass_observation_t observation;
+    observation.kind = COMPASS_CARD;
+    observation.compass = compass;
+    observation.reference = compass + deviation;
+    return observation;
+}
+
+static void wrap_test_compass_log(self_test_t *test) {
+    const double headings[] = { 0, 45, 90, 135, 180, 225, 270, 315 };
+    bool added = compassLog.begin();
+
+    for (const double heading : headings) {
+        compass_observation_t observation = card_entry(heading, curve_deviation(SHAPED, heading));
+        added = added && compassLog.add(&observation);
+    }
+
+    // One far off, as a misread card: left out, and the curve as before
+    compass_observation_t wrong = card_entry(100, 20);
+    added = added && compassLog.add(&wrong);
+    check_true(test, "compass log: 9 card entries added", added && compassLog.count() == 9);
+
+    deviation_curve_t curve;
+    const bool skewed = deviation_curve(&curve) && curve.largest > 5;
+    check_true(test, "compass log: the misread entry shows in the residuals", skewed);
+
+    const bool leftOut = compassLog.begin() && compassLog.setUsed(8, false);
+    const bool clean = leftOut && deviation_curve(&curve) && curve.observations == 8 && curve.largest < 1e-9;
+    check_true(test, "compass log: the misread entry left out, the curve as made", clean);
+
+    // Taken out from the middle: the ones after it moved down, each at its new place
+    compass_observation_t observation;
+    const bool removed = compassLog.begin() && compassLog.remove(2) && compassLog.count() == 8;
+    const bool moved = removed && compassLog.get(2, &observation) && observation.slot == 2 && observation.compass == 135;
+    check_true(test, "compass log: the third taken out, the fourth in its place", moved);
+
+    // Another device's log, holding one of these changed and one new: merged in, nothing taken out
+    char otherPath[DATA_PATH_LENGTH];
+    snprintf(otherPath, sizeof(otherPath), "%s.other", compassLog.path());
+    unlink(otherPath);
+    const working_path_t otherPaths = { otherPath, otherPath };
+    CompassLog other = CompassLog(otherPaths, false);
+
+    compass_observation_t first;
+    const bool read = compassLog.get(0, &first);
+    compass_observation_t changed = first;
+    changed.used = false;
+    changed.version = first.version + 1;
+    compass_observation_t fresh = card_entry(200, 1.5);
+    fresh.creator.device = 0x123456789A;
+    fresh.creator.boot = 7;
+    fresh.version = 1;
+    bool one = false;
+    bool updatedOne = false;
+    const bool written = read && other.begin() && other.take(changed, &one, &updatedOne) &&
+                         other.take(fresh, &one, &updatedOne);
+
+    uint32_t mergedAdded = 0;
+    uint32_t mergedUpdated = 0;
+    const bool merged = written && merge_compass_logs(other, compassLog, &mergedAdded, &mergedUpdated);
+    other.end();
+    unlink(otherPath);
+
+    compass_observation_t after;
+    const bool afterRead = merged && compassLog.get(0, &after);
+    check_true(test, "compass log: merged, 1 added, 1 updated, 9 now",
+               merged && mergedAdded == 1 && mergedUpdated == 1 && compassLog.count() == 9);
+    check_true(test, "compass log: the updated one as the other device left it", afterRead && !after.used);
+
+    const bool cleared = compassLog.clear() && compassLog.count() == 0;
+    check_true(test, "compass log: cleared", cleared);
+    compassLog.end();
+    check_true(test, "compass log: no curve without observations", !deviation_curve(&curve));
+}
+
+/*
+ * Compass headings at 43N 93E, the self test's compass log holding the shaped curve: true less the variation, then the
+ * deviation found by iteration, marked C, and typed back to true; without the log, magnetic
+ */
+static void wrap_test_compass_headings(self_test_t *test) {
+    position_p place;
+    place.position.latitude = 43;
+    place.position.longitude = 93;
+    place.provenance = PROVIDED;
+    double variation = 0;
+    char text[24];
+
+    Persistence.setHeadingReference(HEADING_COMPASS);
+    check_true(test, "compass headings, no curve: magnetic", heading_letter(place) == 'M');
+
+    bool added = compassLog.begin();
+
+    for (int heading = 0; heading < 360; heading += 45) {
+        compass_observation_t observation = card_entry(heading, curve_deviation(SHAPED, heading));
+        added = added && compassLog.add(&observation);
+    }
+
+    compassLog.end();
+    const bool varied = added && variation_at(place, &variation);
+    const double compass = compass_from_magnetic(SHAPED, 100 - variation);
+    char expected[24];
+    format_heading_in(expected, sizeof(expected), compass, 'C');
+    format_heading(text, sizeof(text), 100, place);
+
+    check_true(test, "compass headings: a curve, marked C", varied && heading_letter(place) == 'C');
+    check_text(test, "compass headings: 100 true as the compass reads it", text, expected);
+    check_near(test, "compass headings: typed compass, made true again", heading_typed(compass, place), 100, 1e-9,
+               "degrees");
+
+    compassLog.begin();
+    compassLog.clear();
+    compassLog.end();
+}
+
+static void test_compass(self_test_t *test) {
+    const heading_reference_t before = Persistence.getHeadingReference();
+    const timepoint_t then = get_now();
+    timepoint_t now;
+    now.year = 2025;
+    now.month = 6;
+    now.day = 1;
+    now.hour = 12;
+    set_now(now);
+
+    const bool switched = use_self_test_files(true);
+
+    if (check_true(test, "compass log: the self test's files in use", switched)) {
+        unlink_own_file(compassLog.path());
+        wrap_test_compass_log(test);
+        wrap_test_compass_headings(test);
+        unlink_own_file(compassLog.path());
+    }
+
+    use_self_test_files(false);
     Persistence.setHeadingReference(before);
     set_now(then);
 }
@@ -297,5 +506,7 @@ void test_magnetic(self_test_t *test) {
     test_references(test);
     test_year_and_zones(test);
     test_headings(test);
+    test_curve(test);
+    test_compass(test);
     test_supersede(test);
 }

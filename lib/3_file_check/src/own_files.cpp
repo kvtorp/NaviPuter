@@ -17,6 +17,7 @@
 #include <waypoints.h>
 #include <routes.h>
 #include <waypoint_library.h>
+#include <compass_log.h>
 #include <logging.h>
 #include <fcntl.h>
 #include <string.h>
@@ -67,6 +68,7 @@ static bool kept_at(const size_t n, const uint8_t place) {
 static const own_file_info_t HIGH_LOSS_FILES[] = {
     { "Waypoints", FILE_TYPE_WAYPOINTS, MAIN_WAYPOINTS, WaypointsHeader::bufferLength, WaypointRecord::bufferLength },
     { "Routes", FILE_TYPE_ROUTES, MAIN_ROUTES, RoutesHeader::bufferLength, RouteRecord::bufferLength },
+    { "Compass log", FILE_TYPE_COMPASS_LOG, COMPASS_LOG, CompassLogHeader::bufferLength, CompassRecord::bufferLength },
 };
 
 static constexpr size_t HIGH_LOSS_COUNT = sizeof(HIGH_LOSS_FILES) / sizeof(HIGH_LOSS_FILES[0]);
@@ -402,6 +404,21 @@ static bool merge_route_copies(const char *cardPath, const char *flashPath, uint
     return merged && looked && copied;
 }
 
+// The card's compass log, of another device, into the flash's: every observation by its creator (merge_compass_logs)
+static bool merge_compass_copies(const char *cardPath, const char *flashPath, uint32_t *added, uint32_t *updated) {
+    const working_path_t cardOnly = { cardPath, cardPath };
+    const working_path_t flashOnly = { flashPath, flashPath };
+    CompassLog card = CompassLog(cardOnly, false);
+    CompassLog flash = CompassLog(flashOnly, false);
+
+    const bool opened = card.begin() && flash.begin();
+    const bool merged = opened && merge_compass_logs(card, flash, added, updated);
+    card.end();
+    flash.end();
+
+    return merged;
+}
+
 static own_merge_summary_t mergeSummary;
 
 const own_merge_summary_t &own_merge_summary() {
@@ -411,6 +428,14 @@ const own_merge_summary_t &own_merge_summary() {
 // What a merge of a file did, into the summary
 static void summarise_merge(const uint8_t fileType, const bool done, const uint32_t added, const uint32_t updated,
                             const uint32_t pointsLost) {
+    if (fileType == FILE_TYPE_COMPASS_LOG) {
+        mergeSummary.compassMerged = true;
+        mergeSummary.compassFailed = !done;
+        mergeSummary.compassAdded = added;
+        mergeSummary.compassUpdated = updated;
+        return;
+    }
+
     const bool waypoints = fileType == FILE_TYPE_WAYPOINTS;
     (waypoints ? mergeSummary.waypointsMerged : mergeSummary.routesMerged) = true;
     (waypoints ? mergeSummary.waypointsFailed : mergeSummary.routesFailed) = !done;
@@ -433,6 +458,8 @@ static own_reconcile_t merge_copies(const own_file_info_t &info, const char *car
                                                                                      &updated)
                       : info.fileType == FILE_TYPE_ROUTES ? merge_route_copies(cardPath, flashPath, &added, &updated,
                                                                                &pointsLost)
+                      : info.fileType == FILE_TYPE_COMPASS_LOG ? merge_compass_copies(cardPath, flashPath, &added,
+                                                                                      &updated)
                       : false;
 
     if (!merged) {

@@ -132,6 +132,10 @@ typedef struct own_merge_summary_t {
     uint32_t routesAdded = 0;
     uint32_t routesUpdated = 0;
     uint32_t pointsLost = 0;        // Route points whose waypoints were among neither device's
+    bool compassMerged = false;
+    bool compassFailed = false;
+    uint32_t compassAdded = 0;
+    uint32_t compassUpdated = 0;
 } own_merge_summary_t;
 
 const own_merge_summary_t &own_merge_summary();
