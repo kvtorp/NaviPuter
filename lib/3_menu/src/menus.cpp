@@ -200,6 +200,9 @@ static const char *const HELP_DEVIATION =
 static const char *const HELP_CURVE =
     "Dev = A + B sin h +\nC cos h + D sin 2h +\nE cos 2h, h compass,\nfitted to the log's\nobservations in use.\n"
     "rms: how well";
+static const char *const HELP_STEER =
+    "Choose a low body,\nsteer it dead ahead,\ntype the time then\nand the compass. Its\nazimuth less the\n"
+    "variation and the\ncompass: deviation";
 static const char *const HELP_PLACE =
     "Where calculations\nstart, or go to\n1 Type it  2 From\nthe fix  3 From a\nwaypoint  Q Nearby\n"
     "W Clear: asks, and\n0 clears";
@@ -356,6 +359,7 @@ Page *getRootMenu() {
     compass->add(new CompassList());
     compass->add(new CardEntryWizard());
     compass->add(new ClearCompassLog());
+    compass->add(new SteerByBody())->helpNote = HELP_STEER;
 
     // ************** S: Device, its health, settings and maintenance
     MenuBase *device = start->add(new MenuBase("Device"), "Device");

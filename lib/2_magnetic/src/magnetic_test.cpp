@@ -3,6 +3,8 @@
 #include "headings.h"
 #include "compass_log.h"
 #include "deviation.h"
+#include <stars_test.h>
+#include <geodesy.h>
 #include <angles.h>
 #include <persistence.h>
 #include <device_clock.h>
@@ -478,6 +480,54 @@ static void wrap_test_compass_headings(self_test_t *test) {
     compassLog.end();
 }
 
+/*
+ * A body steered towards: at each of the Skyfield references with the body between 0 and 40 degrees up, the compass
+ * read as the true azimuth less the variation less 2 degrees, so that the observation must give a deviation of 2 east.
+ * The azimuth is Skyfield's, made apart from the device (tools/make_test_references.py)
+ */
+static void test_body_observations(self_test_t *test) {
+    uint32_t tried = 0;
+    uint32_t made = 0;
+    double worst = 0;
+
+    for (size_t i = 0; i < HORIZON_REFERENCE_COUNT; i++) {
+        const horizon_reference_t &reference = HORIZON_REFERENCES[i];
+
+        if (reference.altitude < 0 || reference.altitude > 40) {
+            continue;
+        }
+
+        timepoint_t time;
+        time.year = reference.time.year;
+        time.month = reference.time.month;
+        time.day = reference.time.day;
+        time.hour = reference.time.hour;
+        time.minute = reference.time.minute;
+        time.second = reference.time.second;
+        const position_coords place = position_at_lat_lon(reference.latitude, reference.longitude);
+
+        magnetic_field_t field;
+        compass_observation_t observation;
+        tried++;
+
+        const bool varied = magneticModel.field(place, time, &field);
+        const double compass = reference.azimuth - field.variation - 2;
+        const bool observed = varied && body_observation(reference.body, time, place, 0, compass, &observation);
+
+        if (!observed) {
+            continue;
+        }
+
+        made++;
+        worst = fmax(worst, fabs(remainder(observation_deviation(observation) - 2, 360)));
+    }
+
+    check_true(test, "bodies steered towards: an observation at every reference up 0 to 40 degrees",
+               tried > 0 && made == tried);
+    check_at_most(test, "bodies steered towards: the deviation, by Skyfield's azimuths", worst, 0.01, "degrees");
+    test_note(test, "%lu references between 0 and 40 degrees up", (unsigned long) tried);
+}
+
 static void test_compass(self_test_t *test) {
     const heading_reference_t before = Persistence.getHeadingReference();
     const timepoint_t then = get_now();
@@ -508,5 +558,6 @@ void test_magnetic(self_test_t *test) {
     test_headings(test);
     test_curve(test);
     test_compass(test);
+    test_body_observations(test);
     test_supersede(test);
 }

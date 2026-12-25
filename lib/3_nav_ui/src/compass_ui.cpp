@@ -1,10 +1,17 @@
 #include "compass_ui.h"
 #include <deviation.h>
 #include <headings.h>
+#include <magnetic_model.h>
 #include <persistence.h>
 #include <places.h>
 #include <angles.h>
 #include <logging.h>
+#include <observation_plan.h>
+#include <ephemeris_files.h>
+#include <stars_calc.h>
+#include <stars_ui.h>
+#include <device_clock.h>
+#include <calendar.h>
 #include <math.h>
 #include <string.h>
 
@@ -273,7 +280,7 @@ void CompassDetail::resume() {
 
 void CardHeadingWizard::printQuestion() {
     screen.println("Compass heading,");
-    screen.println("degrees, as the card");
+    screen.println(note);
 }
 
 void CardHeadingWizard::formatValue(char *text, const size_t size, const double value) const {
@@ -390,4 +397,161 @@ void ClearCompassLog::act() {
     compassLog.end();
 
     screen.message.show(parent, cleared ? "Compass log cleared" : "Compass log could\nnot be cleared");
+}
+
+
+// ************** Steering by a body
+
+// Under the heading, a body a line
+static constexpr uint32_t STEER_WINDOW = SCREEN_LINES - 1;
+
+void SteerByBody::enter() {
+    state = CHOOSE;
+    first = 0;
+    count = 0;
+
+    if (!situation_here_and_now(&situation)) {
+        screen.message.show(parent, "No origin\nSet it in Places");
+        return;
+    }
+
+    if (!hold_page_memory(bodies, SKY_MAX_BODIES, name)) {
+        screen.message.show(parent, NO_MEMORY_TEXT);
+        return;
+    }
+
+    screen.clearScreen();
+    screen.println("Placing the bodies...");
+    screen.update();
+
+    count = list_bodies_above_horizon(situation, Persistence.getHeightOfEye(), bodies.get(), SKY_MAX_BODIES);
+
+    if (count == 0) {
+        screen.message.show(parent, "No body above the\nhorizon now at the\norigin");
+        return;
+    }
+
+    draw();
+}
+
+void SteerByBody::released() {
+    bodies.reset();
+}
+
+void SteerByBody::draw() {
+    screen.clearScreen();
+    screen.printf("%02lu:%02lu Body     Az Alt\n", (unsigned long) situation.time.hour,
+                  (unsigned long) situation.time.minute);
+
+    for (uint32_t i = 0; i < STEER_WINDOW && first + i < count; i++) {
+        const planned_body_t &shown = bodies[first + i];
+        screen.printf("%c %-10.10s %3.0f %3.0f\n", choice_key(i), starNames.getName(shown.body).buffer,
+                      whole_azimuth(shown.azimuth), rad2deg(shown.altitude));
+    }
+
+    screen.update();
+}
+
+bool SteerByBody::notifyCharacter(const char c) {
+    if (state != CHOOSE || count == 0) {
+        return false;
+    }
+
+    if (scroll_list(c, &first, STEER_WINDOW, count)) {
+        draw();
+        return false;
+    }
+
+    const int32_t line = choice_index(c);
+
+    if (line < 0 || (uint32_t) line >= STEER_WINDOW || first + (uint32_t) line >= count) {
+        return false;
+    }
+
+    body = bodies[first + (uint32_t) line].body;
+    snprintf(context, sizeof(context), "%s dead ahead", starNames.getName(body).buffer);
+    state = TIME;
+    timeInput.reference = get_now();
+    timeInput.context = context;
+    timeInput.open(this);
+    return false;
+}
+
+void SteerByBody::resume() {
+    if (state == CHOOSE) {
+        draw();
+        return;
+    }
+
+    if (state == TIME) {
+        if (!timeInput.set) {
+            state = CHOOSE;
+            draw();
+            return;
+        }
+
+        // The time on the device clock, on the next date past midnight UTC, as a sight's
+        bool nextDay = false;
+        when = time_of_day_after(get_now(), timeInput.hour(), timeInput.minute(), timeInput.second(), &nextDay);
+        when.day += timeInput.days();
+        normalise_date(&when.year, &when.month, &when.day);
+        set_now(when);
+
+        reading = card_entry_t();
+        state = COMPASS;
+        compassInput.open(this);
+        return;
+    }
+
+    if (!reading.headingSet) {
+        state = CHOOSE;
+        draw();
+        return;
+    }
+
+    keep();
+}
+
+// The body placed at the time, at the origin; the variation there then; the observation kept, and what it gives
+void SteerByBody::keep() {
+    compass_observation_t observation;
+    bool caution = false;
+    const bool made = body_observation(body, when, situation.position, Persistence.getHeightOfEye(), reading.heading,
+                                       &observation, &caution);
+
+    if (!made) {
+        screen.message.show(parent, "No azimuth or no\nvariation at the\norigin: NOT kept");
+        return;
+    }
+
+    const bool added = compassLog.begin() && compassLog.add(&observation);
+    compassLog.end();
+
+    if (!added) {
+        LOG_ERROR("ER0806", "Compass log: the observation of body %u could not be added", (unsigned) body);
+        screen.message.show(parent, "Observation NOT kept");
+        return;
+    }
+
+    char azimuth[16];
+    char compass[16];
+    char variation[24];
+    char deviation[16];
+    char fit[24] = "no curve";
+    deviation_curve_t curve;
+
+    format_bearing(azimuth, sizeof(azimuth), observation.reference);
+    format_heading_in(compass, sizeof(compass), observation.compass, 'C');
+    format_deviation(variation, sizeof(variation), observation.variation);
+    format_deviation(deviation, sizeof(deviation), observation_deviation(observation));
+
+    if (deviation_curve(&curve)) {
+        describe_fit(fit, sizeof(fit), curve);
+    }
+
+    char text[MESSAGE_LENGTH];
+    snprintf(text, sizeof(text), "%.10s %s\nAzimuth   %s\nVariation %s\nCompass   %s\nDeviation %s\n%s",
+             starNames.getName(body).buffer, caution ? "kept, CAUTION" : "kept", azimuth, variation,
+             compass, deviation, fit);
+    screen.message.show(parent, text);
 }

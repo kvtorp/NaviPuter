@@ -7,6 +7,8 @@
 #define NAVIPUTER_COMPASS_UI_H
 #include <screen.h>
 #include <compass_log.h>
+#include <stars_types.h>
+#include <memory>
 
 // The deviation at a compass heading, by default the course as the compass would steer it: the heading in compass,
 // magnetic and true, with the deviation and the variation between them
@@ -90,7 +92,9 @@ typedef struct card_entry_t {
 
 class CardHeadingWizard : public ScalarWizard {
 public:
-    explicit CardHeadingWizard(card_entry_t *entry) : ScalarWizard("Compass heading"), entry(entry) { }
+    // note: the second line of the question, what the heading is of
+    explicit CardHeadingWizard(card_entry_t *entry, const char *note = "degrees, as the card")
+        : ScalarWizard("Compass heading"), entry(entry), note(note) { }
 
 protected:
     void printQuestion() override;
@@ -103,6 +107,7 @@ protected:
 
 private:
     card_entry_t *const entry;
+    const char *const note;
 };
 
 // The deviation the card gives at the heading: east positive, west typed with a minus
@@ -156,6 +161,44 @@ private:
     CardHeadingWizard headingWizard{&entry};
     CardDeviationWizard deviationWizard{&entry};
     CardEntryResult result{&entry};
+};
+
+/*
+ * Passage > Compass > Steer by a body (todo 3.3, info/magnetic.md): the bodies above the horizon now at the origin, by
+ * azimuth, each with its altitude, a line under its choice key, low ones best (a high body's azimuth is ill defined to
+ * point the bow at); the arrows scroll. Then the UTC time it was dead ahead, then the compass heading then. The device
+ * finds the body's true azimuth and the variation at that time at the origin, keeps the observation, and shows the
+ * deviation it gives and the curve now
+ */
+class SteerByBody : public WizardBase {
+public:
+    SteerByBody() : WizardBase("Steer by a body") { }
+
+    bool notifyCharacter(char c) override;
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+    void released() override;
+
+private:
+    enum { CHOOSE, TIME, COMPASS } state = CHOOSE;
+    plan_situation_t situation;
+    // Some 3 KB, from the heap while the page is open
+    std::unique_ptr<planned_body_t[]> bodies;
+    uint32_t count = 0;
+    uint32_t first = 0;
+    uint8_t body = 0;
+    timepoint_t when;
+    TimeInput timeInput{"UTC time, dead ahead"};
+    card_entry_t reading;
+    CardHeadingWizard compassInput{&reading, "degrees, as read"};
+    char context[48] = {};
+
+    void draw();
+    void keep();
 };
 
 // Every observation of the log taken out, as for another boat or a compass moved

@@ -48,6 +48,14 @@ typedef struct compass_observation_t {
 // The deviation an observation shows, east positive, between -180 and 180: reference - compass - variation
 double observation_deviation(const compass_observation_t &observation);
 
+/*
+ * A body steered towards (todo 3.3): the body's true azimuth at the time and place, for a height of eye in meters, and
+ * the variation there then, with the compass heading read, as an observation to add. False if the body cannot be placed
+ * or the model gives no variation; caution, if given, says the place is in NOAA's zones, where a compass is weak
+ */
+bool body_observation(uint8_t body, const timepoint_t &time, const position_coords &place, double heightOfEye,
+                      double compass, compass_observation_t *observation, bool *caution = nullptr);
+
 // Raised at every change of any compass log, so that what is derived from it, the curve, knows to be made again
 uint32_t compass_log_changes();
 

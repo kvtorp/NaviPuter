@@ -1,4 +1,8 @@
 #include "compass_log.h"
+#include "magnetic_model.h"
+#include <observation_plan.h>
+#include <stars_calc.h>
+#include <angles.h>
 #include <logging.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -19,6 +23,45 @@ uint32_t compass_log_changes() {
 double observation_deviation(const compass_observation_t &observation) {
     const double deviation = observation.reference - observation.compass - observation.variation;
     return deviation - 360 * floor((deviation + 180) / 360);
+}
+
+bool body_observation(const uint8_t body, const timepoint_t &time, const position_coords &place,
+                      const double heightOfEye, const double compass, compass_observation_t *observation,
+                      bool *caution) {
+    plan_situation_t at;
+    at.known = true;
+    at.time = time;
+    at.position = place;
+    planned_body_t placed;
+    magnetic_field_t field;
+
+    const bool found = place_planned_body(at, body, heightOfEye, &placed);
+    const bool varied = found && magneticModel.field(place, time, &field);
+
+    if (!varied) {
+        LOG_ERROR("ER1920", "Compass log: body %u at %.4f %.4f, %s", (unsigned) body, place.latitude, place.longitude,
+                  found ? "no variation there" : "could not be placed");
+        return false;
+    }
+
+    timepoint_t dated = time;
+    compute_julian_date(&dated);
+
+    *observation = compass_observation_t();
+    observation->kind = COMPASS_BODY;
+    observation->compass = compass;
+    observation->reference = rad2deg(placed.azimuth);
+    observation->variation = field.variation;
+    observation->body = body;
+    observation->julianDate = dated.julianDate;
+    observation->latitude = place.latitude;
+    observation->longitude = place.longitude;
+
+    if (caution != nullptr) {
+        *caution = field.zone != COMPASS_SOUND;
+    }
+
+    return true;
 }
 
 static bool same_creator(const compass_identity_t &a, const compass_identity_t &b) {
