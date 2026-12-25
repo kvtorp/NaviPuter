@@ -475,7 +475,8 @@ the whole selection by hand.
    unaffected.
 4. Two sights with handedness given → the true point is selected; swapping
    left and right selects the mirror point (verifies the sign of the
-   handedness rule).
+   handedness rule). **[built 2026-12-25]** as `test_two_sight_fix`, and on
+   the device as Observations > Two-sight fix (`calculate_two_sight_fix`).
 5. Castor + Pollux, plus distant bodies → Castor/Pollux pair rejected by
    `MIN_BODY_SEPARATION`; two bodies near the same meridian rejected by the
    azimuth test.
