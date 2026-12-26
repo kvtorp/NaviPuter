@@ -114,6 +114,18 @@ protected:
     // Whether page stays open while shown has the keys: it is shown, or a page shown was opened from
     static bool openUnder(const Page *page, const Page *shown);
 
+    /*
+     * On every pass of the main loop while the page is open, shown or under the page shown: for a page that keeps
+     * something running while it is open, as the web view its server. Unless overridden, nothing
+     */
+    virtual void service() { }
+
+public:
+    // Services shown and every page it was opened from (service)
+    static void serviceOpen(Page *shown);
+
+protected:
+
     // Back to the page this one was opened from, which resumes
     void leave();
 };

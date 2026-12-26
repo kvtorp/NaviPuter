@@ -22,7 +22,7 @@
 #include <system_store.h>
 #include <file_check.h>
 #include <device_ui.h>
-#include <device_ui.h>
+#include <web_server.h>
 
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39
@@ -141,6 +141,8 @@ static void choose_own_files() {
     while (own_choices_pending() > 0 && !choice.postponed) {
         M5Cardputer.update();
         keys.update();
+    // What an open page keeps running, as the web view its server
+    Page::serviceOpen(keys.current());
     }
 }
 
@@ -197,12 +199,54 @@ static void log_start_reason() {
     LOG_STATUS("Started, reset reason %d; build %s", (int) reason, build);
 }
 
+/*
+ * The web view's own boot (web_boot_marked): the card and the flash mounted, the settings read, and the web view the
+ * only page. Nothing is merged, reconciled or built: the files are only read, and the heap is left to WiFi. A card of
+ * another device is served, but not used for the device's own files
+ */
+static void start_web_view(const bool cardMounted) {
+    static WebView web(true);
+
+    set_card_mounted(cardMounted && !own_merge_pending());
+    system_store_begin();
+    setup_persistence();
+    apply_night_mode();
+    apply_log_destination();
+    log_start_reason();
+    LOG_STATUS("Started for the web view, heap %u bytes free", (unsigned) ESP.getFreeHeap());
+
+    web.helpNote = "Join the WiFi\nshown, then open\nthe address in a\nbrowser. Esc turns\nWiFi off and\nrestarts the device";
+    screen.restoreLayout();
+    keys.setRoot(&web);
+    web.open(&web);
+}
+
 #if NAVIPUTER_SERIAL_KEYS
 // A call to the user from the PC, SAY over Serial: a debug build only
 static AttentionScreen attention;
 
 static void say_attention(const char *text, const bool sound) {
     attention.show(text, sound);
+}
+
+/*
+ * Up to 3 s for the PC to open the port again after a reset: done once it reads (HWCDC's connected, a host taking
+ * what is written), or once the USB has seen no host for the first 200 ms, the time its first frames take
+ */
+static void wait_for_serial() {
+    static constexpr uint32_t LONGEST_MS = 3000;
+    static constexpr uint32_t HOST_SEEN_MS = 200;
+    const uint32_t start = millis();
+
+    while (millis() - start < LONGEST_MS) {
+        const bool noHost = millis() - start > HOST_SEEN_MS && !HWCDC::isPlugged();
+
+        if (Serial || noHost) {
+            return;
+        }
+
+        delay(10);
+    }
 }
 #endif
 
@@ -215,8 +259,9 @@ void setup() {
     Serial.begin(115200);
 
 #if NAVIPUTER_SERIAL_KEYS
-    // Debug builds: time for the PC to reconnect after a reset, so that the startup lines are not lost
-    delay(3000);
+    // Debug builds: time for the PC to reconnect after a reset, so that the startup lines are not lost; ended as soon
+    // as it reads, and not taken at all without a PC on the USB, as on a charger or a battery
+    wait_for_serial();
     // and files to and from the card over Serial, from the start, the startup questions included
     keys.setSerialCommand(serial_file_command);
     serial_files_on_say(say_attention);
@@ -237,6 +282,11 @@ void setup() {
     }
     set_flash_mounted(flashMounted);
     screen.init(&canvas);
+
+    if (web_boot_marked()) {
+        start_web_view(cardMounted);
+        return;
+    }
 
     /*
      * The decision point of the whole device: without the card, flash-only mode (info/file-hardening.md). A card of
@@ -294,6 +344,8 @@ void setup() {
 void loop() {
     M5Cardputer.update();
     keys.update();
+    // What an open page keeps running, as the web view its server
+    Page::serviceOpen(keys.current());
     // A misread is kept on its medium as soon as the screen it happened on is done; nothing is written otherwise
     save_medium_health();
     save_changed_health();

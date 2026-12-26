@@ -109,6 +109,13 @@ bool Page::openUnder(const Page *page, const Page *shown) {
     return false;
 }
 
+void Page::serviceOpen(Page *shown) {
+    for (int n = 0; shown != nullptr && n < MOST_OPEN; n++) {
+        shown->service();
+        shown = shown->parent == shown ? nullptr : shown->parent;
+    }
+}
+
 void Page::resume() {
     enter();
 }

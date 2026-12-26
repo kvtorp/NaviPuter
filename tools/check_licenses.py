@@ -148,6 +148,10 @@ def check(project_dir, framework_dir):
     for source in card_sources(project_dir) or []:
         require("source:" + source, what="source of the card's data")
 
+    # The libraries inlined in NaviView, the web view's page the firmware serves (info/web-view.md)
+    for script in sorted(glob.glob(os.path.join(project_dir, "NaviView", "lib", "*.js"))):
+        require("NaviView/lib/" + os.path.basename(script), what="library of the web page")
+
     for font in sorted(glob.glob(os.path.join(project_dir, "assets", "fonts", "*.ttf"))):
         require("assets/fonts/" + os.path.basename(font), what="font")
 

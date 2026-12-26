@@ -342,4 +342,35 @@ private:
     bool beeping = false;
 };
 
+/*
+ * Device > Web view (info/web-view.md): WiFi on while this page is open, and only then. The device is an access point;
+ * the page says which network to join and its password, then, once a phone, tablet or laptop has joined, the address
+ * to open in its browser, NaviView, with what has been asked and sent. Esc leaves: WiFi off, and a restart
+ */
+/*
+ * The web view (info/web-view.md). As the menu's entry it restarts the device into the web view's own boot
+ * (web_boot_mark); in that boot it is the only page, the server on while it is shown, and Esc restarts the device as
+ * it always starts
+ */
+class WebView : public View {
+public:
+    explicit WebView(const bool ownBoot = false) : View("Web view"), ownBoot(ownBoot) { }
+
+    void service() override;
+
+    void notifyEsc() override;
+
+protected:
+    void enter() override;
+
+private:
+    const bool ownBoot;
+    bool on = false;
+    uint8_t stations = 0;
+    uint32_t requests = 0;
+    uint32_t drawnAt = 0;
+
+    void draw();
+};
+
 #endif //NAVIPUTER_DEVICE_UI_H

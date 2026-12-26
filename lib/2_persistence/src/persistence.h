@@ -34,9 +34,10 @@ public:
         return getShort(1);
     }
     // 2: origin and destination with their locations; 3: the logging destination; 4: origin and destination out, kept
-    // as waypoints (info/waypoints.md); 5: the heading reference (info/magnetic.md); 6: the own variation
+    // as waypoints (info/waypoints.md); 5: the heading reference (info/magnetic.md); 6: the own variation; 7: the web
+    // view's password (info/web-view.md)
     void setVersion() {
-        updateShort(1, 6);
+        updateShort(1, 7);
     }
 
     // Every header saved carries the write mark of this boot
@@ -80,6 +81,7 @@ public:
  * Heading reference 1 byte, heading_reference_t: headings shown and typed true or magnetic
  * Own variation (own_variation_t): set 1 byte, 1 for set; variation 8 bytes, degrees; the rose's year 8 bytes;
  * annual change 8 bytes, degrees; latitude 8 bytes, longitude 8 bytes, degrees; radius 8 bytes, nm
+ * Web password 16 bytes, text: the WiFi password of the web view's access point, made on the device; empty for none yet
  *
  * Checksum 2 bytes
  *
@@ -89,7 +91,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<132,PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<148, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -273,6 +275,14 @@ public:
     void setOwnVariation(const own_variation_t &own);
     void clearOwnVariation() {
         setOwnVariation(own_variation_t());
+    }
+
+    // The web view's WiFi password (info/web-view.md), made on the device the first time; empty while none is
+    file_string getWebPassword() const {
+        return getString(130);
+    }
+    void setWebPassword(const file_string &password) {
+        updateString(130, password);
     }
 
 

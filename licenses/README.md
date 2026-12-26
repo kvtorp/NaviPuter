@@ -29,6 +29,7 @@ framework, with no key of its own.
 | `M5Cardputer` | M5Cardputer (M5Stack) | 1.1.1 | MIT | [m5cardputer.txt](m5cardputer.txt) |
 | - | Adafruit TCA8418, the keyboard controller driver in M5Cardputer | in M5Cardputer | BSD | [adafruit-tca8418.txt](adafruit-tca8418.txt) |
 | `Regexp` | Regexp (Nick Gammon), based on the pattern matching of Lua (Lua.org, PUC-Rio) | 0.1.0 | MIT | [regexp-lua.txt](regexp-lua.txt) |
+| `NaviView/lib/knockout-3.5.1.js` | Knockout (Steven Sanderson, the Knockout.js team and contributors), inlined in NaviView, the web view's page served from the firmware | 3.5.1 | MIT | [knockout.txt](knockout.txt) |
 | `assets/fonts/JetBrainsMono-Regular.ttf` | JetBrains Mono, the font of the screen | 2.304 | SIL Open Font License 1.1 | [jetbrains-mono-ofl.txt](jetbrains-mono-ofl.txt) |
 | `framework-arduinoespressif32` | Arduino core for the ESP32 (Espressif), 2.0.17, with ESP-IDF v4.4.7 precompiled | 3.20017.241212 | LGPL 2.1 or later | [arduino-esp32-lgpl-2.1.txt](arduino-esp32-lgpl-2.1.txt) |
 | - | ESP-IDF (Espressif): drivers, Wi-Fi and Bluetooth stacks, Mbed TLS (ARM), Bluedroid | v4.4.7 | Apache 2.0 | [esp-idf-apache-2.0.txt](esp-idf-apache-2.0.txt) |

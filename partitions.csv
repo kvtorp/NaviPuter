@@ -1,10 +1,12 @@
 # The 8 MB flash. Bootloader at 0x0 and this table at 0x8000 come before it.
-# app0: the firmware, 2 MB (1.29 MB used, 2026-12-03); also board_upload.maximum_size in platformio.ini.
-# spiffs: the data, LittleFS: the flash copies of the data files, for a failed SD card. The label stays spiffs,
-#   the default LittleFS looks for; the subtype is spiffs for LittleFS too.
+# app0: the firmware, 3 MB (1.88 MB used before WiFi and the web view, 2026-12-26: info/web-view.md); also
+#   board_upload.maximum_size in platformio.ini. It was 2 MB until then.
+# spiffs: the data, LittleFS: the flash copies of the data files, for a failed SD card, 4.875 MiB (the flash set for
+#   10 years is 3.07 MB). The label stays spiffs, the default LittleFS looks for; the subtype is spiffs for LittleFS
+#   too. Moved when app0 grew: the flash does not mount after that upload, is formatted and made again by the repair.
 # coredump: written by the system on a crash, at the end of flash as in Arduino's own tables; 64 KB.
 # Name,   Type, SubType,  Offset,   Size,     Flags
 nvs,      data, nvs,      0x9000,   0x5000,
-app0,     app,  factory,  0x10000,  0x200000,
-spiffs,   data, spiffs,   0x210000, 0x5E0000,
+app0,     app,  factory,  0x10000,  0x300000,
+spiffs,   data, spiffs,   0x310000, 0x4E0000,
 coredump, data, coredump, 0x7F0000, 0x10000,

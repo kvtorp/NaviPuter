@@ -1,3 +1,6 @@
 [submodule "NaviFication"]
 	path = NaviFication
 	url = ../NaviFication
+[submodule "NaviView"]
+	path = NaviView
+	url = ../NaviView

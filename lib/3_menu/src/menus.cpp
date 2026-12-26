@@ -197,6 +197,9 @@ static const char *const HELP_HEADINGS =
 static const char *const HELP_VARIATION =
     "Your own variation\nfrom the chart's\nrose, for a charted\nanomaly: used within\nits radius, the\n"
     "model's elsewhere\nW: automatic again";
+static const char *const HELP_WEB =
+    "NaviView in a\nbrowser: restarts\ninto it. Join the\nWiFi shown, open\nthe address. Esc\n"
+    "turns WiFi off and\nrestarts again";
 static const char *const HELP_DEVIATION =
     "The deviation at a\ncompass heading, by\ndefault the course\nas the compass would\nsteer it, and the\n"
     "heading magnetic\nand true";
@@ -393,6 +396,9 @@ Page *getRootMenu() {
     maintenance->add(new FlashSpanWizard());
     maintenance->add(new CompactWaypoints());
     maintenance->add(new FormatFlash());
+
+    // NaviView in a browser, WiFi on only while the page is open (info/web-view.md)
+    device->add(new WebView())->helpNote = HELP_WEB;
 
     return new Welcome(start, fileCheck);
 }
