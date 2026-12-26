@@ -107,11 +107,12 @@ void HealthLine::set(const uint8_t slot, const uint8_t copy, const copy_health_t
 
 // ************** Reading
 
-// Whether the file of fd holds the bytes from position on, so that reading them is not an error
-static bool holds(const int fd, const size_t position, const size_t size) {
+// Whether the file of fd holds the bytes from position on, so that reading them is not an error. In 64 bits, as
+// FileRecord::positionAt, so that no index wraps the sum round to a position the file holds; a failed seek holds none
+static bool holds(const int fd, const uint64_t position, const uint64_t size) {
     const off_t length = lseek(fd, 0, SEEK_END);
 
-    return length >= (off_t) (position + size);
+    return length >= 0 && (uint64_t) length >= position + size;
 }
 
 static bool header_sound(const int fd, const uint8_t fileType) {
@@ -163,7 +164,7 @@ static void wrap_read_health(const int fd, system_store_t *store) {
     uint32_t unsound = 0;
 
     for (uint32_t index = 0; index < HEALTH_LINES; index++) {
-        const bool held = holds(fd, StoreHeader::bufferLength + index * HealthLine::bufferLength,
+        const bool held = holds(fd, StoreHeader::bufferLength + (uint64_t) index * HealthLine::bufferLength,
                                 HealthLine::bufferLength);
         healthLine.setFileDescriptor(fd);
         healthLine.reset();
@@ -242,7 +243,7 @@ static bool write_header(const int fd, const uint8_t fileType, const uint64_t de
 // A line, unless the file holds it already, the same field for field. True if it is on the file
 template<typename R>
 static bool write_line(const int fd, const uint32_t index, R &line, R &onFile) {
-    const bool held = holds(fd, StoreHeader::bufferLength + index * R::bufferLength, R::bufferLength);
+    const bool held = holds(fd, StoreHeader::bufferLength + (uint64_t) index * R::bufferLength, R::bufferLength);
     onFile.setFileDescriptor(fd);
     onFile.reset();
 
