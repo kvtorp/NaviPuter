@@ -7,6 +7,7 @@
 #define NAVIPUTER_COMPASS_UI_H
 #include <screen.h>
 #include <compass_log.h>
+#include <persistence_types.h>
 #include <stars_types.h>
 #include <memory>
 
@@ -199,6 +200,103 @@ private:
 
     void draw();
     void keep();
+};
+
+/*
+ * Passage > Compass > Variation (todo 3.4, info/magnetic.md): the navigator's own variation, from a chart's compass
+ * rose for a charted anomaly, or automatic, the model's. 1 sets it, W goes back to automatic after the 1/0 question
+ */
+class OwnVariationValue : public ValuePage {
+public:
+    OwnVariationValue() : ValuePage("Variation") { }
+
+protected:
+    uint8_t describe() override;
+};
+
+// The own variation, as the wizard gathers it: each step marks itself done, Esc leaves it undone
+typedef struct own_entry_t {
+    own_variation_t own;
+    bool stepDone = false;
+} own_entry_t;
+
+// Where the rose is, or the anomaly's middle: by default where the own variation is now, else the origin
+class OwnPlaceWizard : public PointWizard {
+public:
+    explicit OwnPlaceWizard(own_entry_t *entry) : PointWizard("Charted at"), entry(entry) { }
+
+protected:
+    void done() override;
+
+    bool reference(position_coords *position) const override;
+
+private:
+    own_entry_t *const entry;
+};
+
+// One number of the rose's: the variation, its year, the annual change, or how far it holds
+class OwnNumberWizard : public ScalarWizard {
+public:
+    enum own_number_t { OWN_VARIATION, OWN_YEAR, OWN_CHANGE, OWN_RADIUS };
+
+    OwnNumberWizard(own_entry_t *entry, const own_number_t number)
+        : ScalarWizard(number == OWN_VARIATION ? "Variation" : number == OWN_YEAR ? "Year" : number == OWN_CHANGE ?
+                       "Annual change" : "Radius"), entry(entry), number(number) { }
+
+    bool notifyCharacter(char c) override;
+
+protected:
+    void printQuestion() override;
+
+    bool current(double *value) const override;
+
+    const char *currentLabel() const override { return "Default"; }
+
+    double lowest() const override;
+
+    double highest() const override;
+
+    void formatValue(char *text, size_t size, double value) const override;
+
+    void done() override;
+
+private:
+    own_entry_t *const entry;
+    const own_number_t number;
+};
+
+// Settings > Variation > Set: the place, the variation, the rose's year, the annual change and the radius, each asked
+// in turn; Esc at any leaves, nothing changed. Kept, and the variation now shown
+class OwnVariationWizard : public WizardBase {
+public:
+    OwnVariationWizard() : WizardBase("Own variation") { }
+
+    void resume() override;
+
+protected:
+    void enter() override;
+
+private:
+    enum { PLACE, AT_VARIATION, AT_YEAR, AT_CHANGE, AT_RADIUS } state = PLACE;
+    own_entry_t entry;
+    OwnPlaceWizard placeWizard{&entry};
+    OwnNumberWizard variationWizard{&entry, OwnNumberWizard::OWN_VARIATION};
+    OwnNumberWizard yearWizard{&entry, OwnNumberWizard::OWN_YEAR};
+    OwnNumberWizard changeWizard{&entry, OwnNumberWizard::OWN_CHANGE};
+    OwnNumberWizard radiusWizard{&entry, OwnNumberWizard::OWN_RADIUS};
+
+    void keep();
+};
+
+// Back to automatic: the own variation cleared, the model's everywhere
+class AutomaticVariation : public GuardedAction {
+public:
+    AutomaticVariation() : GuardedAction("Automatic") { }
+
+protected:
+    bool ask(char *text, size_t size) override;
+
+    void act() override;
 };
 
 // Every observation of the log taken out, as for another boat or a compass moved

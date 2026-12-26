@@ -1,5 +1,5 @@
 #include "compass_log.h"
-#include "magnetic_model.h"
+#include "headings.h"
 #include <observation_plan.h>
 #include <stars_calc.h>
 #include <angles.h>
@@ -33,10 +33,10 @@ bool body_observation(const uint8_t body, const timepoint_t &time, const positio
     at.time = time;
     at.position = place;
     planned_body_t placed;
-    magnetic_field_t field;
+    variation_t variation;
 
     const bool found = place_planned_body(at, body, heightOfEye, &placed);
-    const bool varied = found && magneticModel.field(place, time, &field);
+    const bool varied = found && variation_found(place, time, &variation);
 
     if (!varied) {
         LOG_ERROR("ER1920", "Compass log: body %u at %.4f %.4f, %s", (unsigned) body, place.latitude, place.longitude,
@@ -51,14 +51,14 @@ bool body_observation(const uint8_t body, const timepoint_t &time, const positio
     observation->kind = COMPASS_BODY;
     observation->compass = compass;
     observation->reference = rad2deg(placed.azimuth);
-    observation->variation = field.variation;
+    observation->variation = variation.degrees;
     observation->body = body;
     observation->julianDate = dated.julianDate;
     observation->latitude = place.latitude;
     observation->longitude = place.longitude;
 
     if (caution != nullptr) {
-        *caution = field.zone != COMPASS_SOUND;
+        *caution = variation.noCompass || variation.caution;
     }
 
     return true;

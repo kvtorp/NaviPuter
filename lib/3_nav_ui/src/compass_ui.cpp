@@ -5,6 +5,7 @@
 #include <persistence.h>
 #include <places.h>
 #include <angles.h>
+#include <geodesy.h>
 #include <logging.h>
 #include <observation_plan.h>
 #include <ephemeris_files.h>
@@ -554,4 +555,251 @@ void SteerByBody::keep() {
              starNames.getName(body).buffer, caution ? "kept, CAUTION" : "kept", azimuth, variation,
              compass, deviation, fit);
     screen.message.show(parent, text);
+}
+
+
+// ************** The own variation
+
+// The annual change as a rose gives it, in minutes: "7'E", "0'"
+static void format_annual_change(char *text, const size_t size, const double degreesPerYear) {
+    const double minutes = round(degreesPerYear * 60);
+    snprintf(text, size, "%.0f'%s", fabs(minutes), minutes > 0 ? "E" : minutes < 0 ? "W" : "");
+}
+
+uint8_t OwnVariationValue::describe() {
+    const own_variation_t own = Persistence.getOwnVariation();
+    const position_p origin = places.origin();
+    char variation[24];
+    format_variation(variation, sizeof(variation), origin);
+
+    if (!own.set) {
+        file_text_12 model;
+        double epoch = 0;
+        double validUntil = 0;
+        const bool spanned = magneticModel.span(&model, &epoch, &validUntil);
+
+        screen.println("Variation, automatic");
+        if (spanned) {
+            screen.printf("%s %.0f-%.0f\n", model.buffer, epoch, validUntil);
+        } else {
+            screen.println("NO model");
+        }
+        screen.printf("Origin %s\n", origin.provenance == NOT_SET ? "not set" : variation);
+        return 3;
+    }
+
+    char rose[24];
+    char change[16];
+    char place[32];
+    format_deviation(rose, sizeof(rose), own.variation);
+    format_annual_change(change, sizeof(change), own.annualChange);
+    format_position_line(place, sizeof(place), position_at_lat_lon(own.latitude, own.longitude));
+
+    screen.println("Variation, own");
+    screen.printf("%s %.0f, %s/yr\n", rose, own.year, change);
+    screen.println(place);
+    screen.printf("Within %.1f nm\n", own.radius);
+    screen.printf("Origin %s\n", origin.provenance == NOT_SET ? "not set" : variation);
+    return 5;
+}
+
+void OwnPlaceWizard::done() {
+    entry->own.latitude = latitudeInput.degrees;
+    entry->own.longitude = longitudeInput.degrees;
+    entry->stepDone = true;
+    leave();
+}
+
+bool OwnPlaceWizard::reference(position_coords *position) const {
+    if (entry->own.set) {
+        *position = position_at_lat_lon(entry->own.latitude, entry->own.longitude);
+        return true;
+    }
+
+    const position_p origin = places.origin();
+    *position = origin.position;
+    return origin.provenance != NOT_SET;
+}
+
+// The variation and the annual change go either side: west typed with a minus first
+bool OwnNumberWizard::notifyCharacter(const char c) {
+    const bool signed_ = number == OWN_VARIATION || number == OWN_CHANGE;
+    return ScalarWizard::notifyCharacter(c) || (signed_ && c == '-' && keys.text()[0] == 0);
+}
+
+void OwnNumberWizard::printQuestion() {
+    switch (number) {
+        case OWN_VARIATION:
+            screen.println("Variation, degrees,");
+            screen.println("as the rose: East +,");
+            screen.println("West - first");
+            return;
+        case OWN_YEAR:
+            screen.println("The rose's year,");
+            screen.println("as 2020");
+            return;
+        case OWN_CHANGE:
+            screen.println("Annual change, ',");
+            screen.println("East +, West - first");
+            return;
+        case OWN_RADIUS:
+            screen.println("Holds within, nm,");
+            screen.println("of the place");
+            return;
+    }
+}
+
+// The own variation's as it is, or a start: this year, no change, 5 nm
+bool OwnNumberWizard::current(double *value) const {
+    const own_variation_t &own = entry->own;
+    const timepoint_t now = get_now();
+
+    switch (number) {
+        case OWN_VARIATION:
+            *value = own.variation;
+            return own.set;
+        case OWN_YEAR:
+            *value = own.set ? own.year : now.year;
+            return own.set || now.year > 0;
+        case OWN_CHANGE:
+            *value = own.annualChange * 60;
+            return true;
+        case OWN_RADIUS:
+            *value = own.set ? own.radius : 5;
+            return true;
+    }
+
+    return false;
+}
+
+double OwnNumberWizard::lowest() const {
+    return number == OWN_VARIATION ? -180 : number == OWN_YEAR ? 1900 : number == OWN_CHANGE ? -60 : 0.1;
+}
+
+double OwnNumberWizard::highest() const {
+    return number == OWN_VARIATION ? 180 : number == OWN_YEAR ? 2100 : number == OWN_CHANGE ? 60 : 1000;
+}
+
+void OwnNumberWizard::formatValue(char *text, const size_t size, const double value) const {
+    switch (number) {
+        case OWN_VARIATION:
+            format_deviation(text, size, value);
+            return;
+        case OWN_YEAR:
+            snprintf(text, size, "%.0f", value);
+            return;
+        case OWN_CHANGE:
+            format_annual_change(text, size, value / 60);
+            return;
+        case OWN_RADIUS:
+            snprintf(text, size, "%.1f nm", value);
+            return;
+    }
+}
+
+void OwnNumberWizard::done() {
+    own_variation_t &own = entry->own;
+
+    switch (number) {
+        case OWN_VARIATION:
+            own.variation = input;
+            break;
+        case OWN_YEAR:
+            own.year = input;
+            break;
+        case OWN_CHANGE:
+            own.annualChange = input / 60;
+            break;
+        case OWN_RADIUS:
+            own.radius = input;
+            break;
+    }
+
+    entry->stepDone = true;
+    leave();
+}
+
+void OwnVariationWizard::enter() {
+    entry = own_entry_t();
+    entry.own = Persistence.getOwnVariation();
+    state = PLACE;
+    placeWizard.open(this);
+}
+
+void OwnVariationWizard::resume() {
+    // Esc at any step: nothing changed
+    if (!entry.stepDone) {
+        leave();
+        return;
+    }
+
+    entry.stepDone = false;
+
+    switch (state) {
+        case PLACE:
+            state = AT_VARIATION;
+            variationWizard.open(this);
+            return;
+        case AT_VARIATION:
+            state = AT_YEAR;
+            yearWizard.open(this);
+            return;
+        case AT_YEAR:
+            state = AT_CHANGE;
+            changeWizard.open(this);
+            return;
+        case AT_CHANGE:
+            state = AT_RADIUS;
+            radiusWizard.open(this);
+            return;
+        case AT_RADIUS:
+            keep();
+            return;
+    }
+}
+
+void OwnVariationWizard::keep() {
+    own_variation_t own = entry.own;
+    own.set = true;
+    Persistence.setOwnVariation(own);
+    const bool saved = save_persistence();
+
+    LOG_STATUS("Own variation %.2f in %.0f, %.4f a year, at %.4f %.4f within %.1f nm", own.variation, own.year,
+               own.annualChange, own.latitude, own.longitude, own.radius);
+
+    char now[24] = "none";
+    variation_t variation;
+    const position_coords charted = position_at_lat_lon(own.latitude, own.longitude);
+    const bool known = variation_found(charted, get_now(), &variation);
+
+    if (known) {
+        format_variation(now, sizeof(now), variation);
+    }
+
+    char text[MESSAGE_LENGTH];
+    snprintf(text, sizeof(text), "Own variation set%s\nwithin %.1f nm\nThere now %s", saved ? "" : "\nNOT saved",
+             own.radius, now);
+    screen.message.show(parent, text);
+}
+
+bool AutomaticVariation::ask(char *text, const size_t size) {
+    const own_variation_t own = Persistence.getOwnVariation();
+
+    if (!own.set) {
+        snprintf(text, size, "Already automatic:\nthe model's");
+        return false;
+    }
+
+    char rose[24];
+    format_deviation(rose, sizeof(rose), own.variation);
+    snprintf(text, size, "Back to automatic?\nYour own %s of\n%.0f is cleared", rose, own.year);
+    return true;
+}
+
+void AutomaticVariation::act() {
+    Persistence.clearOwnVariation();
+    const bool saved = save_persistence();
+
+    LOG_STATUS("Own variation cleared: automatic");
+    screen.message.show(parent, saved ? "Variation automatic:\nthe model's" : "Variation automatic\nNOT saved");
 }

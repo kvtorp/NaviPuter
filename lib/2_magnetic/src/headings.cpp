@@ -2,24 +2,64 @@
 #include "magnetic_model.h"
 #include "deviation.h"
 #include <angles.h>
+#include <geodesy.h>
 #include <logging.h>
 #include <persistence.h>
 #include <device_clock.h>
 #include <math.h>
 
-bool variation_at(const position_p &place, double *variation) {
-    if (place.provenance == NOT_SET) {
+double own_variation_in(const own_variation_t &own, const double year) {
+    return own.variation + own.annualChange * (year - own.year);
+}
+
+// The own variation holds at the place: set, and within its radius
+static bool own_holds(const own_variation_t &own, const position_coords &place) {
+    if (!own.set) {
         return false;
     }
 
-    magnetic_field_t field;
-    const bool found = magneticModel.field(place.position, get_now(), &field);
+    const position_coords charted = position_at_lat_lon(own.latitude, own.longitude);
+    const position_coords at = position_at_lat_lon(place.latitude, place.longitude);
 
-    if (found) {
-        *variation = field.variation;
+    return great_circle_nm(charted.location, at.location) <= own.radius;
+}
+
+bool variation_found(const position_coords &place, const timepoint_t &time, variation_t *variation) {
+    const own_variation_t own = Persistence.getOwnVariation();
+    magnetic_field_t field;
+    const bool modelled = magneticModel.field(place, time, &field);
+
+    *variation = variation_t();
+    variation->noCompass = modelled && field.zone == COMPASS_BLACKOUT;
+    variation->caution = modelled && field.zone == COMPASS_CAUTION;
+
+    if (!own_holds(own, place)) {
+        variation->degrees = field.variation;
+        variation->oldModel = field.beyondSpan;
+        return modelled;
     }
 
-    return found;
+    const double year = decimal_year(time);
+
+    if (fabs(year - own.year) > OWN_VARIATION_YEARS) {
+        LOG_STATUS("Own variation of %.0f not carried to %.1f", own.year, year);
+        return false;
+    }
+
+    variation->degrees = own_variation_in(own, year);
+    variation->own = true;
+    return true;
+}
+
+bool variation_at(const position_p &place, double *variation) {
+    variation_t found;
+    const bool known = place.provenance != NOT_SET && variation_found(place.position, get_now(), &found);
+
+    if (known) {
+        *variation = found.degrees;
+    }
+
+    return known;
 }
 
 // Rounded first, so that -0.04 is 0.0 and has no side
@@ -28,18 +68,22 @@ static void format_east_west(char *text, const size_t size, const double degrees
     snprintf(text, size, "%.1f°%s%s", fabs(tenths), tenths > 0 ? "E" : tenths < 0 ? "W" : "", note);
 }
 
+void format_variation(char *text, const size_t size, const variation_t &variation) {
+    const char *note = variation.noCompass ? " NO COMPASS" : variation.caution ? " CAUTION" :
+                       variation.own ? " own" : variation.oldModel ? " old model" : "";
+    format_east_west(text, size, variation.degrees, note);
+}
+
 void format_variation(char *text, const size_t size, const position_p &place) {
-    magnetic_field_t field;
-    const bool known = place.provenance != NOT_SET && magneticModel.field(place.position, get_now(), &field);
+    variation_t variation;
+    const bool known = place.provenance != NOT_SET && variation_found(place.position, get_now(), &variation);
 
     if (!known) {
         snprintf(text, size, "none");
         return;
     }
 
-    const char *note = field.zone == COMPASS_BLACKOUT ? " NO COMPASS" : field.zone == COMPASS_CAUTION ? " CAUTION" :
-                       field.beyondSpan ? " old model" : "";
-    format_east_west(text, size, field.variation, note);
+    format_variation(text, size, variation);
 }
 
 void format_deviation(char *text, const size_t size, const double deviation) {

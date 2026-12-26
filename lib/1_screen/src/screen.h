@@ -215,7 +215,7 @@ public:
 protected:
     void enter() override;
 
-    // The value's lines, at most four: returns how many
+    // The value's lines, as many as leave room for its rows of keys: returns how many
     virtual uint8_t describe() = 0;
 
 private:

@@ -38,4 +38,19 @@ typedef enum heading_reference_t : uint8_t {
     HEADING_REFERENCES = 3
 } heading_reference_t;
 
+/*
+ * The navigator's own variation (info/magnetic.md, todo 3.4): as a chart's compass rose gives it, for a charted local
+ * anomaly the model cannot know. Within its radius of its place it is used instead of the model's, carried from the
+ * rose's year to the date by the annual change. Not set: the model's everywhere, automatic
+ */
+typedef struct own_variation_t {
+    bool set = false;
+    double variation = 0;       // degrees, east positive, in the rose's year
+    double year = 0;            // the rose's year, as 2020
+    double annualChange = 0;    // degrees a year, east positive
+    double latitude = 0;        // degrees, geodetic: where it was charted
+    double longitude = 0;
+    double radius = 0;          // nm, how far from there it holds
+} own_variation_t;
+
 #endif //NAVIPUTER_PERSISTENCE_TYPES_H

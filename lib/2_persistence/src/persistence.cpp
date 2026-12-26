@@ -103,6 +103,30 @@ scalar_p PersistenceRecord::getScalar(const size_t offset) const {
 }
 
 
+own_variation_t PersistenceRecord::getOwnVariation() const {
+    own_variation_t own;
+    own.set = getByte(81) == 1;
+    own.variation = getDouble(82);
+    own.year = getDouble(90);
+    own.annualChange = getDouble(98);
+    own.latitude = getDouble(106);
+    own.longitude = getDouble(114);
+    own.radius = getDouble(122);
+
+    return own;
+}
+
+void PersistenceRecord::setOwnVariation(const own_variation_t &own) {
+    updateByte(81, own.set ? 1 : 0);
+    updateDouble(82, own.variation);
+    updateDouble(90, own.year);
+    updateDouble(98, own.annualChange);
+    updateDouble(106, own.latitude);
+    updateDouble(114, own.longitude);
+    updateDouble(122, own.radius);
+}
+
+
 void PersistenceRecord::setScalar(const size_t offset, const double value, const provenance_option provenance) {
     updateDouble(offset, value);
     updateByte(offset + SCALAR_PROVENANCE, provenance);

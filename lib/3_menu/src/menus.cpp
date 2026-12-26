@@ -194,6 +194,9 @@ static const char *const HELP_PLAN_DISPLAY =
 static const char *const HELP_HEADINGS =
     "Headings shown and\ntyped true, magnetic\nby the variation\nwhere they start, or\ncompass, by the\n"
     "deviation too. Kept\ntrue inside";
+static const char *const HELP_VARIATION =
+    "Your own variation\nfrom the chart's\nrose, for a charted\nanomaly: used within\nits radius, the\n"
+    "model's elsewhere\nW: automatic again";
 static const char *const HELP_DEVIATION =
     "The deviation at a\ncompass heading, by\ndefault the course\nas the compass would\nsteer it, and the\n"
     "heading magnetic\nand true";
@@ -360,6 +363,11 @@ Page *getRootMenu() {
     compass->add(new CardEntryWizard());
     compass->add(new ClearCompassLog());
     compass->add(new SteerByBody())->helpNote = HELP_STEER;
+    // The own variation, from the chart, or automatic, the model's (todo 3.4): kept with the settings
+    ValuePage *variation = static_cast<ValuePage *>(compass->add(new OwnVariationValue()));
+    variation->helpNote = HELP_VARIATION;
+    variation->add('1', "Set", new OwnVariationWizard());
+    variation->add('w', "Automatic", new AutomaticVariation());
 
     // ************** S: Device, its health, settings and maintenance
     MenuBase *device = start->add(new MenuBase("Device"), "Device");

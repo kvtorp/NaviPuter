@@ -552,12 +552,72 @@ static void test_compass(self_test_t *test) {
     set_now(then);
 }
 
+/*
+ * The navigator's own variation (todo 3.4): 3°W in 2020 with 6'E a year, 5 nm round 43N 93E. Within the radius it
+ * is carried to mid 2025, 3 - 0.1 x 5.42 degrees west, and marked own; 6 nm off, the model's, as cleared again; the
+ * time not set, none. The test's own setting, the navigator's put back as it was, and not saved
+ */
+static void test_own_variation(self_test_t *test) {
+    const timepoint_t then = get_now();
+    timepoint_t now;
+    now.year = 2025;
+    now.month = 6;
+    now.day = 1;
+    now.hour = 12;
+    set_now(now);
+
+    own_variation_t own;
+    own.set = true;
+    own.variation = -3;
+    own.year = 2020;
+    own.annualChange = 0.1;
+    own.latitude = 43;
+    own.longitude = 93;
+    own.radius = 5;
+    Persistence.setOwnVariation(own);
+
+    const position_coords inside = position_at_lat_lon(43 + 4.9 / 60, 93);
+    const position_coords outside = position_at_lat_lon(43 + 6.0 / 60, 93);
+    variation_t found;
+    magnetic_field_t field;
+    const double carried = -3 + 0.1 * (decimal_year(now) - 2020);
+
+    const bool foundInside = variation_found(inside, now, &found);
+    check_true(test, "own variation: 4.9 nm off, the own, carried by the annual change",
+               foundInside && found.own && fabs(found.degrees - carried) < 1e-9);
+
+    char text[24];
+    format_variation(text, sizeof(text), found);
+    check_text(test, "own variation: as the rose writes it, marked own", text, "2.5°W own");
+
+    const bool modelled = magneticModel.field(outside, now, &field);
+    const bool foundOutside = variation_found(outside, now, &found);
+    check_true(test, "own variation: 6 nm off, the model's", modelled && foundOutside && !found.own &&
+               found.degrees == field.variation);
+
+    timepoint_t unset;
+    check_true(test, "own variation: the time not set, none", !variation_found(inside, unset, &found));
+
+    Persistence.clearOwnVariation();
+    const bool foundCleared = variation_found(inside, now, &found);
+    check_true(test, "own variation cleared: automatic, the model's", foundCleared && !found.own);
+
+    set_now(then);
+}
+
 void test_magnetic(self_test_t *test) {
+    // The model's alone, whatever the navigator has set, but for the test of the own
+    const own_variation_t own = Persistence.getOwnVariation();
+    Persistence.clearOwnVariation();
+
     test_references(test);
     test_year_and_zones(test);
     test_headings(test);
+    test_own_variation(test);
     test_curve(test);
     test_compass(test);
     test_body_observations(test);
     test_supersede(test);
+
+    Persistence.setOwnVariation(own);
 }
