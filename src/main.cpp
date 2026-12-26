@@ -213,6 +213,10 @@ static void start_web_view(const bool cardMounted) {
     apply_night_mode();
     apply_log_destination();
     log_start_reason();
+    if (card_mounted()) {
+        web_page_to_card();
+    }
+
     LOG_STATUS("Started for the web view, heap %u bytes free", (unsigned) ESP.getFreeHeap());
 
     web.helpNote = "Join the WiFi\nshown, then open\nthe address in a\nbrowser. Esc turns\nWiFi off and\nrestarts the device";
@@ -327,6 +331,11 @@ void setup() {
         screen.println("Starting without");
         screen.print("the card");
         screen.update();
+    }
+
+    // The page's copy on the card, for a card reader without the device (logged where it fails)
+    if (cardUsed) {
+        web_page_to_card();
     }
 
     BodyIndex.initialise();

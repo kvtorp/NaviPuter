@@ -46,6 +46,14 @@ uint64_t web_bytes_sent();
 void web_address(char *text, size_t size);
 
 /*
+ * The page's copy on the card, /sd/navi/naviview.html (the user, 2026-12-26): the page as this firmware carries it,
+ * for a browser to open from a card reader and read the card's files without the device. Written only where it is
+ * missing or differs, through a file beside it renamed into place; made again by the firmware whenever it differs, so
+ * it keeps no copies of its own. True when the card holds it as it is. Called at startup, with the card in use
+ */
+bool web_page_to_card();
+
+/*
  * The web view runs in a boot of its own (2026-12-26): WiFi needs 56 KB of the heap, which a device that has built its
  * indexes, waypoints and menus does not have to spare, the network stack then failing in the middle of the page. So the
  * web view's entry marks the next restart as the web view's, in memory a software restart keeps, and restarts; that

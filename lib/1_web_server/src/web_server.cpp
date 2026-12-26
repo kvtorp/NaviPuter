@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <algorithm>
 #include <memory>
 #include <new>
 
@@ -261,6 +262,107 @@ static void send_other() {
 }
 
 
+// ************** The card's copy
+
+static const char *const CARD_PAGE = "/sd/navi/naviview.html";
+static const char *const CARD_PAGE_NEW = "/sd/navi/naviview.new";
+
+// True when the open file holds the page as it is, byte for byte
+static bool wrapSameAsPage(const int fd, uint8_t *piece) {
+    size_t compared = 0;
+
+    while (compared < WEB_PAGE_HTML_LENGTH) {
+        const size_t wanted = std::min(SEND_PIECE, WEB_PAGE_HTML_LENGTH - compared);
+        const ssize_t got = read(fd, piece, wanted);
+
+        if (got != (ssize_t) wanted || memcmp(piece, WEB_PAGE_HTML + compared, wanted) != 0) {
+            return false;
+        }
+
+        compared += wanted;
+    }
+
+    return true;
+}
+
+static bool card_page_current(uint8_t *piece) {
+    struct stat status = {};
+
+    if (stat(CARD_PAGE, &status) != 0 || (size_t) status.st_size != WEB_PAGE_HTML_LENGTH) {
+        return false;
+    }
+
+    const int fd = open(CARD_PAGE, O_RDONLY);
+
+    if (fd < 0) {
+        return false;
+    }
+
+    const bool same = wrapSameAsPage(fd, piece);
+    close(fd);
+    return same;
+}
+
+// The page written whole into the open file
+static bool wrapWritePage(const int fd) {
+    size_t written = 0;
+
+    while (written < WEB_PAGE_HTML_LENGTH) {
+        const size_t wanted = std::min(SEND_PIECE, WEB_PAGE_HTML_LENGTH - written);
+        const ssize_t put = write(fd, WEB_PAGE_HTML + written, wanted);
+
+        if (put != (ssize_t) wanted) {
+            return false;
+        }
+
+        written += wanted;
+    }
+
+    return true;
+}
+
+bool web_page_to_card() {
+    std::unique_ptr<uint8_t[]> piece(new (std::nothrow) uint8_t[SEND_PIECE]);
+
+    if (piece == nullptr) {
+        LOG_ERROR("ER2009", "Web: no memory to compare the card's copy of the page");
+        return false;
+    }
+
+    if (card_page_current(piece.get())) {
+        return true;
+    }
+
+    const int fd = open(CARD_PAGE_NEW, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+    if (fd < 0) {
+        LOG_ERROR("ER2010", "Web: %s could not be made", CARD_PAGE_NEW);
+        return false;
+    }
+
+    const bool written = wrapWritePage(fd);
+    const bool closed = close(fd) == 0;
+
+    if (!written || !closed) {
+        LOG_ERROR("ER2011", "Web: the page could not be written to %s", CARD_PAGE_NEW);
+        unlink(CARD_PAGE_NEW);
+        return false;
+    }
+
+    // FAT renames onto no file: the old copy goes first, the new one taking its place
+    unlink(CARD_PAGE);
+    const bool renamed = rename(CARD_PAGE_NEW, CARD_PAGE) == 0;
+
+    if (!renamed) {
+        LOG_ERROR("ER2012", "Web: %s could not be renamed to %s", CARD_PAGE_NEW, CARD_PAGE);
+        return false;
+    }
+
+    LOG_STATUS("Web: the page's copy written to %s, %u bytes", CARD_PAGE, (unsigned) WEB_PAGE_HTML_LENGTH);
+    return true;
+}
+
+
 // ************** On and off
 
 bool web_start(const char *password) {
@@ -293,8 +395,6 @@ bool web_start(const char *password) {
     requests = 0;
     bytesSent = 0;
 
-    // A page under development, served from the PC, reads the device as well
-    server->enableCORS(true);
     server->on("/", HTTP_GET, send_page);
     server->on("/api/files", HTTP_GET, send_file_list);
     server->on(UriGlob("/files/*"), HTTP_GET, send_file_asked);
