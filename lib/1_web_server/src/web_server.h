@@ -6,9 +6,10 @@
 //     /                  NaviView, gzipped
 //     /api/files         the files on the card and in the flash, with their sizes, as JSON
 //     /files/<path>      a file, from /sd/navi/ or /flash/navi/, streamed
-//     /api/licences      the licences of everything in the firmware, their names and sizes
-//     /licences/<name>   one of them, gzipped as the firmware carries it
 //     /api/...           what the device works out, as JSON, by the routes the layers above give (web_route)
+//
+// The licences of everything in the firmware are on the card, /sd/navi/licenses/firmware/, served as files: the
+// firmware carries none (the user, 2026-12-27), the release and the source do (tools/card_licences.py)
 //
 
 #ifndef NAVIPUTER_WEB_SERVER_H

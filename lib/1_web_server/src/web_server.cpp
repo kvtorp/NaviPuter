@@ -1,6 +1,5 @@
 #include "web_server.h"
 #include "web_page.h"
-#include "web_licences.h"
 #include <logging.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -415,47 +414,6 @@ static void send_other() {
 }
 
 
-// ************** The licences
-
-// /api/licences: the licences of everything in the firmware, each its name and size, README.md first
-static void send_licence_list() {
-    requests++;
-    server->sendHeader("Cache-Control", "no-cache");
-    server->setContentLength(CONTENT_LENGTH_UNKNOWN);
-    server->send(200, "application/json", "");
-    server->sendContent("{\"licences\":[");
-
-    for (size_t n = 0; n < WEB_LICENCE_COUNT; n++) {
-        char line[96];
-        snprintf(line, sizeof(line), "%s{\"name\":\"%s\",\"size\":%u}", n ? "," : "", WEB_LICENCES[n].name,
-                 (unsigned) WEB_LICENCES[n].length);
-        server->sendContent(line);
-    }
-
-    server->sendContent("]}");
-    server->sendContent("");
-}
-
-// /licences/<name>: one licence's text, gzipped as the firmware carries it
-static void send_licence() {
-    requests++;
-    const String uri = server->uri();
-    const char *name = uri.c_str() + strlen("/licences/");
-
-    for (size_t n = 0; n < WEB_LICENCE_COUNT; n++) {
-        if (strcmp(name, WEB_LICENCES[n].name) == 0) {
-            server->sendHeader("Content-Encoding", "gzip");
-            server->sendHeader("Cache-Control", "no-cache");
-            server->send_P(200, "text/plain; charset=utf-8", (const char *) WEB_LICENCES[n].gzipped,
-                           WEB_LICENCES[n].gzippedLength);
-            return;
-        }
-    }
-
-    server->send(404, "text/plain", "No such licence");
-}
-
-
 // ************** On and off
 
 /*
@@ -534,8 +492,6 @@ bool web_start(const char *password, const char *homeName, const char *homePassw
     server->on("/", HTTP_GET, send_page);
     server->on("/api/files", HTTP_GET, send_file_list);
     server->on(UriGlob("/files/*"), HTTP_GET, send_file_asked);
-    server->on("/api/licences", HTTP_GET, send_licence_list);
-    server->on(UriGlob("/licences/*"), HTTP_GET, send_licence);
 
     for (size_t n = 0; n < routeCount; n++) {
         server->on(routes[n].path, HTTP_ANY, routes[n].handler);
