@@ -521,6 +521,24 @@ void test_home_network(self_test_t *test) {
                cJSON_IsFalse(cJSON_GetObjectItem(json, "saved")));
     cJSON_Delete(json);
 
+    // Kept scrambled, its length hidden; a borrowed card's password cleared, its name kept; this device's left be
+    uint8_t kept[WEB_HOME_PASSWORD_LENGTH + 1];
+    Persistence.getHomePasswordAsKept(kept, sizeof(kept));
+    size_t zeros = 0;
+
+    for (size_t n = 0; n < sizeof(kept); n++) {
+        zeros += kept[n] == 0 ? 1 : 0;
+    }
+
+    check_true(test, "home password: kept scrambled, the text not on the card",
+               memmem(kept, sizeof(kept), "secret", 6) == nullptr);
+    check_true(test, "home password: its length not shown by zeros after it", zeros < 8);
+    check_true(test, "home password: this device's card left as it is", !Persistence.adoptHomeNetwork(false));
+    check_true(test, "home password: a borrowed card's changed", Persistence.adoptHomeNetwork(true));
+    Persistence.getHomeNetwork(name, sizeof(name), password, sizeof(password));
+    check_true(test, "home password: a borrowed card's cleared, the name kept",
+               password[0] == '\0' && strcmp(name, "Harbour \"Wi\\Fi\"") == 0);
+
     Persistence.setHomeNetwork("", "");
     Persistence.getHomeNetwork(name, sizeof(name), password, sizeof(password));
     check_true(test, "home network: none, cleared", name[0] == '\0' && password[0] == '\0');

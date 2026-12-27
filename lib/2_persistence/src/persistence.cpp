@@ -1,6 +1,9 @@
 #include "persistence.h"
 #include <geodesy.h>
 #include <string.h>
+#include <esp_mac.h>
+#include <esp_efuse.h>
+#include <esp_efuse_table.h>
 
 PersistenceRecord Persistence = PersistenceRecord();
 
@@ -67,6 +70,15 @@ void setup_persistence() {
     }
     if (Persistence.getState() != RecordState::Synced) {
         LOG_ERROR("ER0125", "Persistence record not OK");
+        return;
+    }
+
+    // A card borrowed from another device: written last by it, its write mark says so
+    const uint64_t writer = header.getWriteMark().device;
+    const bool borrowed = !startOver && writer != 0 && writer != current_write_mark().device;
+
+    if (Persistence.adoptHomeNetwork(borrowed)) {
+        save_persistence();
     }
 }
 
@@ -128,20 +140,56 @@ void PersistenceRecord::setOwnVariation(const own_variation_t &own) {
 }
 
 
-// The home network's fields: the name, then the password, each a text with no terminator of its own when full
+// The home network's fields: the name, then the password, each a text with no terminator of its own when full; the
+// password scrambled for this device, marked so
+static constexpr size_t HOME_SCRAMBLED = 130;
 static constexpr size_t HOME_NAME = 146;
 static constexpr size_t HOME_NAME_ROOM = 32;
 static constexpr size_t HOME_PASSWORD = 178;
 static constexpr size_t HOME_PASSWORD_ROOM = 64;
+static constexpr uint8_t HOME_IS_SCRAMBLED = 1;
+
+/*
+ * The home password's key (the user, 2026-12-27: scrambled with the device's MAC): the chip's unique id, in eFuse and
+ * written nowhere else, folded with its MAC, which the write mark already puts in every header and so would not hide
+ * it alone. A card in a reader shows the password scrambled; another device cannot read it either. Read once
+ */
+static const uint8_t *home_key() {
+    static uint8_t key[16] = {};
+    static bool made = false;
+
+    if (made) {
+        return key;
+    }
+
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    esp_efuse_read_field_blob(ESP_EFUSE_OPTIONAL_UNIQUE_ID, key, 8 * sizeof(key));
+
+    for (size_t n = 0; n < sizeof(key); n++) {
+        key[n] ^= mac[n % sizeof(mac)];
+    }
+
+    made = true;
+    return key;
+}
+
+// The key's byte for a place of the password, so that the same letter scrambles differently along it
+static uint8_t home_key_byte(const size_t n) {
+    return home_key()[n % 16] ^ (uint8_t) (n * 151 + 89);
+}
 
 void PersistenceRecord::getHomeNetwork(char *name, const size_t nameSize, char *password,
                                        const size_t passwordSize) const {
+    const bool scrambled = getByte(HOME_SCRAMBLED) == HOME_IS_SCRAMBLED;
+
     for (size_t n = 0; n + 1 < nameSize; n++) {
         name[n] = n < HOME_NAME_ROOM ? (char) getByte(HOME_NAME + n) : '\0';
     }
 
     for (size_t n = 0; n + 1 < passwordSize; n++) {
-        password[n] = n < HOME_PASSWORD_ROOM - 1 ? (char) getByte(HOME_PASSWORD + n) : '\0';
+        const uint8_t key = scrambled ? home_key_byte(n) : 0;
+        password[n] = n < HOME_PASSWORD_ROOM - 1 ? (char) (getByte(HOME_PASSWORD + n) ^ key) : '\0';
     }
 
     name[nameSize > 0 ? nameSize - 1 : 0] = '\0';
@@ -156,8 +204,34 @@ void PersistenceRecord::setHomeNetwork(const char *name, const char *password) {
         updateByte(HOME_NAME + n, n < nameLength ? (uint8_t) name[n] : 0);
     }
 
+    // The room after the password scrambled too, so that its length does not show
     for (size_t n = 0; n < HOME_PASSWORD_ROOM; n++) {
-        updateByte(HOME_PASSWORD + n, n < passwordLength ? (uint8_t) password[n] : 0);
+        updateByte(HOME_PASSWORD + n, (n < passwordLength ? (uint8_t) password[n] : 0) ^ home_key_byte(n));
+    }
+
+    updateByte(HOME_SCRAMBLED, HOME_IS_SCRAMBLED);
+}
+
+bool PersistenceRecord::adoptHomeNetwork(const bool borrowed) {
+    char name[HOME_NAME_ROOM + 1];
+    char password[HOME_PASSWORD_ROOM];
+    getHomeNetwork(name, sizeof(name), password, sizeof(password));
+    const bool plain = getByte(HOME_SCRAMBLED) != HOME_IS_SCRAMBLED;
+
+    if (!borrowed && !plain) {
+        return false;
+    }
+
+    // Another device's password cannot be read here: the name is kept, the password typed again in the web view
+    setHomeNetwork(name, borrowed ? "" : password);
+    LOG_STATUS("Persistence: the home network's password %s", borrowed ? "of another device's settings cleared"
+                                                                         : "scrambled for this device");
+    return true;
+}
+
+void PersistenceRecord::getHomePasswordAsKept(uint8_t *kept, const size_t size) const {
+    for (size_t n = 0; n < size; n++) {
+        kept[n] = n < HOME_PASSWORD_ROOM ? getByte(HOME_PASSWORD + n) : 0;
     }
 }
 

@@ -81,9 +81,11 @@ public:
  * Heading reference 1 byte, heading_reference_t: headings shown and typed true or magnetic
  * Own variation (own_variation_t): set 1 byte, 1 for set; variation 8 bytes, degrees; the rose's year 8 bytes;
  * annual change 8 bytes, degrees; latitude 8 bytes, longitude 8 bytes, degrees; radius 8 bytes, nm
- * Unused 16 bytes: once the web view's password, made on the device; now one for all (WEB_PASSWORD, 2026-12-27)
+ * Home password scrambled 1 byte: 1 when the home password is scrambled for this device, 0 when plain, as before
+ * Unused 15 bytes: once the web view's password, made on the device; now one for all (WEB_PASSWORD, 2026-12-27)
  * Home network 32 bytes, text: the name of the WiFi the web view joins first (info/web-view.md); empty for none
- * Home password 64 bytes, text: its password, 63 characters at most; empty for an open network
+ * Home password 64 bytes: its password, 63 characters at most, empty for an open network; scrambled, the room after it
+ * too, by a key of the chip's own, its eFuse unique id and its MAC (the user, 2026-12-27)
  *
  * Checksum 2 bytes
  *
@@ -286,6 +288,15 @@ public:
      */
     void getHomeNetwork(char *name, size_t nameSize, char *password, size_t passwordSize) const;
     void setHomeNetwork(const char *name, const char *password);
+
+    /*
+     * At startup: a password kept plain, from before the scrambling, scrambled; one of a card borrowed from another
+     * device, which this one cannot unscramble, cleared, the name kept. True if changed, to be saved
+     */
+    bool adoptHomeNetwork(bool borrowed);
+
+    // For the self test: the home password's bytes as the card keeps them
+    void getHomePasswordAsKept(uint8_t *kept, size_t size) const;
 
 
 protected:
