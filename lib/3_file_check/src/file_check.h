@@ -28,6 +28,19 @@ typedef struct file_check_counts_t {
     int ownCopiesBad = 0;   // Copies of the device's own files, the card's or the flash's, not sound (check_own_copies)
 } file_check_counts_t;
 
+/*
+ * Told each file's verdict as the checks below reach it, its label, its path and the verdict, for a view that shows
+ * them as they come, as the web view does (todo 4, info/web-view.md); nullptr tells nothing. The reason of a bad one is
+ * in the log, as always
+ */
+typedef void (*file_check_reporter_t)(const char *label, const char *path, file_check_t verdict);
+void set_file_check_reporter(file_check_reporter_t reporter);
+
+// Told as each file's check begins, its label and path, before its verdict: for a view that shows the file being read
+// (info/web-view.md); nullptr tells nothing
+typedef void (*file_check_starting_t)(const char *label, const char *path);
+void set_file_check_starting(file_check_starting_t starting);
+
 // Every file the navigation needs: the data files in every copy and header copy, the body index, the persistence
 // record, the working files. Not the background information (check_background_files). A copy or header copy found bad
 // is marked damaged

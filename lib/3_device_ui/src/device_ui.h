@@ -7,6 +7,7 @@
 #define NAVIPUTER_DEVICE_UI_H
 
 #include <screen.h>
+#include <self_test.h>
 
 
 class DisplayDate : public CalculationBase {
@@ -347,6 +348,18 @@ private:
  * the page says which network to join and its password, then, once a phone, tablet or laptop has joined, the address
  * to open in its browser, NaviView, with what has been asked and sent. Esc leaves: WiFi off, and a restart
  */
+// The web view's answers worked out on the device, the file check among them, given to the server (web_api.cpp)
+void web_api_routes();
+
+// /api/check's answer for the navigation's files, captured: a line for each file, as the counts give
+void test_web_file_check(self_test_t *test);
+
+// The home network kept with the settings and read back, and /api/network's answer, the password never in it
+void test_home_network(self_test_t *test);
+
+// The deviation card's JSON (/api/deviation) against the device's curve, in the self test's compass log
+void test_deviation_card(self_test_t *test);
+
 /*
  * The web view (info/web-view.md). As the menu's entry it restarts the device into the web view's own boot
  * (web_boot_mark); in that boot it is the only page, the server on while it is shown, and Esc restarts the device as

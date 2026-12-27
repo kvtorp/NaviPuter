@@ -214,28 +214,55 @@ static file_check_t wrap_check_file(const char *label, const int fileDescriptor,
     return FILE_CHECK_OK;
 }
 
+static file_check_reporter_t reporter = nullptr;
+
+void set_file_check_reporter(const file_check_reporter_t given) {
+    reporter = given;
+}
+
+static file_check_starting_t starting = nullptr;
+
+void set_file_check_starting(const file_check_starting_t given) {
+    starting = given;
+}
+
+static void begun(const char *label, const char *path) {
+    if (starting != nullptr) {
+        starting(label, path);
+    }
+}
+
+static file_check_t reported(const char *label, const char *path, const file_check_t verdict) {
+    if (reporter != nullptr) {
+        reporter(label, path, verdict);
+    }
+
+    return verdict;
+}
+
 // lineCount gives the number of lines from the header. recordSize, for a data file, checks its length as well, and
 // joins how its lines follow each other
 template<typename H, typename R, typename C, typename J>
 static file_check_t check_file(const char *label, const char *path, const uint8_t fileType, const bool optional,
                                H &header, R &record, C lineCount, const size_t recordSize, J &joins) {
+    begun(label, path);
     const bool present = file_exists(path);
 
     if (!present && optional) {
         LOG_STATUS("%s: absent", label);
-        return FILE_CHECK_ABSENT;
+        return reported(label, path, FILE_CHECK_ABSENT);
     }
 
     if (!present) {
         LOG_ERROR("ER0513", "%s: missing, %s", label, path);
-        return FILE_CHECK_BAD;
+        return reported(label, path, FILE_CHECK_BAD);
     }
 
     const int fileDescriptor = open_file(path, O_RDONLY);
 
     if (fileDescriptor < 0) {
         LOG_ERROR("ER0514", "%s: could not be opened", label);
-        return FILE_CHECK_BAD;
+        return reported(label, path, FILE_CHECK_BAD);
     }
 
     header.setFileDescriptor(fileDescriptor);
@@ -247,7 +274,7 @@ static file_check_t check_file(const char *label, const char *path, const uint8_
                                                 joins);
 
     close(fileDescriptor);
-    return result;
+    return reported(label, path, result);
 }
 
 template<typename H, typename R, typename C>
@@ -410,6 +437,7 @@ static void check_header_copies(file_check_counts_t &counts, const char *label, 
             const bool pathMade = data_header_copy_path(copy, number, file, path, sizeof(path)) &&
                                   data_copy_path(copy, file, copyPath, sizeof(copyPath));
             snprintf(name, sizeof(name), "%s header in %s", label, pathMade ? path : "?");
+            begun(name, path);
 
             const int fileDescriptor = pathMade ? open_file(path, O_RDONLY) : -1;
 
@@ -417,6 +445,7 @@ static void check_header_copies(file_check_counts_t &counts, const char *label, 
 
             if (fileDescriptor < 0) {
                 LOG_ERROR("ER0541", "%s: missing", name);
+                reported(name, path, FILE_CHECK_BAD);
                 tally(counts, FILE_CHECK_BAD, false);
                 counts.copiesBad++;
                 health.headerCopyDamaged[number] = true;
@@ -438,6 +467,7 @@ static void check_header_copies(file_check_counts_t &counts, const char *label, 
                 LOG_STATUS("%s: OK, the header of %s", name, copyPath);
             }
 
+            reported(name, path, result);
             tally(counts, result, false);
             counts.copiesBad += result == FILE_CHECK_BAD ? 1 : 0;
             health.headerCopyDamaged[number] = health.headerCopyDamaged[number] || result == FILE_CHECK_BAD;

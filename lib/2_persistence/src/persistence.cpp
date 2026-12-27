@@ -1,5 +1,6 @@
 #include "persistence.h"
 #include <geodesy.h>
+#include <string.h>
 
 PersistenceRecord Persistence = PersistenceRecord();
 
@@ -126,6 +127,39 @@ void PersistenceRecord::setOwnVariation(const own_variation_t &own) {
     updateDouble(122, own.radius);
 }
 
+
+// The home network's fields: the name, then the password, each a text with no terminator of its own when full
+static constexpr size_t HOME_NAME = 146;
+static constexpr size_t HOME_NAME_ROOM = 32;
+static constexpr size_t HOME_PASSWORD = 178;
+static constexpr size_t HOME_PASSWORD_ROOM = 64;
+
+void PersistenceRecord::getHomeNetwork(char *name, const size_t nameSize, char *password,
+                                       const size_t passwordSize) const {
+    for (size_t n = 0; n + 1 < nameSize; n++) {
+        name[n] = n < HOME_NAME_ROOM ? (char) getByte(HOME_NAME + n) : '\0';
+    }
+
+    for (size_t n = 0; n + 1 < passwordSize; n++) {
+        password[n] = n < HOME_PASSWORD_ROOM - 1 ? (char) getByte(HOME_PASSWORD + n) : '\0';
+    }
+
+    name[nameSize > 0 ? nameSize - 1 : 0] = '\0';
+    password[passwordSize > 0 ? passwordSize - 1 : 0] = '\0';
+}
+
+void PersistenceRecord::setHomeNetwork(const char *name, const char *password) {
+    const size_t nameLength = strnlen(name, HOME_NAME_ROOM);
+    const size_t passwordLength = strnlen(password, HOME_PASSWORD_ROOM - 1);
+
+    for (size_t n = 0; n < HOME_NAME_ROOM; n++) {
+        updateByte(HOME_NAME + n, n < nameLength ? (uint8_t) name[n] : 0);
+    }
+
+    for (size_t n = 0; n < HOME_PASSWORD_ROOM; n++) {
+        updateByte(HOME_PASSWORD + n, n < passwordLength ? (uint8_t) password[n] : 0);
+    }
+}
 
 void PersistenceRecord::setScalar(const size_t offset, const double value, const provenance_option provenance) {
     updateDouble(offset, value);

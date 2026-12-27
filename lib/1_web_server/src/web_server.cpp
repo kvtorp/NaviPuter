@@ -1,5 +1,6 @@
 #include "web_server.h"
 #include "web_page.h"
+#include "web_licences.h"
 #include <logging.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -13,7 +14,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <algorithm>
 #include <memory>
 #include <new>
 
@@ -36,6 +36,10 @@ static constexpr size_t SEND_PIECE = 4096;
 static constexpr uint8_t ACCESS_POINT_CHANNEL = 1;
 static constexpr uint8_t MOST_STATIONS = 4;
 
+// How long the home network is given to take the device before the access point is started instead
+static constexpr uint32_t STATION_WAIT_MS = 12000;
+static bool homeNetwork = false;
+
 // The web view's boot: "NVWB" in memory that a software restart leaves as it was, and power on fills at random
 static constexpr uint32_t WEB_BOOT_MARK = 0x4E565742;
 RTC_NOINIT_ATTR static uint32_t webBootMark;
@@ -47,7 +51,8 @@ void web_network_name(char *text, const size_t size) {
 }
 
 void web_address(char *text, const size_t size) {
-    snprintf(text, size, "http://%s/", WiFi.softAPIP().toString().c_str());
+    const IPAddress address = homeNetwork ? WiFi.localIP() : WiFi.softAPIP();
+    snprintf(text, size, "http://%s/", address.toString().c_str());
 }
 
 void web_boot_mark() {
@@ -65,12 +70,16 @@ bool web_boot_marked() {
     return marked == 1;
 }
 
+bool web_on_home_network() {
+    return server != nullptr && homeNetwork;
+}
+
 bool web_running() {
     return server != nullptr;
 }
 
 uint8_t web_stations() {
-    return server == nullptr ? 0 : WiFi.softAPgetStationNum();
+    return server == nullptr || homeNetwork ? 0 : WiFi.softAPgetStationNum();
 }
 
 uint32_t web_requests() {
@@ -79,6 +88,112 @@ uint32_t web_requests() {
 
 uint64_t web_bytes_sent() {
     return bytesSent;
+}
+
+
+// The routes the layers above give, kept for every start
+typedef struct web_route_t {
+    const char *path;
+    web_handler_t handler;
+} web_route_t;
+
+static web_route_t routes[WEB_MOST_ROUTES] = {};
+static size_t routeCount = 0;
+
+bool web_route(const char *path, const web_handler_t handler) {
+    for (size_t n = 0; n < routeCount; n++) {
+        if (strcmp(routes[n].path, path) == 0) {
+            routes[n].handler = handler;
+            return true;
+        }
+    }
+
+    if (routeCount >= WEB_MOST_ROUTES) {
+        LOG_ERROR("ER2013", "Web: no room for the route %s", path);
+        return false;
+    }
+
+    routes[routeCount++] = { path, handler };
+    return true;
+}
+
+// The self test's capture: where a route's answer goes instead of the browser, while it is set
+static char *capture = nullptr;
+static size_t captureSize = 0;
+static size_t captured = 0;
+static bool captureFits = true;
+
+void web_capture(char *buffer, const size_t size) {
+    capture = buffer;
+    captureSize = size;
+    captured = 0;
+    captureFits = size > 0;
+
+    if (captureFits) {
+        buffer[0] = '\0';
+    }
+}
+
+bool web_capture_end() {
+    capture = nullptr;
+    return captureFits;
+}
+
+bool web_posted() {
+    return server != nullptr && capture == nullptr && server->method() == HTTP_POST;
+}
+
+void web_reply_begin(const char *contentType) {
+    if (capture != nullptr) {
+        return;
+    }
+
+    requests++;
+    server->sendHeader("Cache-Control", "no-cache");
+    server->setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server->send(200, contentType, "");
+}
+
+void web_reply(const char *text) {
+    if (capture == nullptr) {
+        server->sendContent(text);
+        return;
+    }
+
+    const size_t length = strlen(text);
+    captureFits = captureFits && captured + length < captureSize;
+
+    if (captureFits) {
+        memcpy(capture + captured, text, length + 1);
+        captured += length;
+    }
+}
+
+void web_reply_end() {
+    if (capture != nullptr) {
+        return;
+    }
+
+    server->sendContent("");
+}
+
+bool web_argument(const char *name, char *text, const size_t size) {
+    if (server == nullptr || capture != nullptr || !server->hasArg(name)) {
+        return false;
+    }
+
+    snprintf(text, size, "%s", server->arg(name).c_str());
+    return true;
+}
+
+void web_reply_error(const int status, const char *text) {
+    if (capture != nullptr) {
+        captureFits = false;
+        return;
+    }
+
+    requests++;
+    server->send(status, "text/plain", text);
 }
 
 
@@ -262,110 +377,88 @@ static void send_other() {
 }
 
 
-// ************** The card's copy
+// ************** The licences
 
-static const char *const CARD_PAGE = "/sd/navi/naviview.html";
-static const char *const CARD_PAGE_NEW = "/sd/navi/naviview.new";
+// /api/licences: the licences of everything in the firmware, each its name and size, README.md first
+static void send_licence_list() {
+    requests++;
+    server->sendHeader("Cache-Control", "no-cache");
+    server->setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server->send(200, "application/json", "");
+    server->sendContent("{\"licences\":[");
 
-// True when the open file holds the page as it is, byte for byte
-static bool wrapSameAsPage(const int fd, uint8_t *piece) {
-    size_t compared = 0;
+    for (size_t n = 0; n < WEB_LICENCE_COUNT; n++) {
+        char line[96];
+        snprintf(line, sizeof(line), "%s{\"name\":\"%s\",\"size\":%u}", n ? "," : "", WEB_LICENCES[n].name,
+                 (unsigned) WEB_LICENCES[n].length);
+        server->sendContent(line);
+    }
 
-    while (compared < WEB_PAGE_HTML_LENGTH) {
-        const size_t wanted = std::min(SEND_PIECE, WEB_PAGE_HTML_LENGTH - compared);
-        const ssize_t got = read(fd, piece, wanted);
+    server->sendContent("]}");
+    server->sendContent("");
+}
 
-        if (got != (ssize_t) wanted || memcmp(piece, WEB_PAGE_HTML + compared, wanted) != 0) {
-            return false;
+// /licences/<name>: one licence's text, gzipped as the firmware carries it
+static void send_licence() {
+    requests++;
+    const String uri = server->uri();
+    const char *name = uri.c_str() + strlen("/licences/");
+
+    for (size_t n = 0; n < WEB_LICENCE_COUNT; n++) {
+        if (strcmp(name, WEB_LICENCES[n].name) == 0) {
+            server->sendHeader("Content-Encoding", "gzip");
+            server->sendHeader("Cache-Control", "no-cache");
+            server->send_P(200, "text/plain; charset=utf-8", (const char *) WEB_LICENCES[n].gzipped,
+                           WEB_LICENCES[n].gzippedLength);
+            return;
         }
-
-        compared += wanted;
     }
 
-    return true;
-}
-
-static bool card_page_current(uint8_t *piece) {
-    struct stat status = {};
-
-    if (stat(CARD_PAGE, &status) != 0 || (size_t) status.st_size != WEB_PAGE_HTML_LENGTH) {
-        return false;
-    }
-
-    const int fd = open(CARD_PAGE, O_RDONLY);
-
-    if (fd < 0) {
-        return false;
-    }
-
-    const bool same = wrapSameAsPage(fd, piece);
-    close(fd);
-    return same;
-}
-
-// The page written whole into the open file
-static bool wrapWritePage(const int fd) {
-    size_t written = 0;
-
-    while (written < WEB_PAGE_HTML_LENGTH) {
-        const size_t wanted = std::min(SEND_PIECE, WEB_PAGE_HTML_LENGTH - written);
-        const ssize_t put = write(fd, WEB_PAGE_HTML + written, wanted);
-
-        if (put != (ssize_t) wanted) {
-            return false;
-        }
-
-        written += wanted;
-    }
-
-    return true;
-}
-
-bool web_page_to_card() {
-    std::unique_ptr<uint8_t[]> piece(new (std::nothrow) uint8_t[SEND_PIECE]);
-
-    if (piece == nullptr) {
-        LOG_ERROR("ER2009", "Web: no memory to compare the card's copy of the page");
-        return false;
-    }
-
-    if (card_page_current(piece.get())) {
-        return true;
-    }
-
-    const int fd = open(CARD_PAGE_NEW, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-
-    if (fd < 0) {
-        LOG_ERROR("ER2010", "Web: %s could not be made", CARD_PAGE_NEW);
-        return false;
-    }
-
-    const bool written = wrapWritePage(fd);
-    const bool closed = close(fd) == 0;
-
-    if (!written || !closed) {
-        LOG_ERROR("ER2011", "Web: the page could not be written to %s", CARD_PAGE_NEW);
-        unlink(CARD_PAGE_NEW);
-        return false;
-    }
-
-    // FAT renames onto no file: the old copy goes first, the new one taking its place
-    unlink(CARD_PAGE);
-    const bool renamed = rename(CARD_PAGE_NEW, CARD_PAGE) == 0;
-
-    if (!renamed) {
-        LOG_ERROR("ER2012", "Web: %s could not be renamed to %s", CARD_PAGE_NEW, CARD_PAGE);
-        return false;
-    }
-
-    LOG_STATUS("Web: the page's copy written to %s, %u bytes", CARD_PAGE, (unsigned) WEB_PAGE_HTML_LENGTH);
-    return true;
+    server->send(404, "text/plain", "No such licence");
 }
 
 
 // ************** On and off
 
-bool web_start(const char *password) {
+/*
+ * The home network joined, as a laptop joins it: true once it has given the device an address. Not there, the
+ * password not taken, or no address within STATION_WAIT_MS: WiFi off again, for the access point
+ */
+static bool join_home_network(const char *homeName, const char *homePassword) {
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(homeName, homePassword);
+    const uint32_t start = millis();
+    wl_status_t status = WiFi.status();
+
+    while (status != WL_CONNECTED && millis() - start < STATION_WAIT_MS) {
+        delay(100);
+        status = WiFi.status();
+    }
+
+    if (status != WL_CONNECTED) {
+        LOG_STATUS("Web: the home network %s not joined in %lu ms, status %d: the access point instead", homeName,
+                   (unsigned long) (millis() - start), (int) status);
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        return false;
+    }
+
+    LOG_STATUS("Web: on the home network %s in %lu ms", homeName, (unsigned long) (millis() - start));
+    return true;
+}
+
+static void wifi_off() {
+    if (homeNetwork) {
+        WiFi.disconnect(true);
+    } else {
+        WiFi.softAPdisconnect(true);
+    }
+
+    WiFi.mode(WIFI_OFF);
+    homeNetwork = false;
+}
+
+bool web_start(const char *password, const char *homeName, const char *homePassword) {
     if (server != nullptr) {
         return true;
     }
@@ -374,8 +467,14 @@ bool web_start(const char *password) {
     web_network_name(name, sizeof(name));
     const uint32_t heapBefore = ESP.getFreeHeap();
 
-    WiFi.mode(WIFI_AP);
-    const bool access = WiFi.softAP(name, password, ACCESS_POINT_CHANNEL, 0, MOST_STATIONS);
+    const bool home = homeName != nullptr && homeName[0] != '\0';
+    homeNetwork = home && join_home_network(homeName, homePassword != nullptr ? homePassword : "");
+
+    if (!homeNetwork) {
+        WiFi.mode(WIFI_AP);
+    }
+
+    const bool access = homeNetwork || WiFi.softAP(name, password, ACCESS_POINT_CHANNEL, 0, MOST_STATIONS);
 
     if (!access) {
         LOG_ERROR("ER2005", "Web: the access point %s could not be started", name);
@@ -387,8 +486,7 @@ bool web_start(const char *password) {
 
     if (server == nullptr) {
         LOG_ERROR("ER2006", "Web: no memory for the server");
-        WiFi.softAPdisconnect(true);
-        WiFi.mode(WIFI_OFF);
+        wifi_off();
         return false;
     }
 
@@ -398,11 +496,20 @@ bool web_start(const char *password) {
     server->on("/", HTTP_GET, send_page);
     server->on("/api/files", HTTP_GET, send_file_list);
     server->on(UriGlob("/files/*"), HTTP_GET, send_file_asked);
+    server->on("/api/licences", HTTP_GET, send_licence_list);
+    server->on(UriGlob("/licences/*"), HTTP_GET, send_licence);
+
+    for (size_t n = 0; n < routeCount; n++) {
+        server->on(routes[n].path, HTTP_ANY, routes[n].handler);
+    }
+
     server->onNotFound(send_other);
     server->begin();
 
-    LOG_STATUS("Web: on, %s at %s; heap free %u bytes, %u before, largest block %u", name,
-               WiFi.softAPIP().toString().c_str(), (unsigned) ESP.getFreeHeap(), (unsigned) heapBefore,
+    char address[32];
+    web_address(address, sizeof(address));
+    LOG_STATUS("Web: on, %s at %s; heap free %u bytes, %u before, largest block %u",
+               homeNetwork ? homeName : name, address, (unsigned) ESP.getFreeHeap(), (unsigned) heapBefore,
                (unsigned) ESP.getMaxAllocHeap());
     return true;
 }
@@ -414,8 +521,7 @@ void web_stop() {
 
     server->stop();
     server.reset();
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
+    wifi_off();
     LOG_STATUS("Web: off, %lu requests, %llu bytes of files sent; heap free %u bytes", (unsigned long) requests,
                (unsigned long long) bytesSent, (unsigned) ESP.getFreeHeap());
 }

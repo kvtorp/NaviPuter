@@ -5,8 +5,9 @@ others. This folder collects the licence of everything that goes into the firmwa
 each as a verbatim text file, and acknowledges the data and tools that the firmware is made with.
 
 Everything in the firmware ships its notice: the licences below ask for the copyright notice, the conditions and the
-disclaimer to go with every binary copy. The finished product is to show these texts on the device; until then, this
-folder is where they are.
+disclaimer to go with every binary copy. The device shows them in its web view: this README and every text here are
+built into NaviView, the page the firmware serves (Device > Web view, Licences), and so into its copy on the card,
+for a browser to open without the device. The device's small screen is no place to read them.
 
 `tools/check_licenses.py` runs before every build, and fails it when a library, a vendored library, a font or the
 framework is missing from the tables below, or has a version other than the one recorded; and when a text file is
@@ -47,7 +48,8 @@ Not listed, as they ask for nothing in a binary: libgcc and libstdc++, the runti
 GPL 3 with the GCC Runtime Library Exception.
 
 The parts of ESP-IDF listed are those the linker map shows in the firmware. The Arduino core links in Wi-Fi,
-Bluetooth, TLS and provisioning although NaviPuter uses no radio. Of M5GFX's bundled extras, the CJK and Japanese
+Bluetooth, TLS and provisioning; NaviPuter uses Wi-Fi alone, as the web view's access point, with lwIP and
+wpa_supplicant. Of M5GFX's bundled extras, the CJK and Japanese
 fonts and the PNG, JPEG, QOI and QR code decoders are dropped by the linker; only Font0 stays.
 
 The Arduino core is under the LGPL 2.1, and is linked statically: whoever has the firmware must be able to relink it

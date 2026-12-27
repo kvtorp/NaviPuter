@@ -81,7 +81,9 @@ public:
  * Heading reference 1 byte, heading_reference_t: headings shown and typed true or magnetic
  * Own variation (own_variation_t): set 1 byte, 1 for set; variation 8 bytes, degrees; the rose's year 8 bytes;
  * annual change 8 bytes, degrees; latitude 8 bytes, longitude 8 bytes, degrees; radius 8 bytes, nm
- * Web password 16 bytes, text: the WiFi password of the web view's access point, made on the device; empty for none yet
+ * Unused 16 bytes: once the web view's password, made on the device; now one for all (WEB_PASSWORD, 2026-12-27)
+ * Home network 32 bytes, text: the name of the WiFi the web view joins first (info/web-view.md); empty for none
+ * Home password 64 bytes, text: its password, 63 characters at most; empty for an open network
  *
  * Checksum 2 bytes
  *
@@ -91,7 +93,7 @@ public:
 // Starting point only, to be calibrated: a normal cluster gives 1.41 (circular) to 1.71 (along a line)
 constexpr double DEFAULT_SHAPE_RATIO_THRESHOLD = 2.0;
 
-class PersistenceRecord : public LineRecord<148, PersistenceHeader::bufferLength> {
+class PersistenceRecord : public LineRecord<244, PersistenceHeader::bufferLength> {
 public:
 
     void saveRecord() {
@@ -277,13 +279,13 @@ public:
         setOwnVariation(own_variation_t());
     }
 
-    // The web view's WiFi password (info/web-view.md), made on the device the first time; empty while none is
-    file_string getWebPassword() const {
-        return getString(130);
-    }
-    void setWebPassword(const file_string &password) {
-        updateString(130, password);
-    }
+    /*
+     * The home network the web view joins first, before it starts its own access point (the user, 2026-12-27): its
+     * name and password into the given room, WEB_HOME_NAME_LENGTH + 1 and WEB_HOME_PASSWORD_LENGTH + 1 characters at
+     * least. An empty name for none
+     */
+    void getHomeNetwork(char *name, size_t nameSize, char *password, size_t passwordSize) const;
+    void setHomeNetwork(const char *name, const char *password);
 
 
 protected:

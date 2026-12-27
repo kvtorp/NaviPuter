@@ -48,10 +48,18 @@ log = open(a.out, "wb")
 data = b""
 end = time.time() + a.timeout
 s = None
+# Opened with DTR and RTS low, as serial_files.py does: pyserial's default raises both, and the ESP32-S3's USB serial
+# resets the chip when RTS is high while DTR is low, as it passes when the port closes. A reset not by software
+# drops the web view's boot mark: the device then starts at the splash (the user, 2026-12-27)
 while s is None and time.time() < end:
     try:
-        s = serial.Serial(a.port, 115200, timeout=0.2)
+        s = serial.Serial()
+        s.port, s.baudrate, s.timeout = a.port, 115200, 0.2
+        s.dtr = False
+        s.rts = False
+        s.open()
     except Exception:
+        s = None
         time.sleep(0.2)
 
 def pump(seconds):
