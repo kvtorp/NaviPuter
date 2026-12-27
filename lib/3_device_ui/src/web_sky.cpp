@@ -94,6 +94,12 @@ static bool sky_situation(plan_situation_t *situation, const char **from, const 
         *from = "asked";
     }
 
+    // The device's time never set: no sky to place
+    if (situation->time.year == 0) {
+        *why = "The device's time is not set: set it in State";
+        return false;
+    }
+
     char latitude[32] = {};
     char longitude[32] = {};
 

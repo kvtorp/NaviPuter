@@ -9,6 +9,7 @@
 #include <screen.h>
 #include <self_test.h>
 #include <stars_types.h>
+#include <persistence_types.h>
 
 
 class DisplayDate : public CalculationBase {
@@ -395,6 +396,24 @@ web_toggle_t web_plan_toggle(uint8_t body, bool given, bool replace, char *quest
 
 // The plan's changes on the self test's plan, each read back by /api/plan
 void test_web_plan(self_test_t *test);
+
+// A date and time as the page gives them, "2026-12-27" and "18:30" or "18:30:15", hours past 24 the days after
+bool web_parse_time(const char *date, const char *clock, timepoint_t *time);
+
+/*
+ * The device's state from the web view (web_state.cpp): /api/state, now, the passage's values, the settings and the own
+ * variation, each set as the device's own page sets it; false with why when it cannot be
+ */
+void web_state_routes();
+bool web_state_now(const char *date, const char *clock, const char **why);
+bool web_state_set(const char *name, double value, const char **why);
+bool web_state_index(double reading, const char **why);
+bool web_state_choose(const char *name, const char *value, const char **why);
+bool web_state_variation(const own_variation_t &given, const char **why);
+bool web_state_clear(const char *name, const char **why);
+
+// The values set as the page sets them, read back, the ranges refused, and put back
+void test_web_state(self_test_t *test);
 
 // /api/times and /api/voyage against the time log and the result log they read
 void test_web_logs(self_test_t *test);

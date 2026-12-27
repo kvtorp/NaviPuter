@@ -379,7 +379,7 @@ static void send_plan_state() {
 }
 
 // A time as the page gives it, "2026-12-27" and "18:30" or "18:30:15", the hours past 24 the days after
-static bool parse_time(const char *date, const char *clock, timepoint_t *time) {
+bool web_parse_time(const char *date, const char *clock, timepoint_t *time) {
     unsigned long year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
     const int dated = sscanf(date, "%lu-%lu-%lu", &year, &month, &day);
     const int clocked = sscanf(clock, "%lu:%lu:%lu", &hour, &minute, &second);
@@ -436,7 +436,7 @@ static bool post_new(const char **why) {
         return false;
     }
 
-    if (!parse_time(date, clock, &time)) {
+    if (!web_parse_time(date, clock, &time)) {
         *why = "Not a date and time";
         return false;
     }
@@ -634,10 +634,10 @@ void test_web_plan(self_test_t *test) {
 
     timepoint_t time;
     check_true(test, "plan: a time past midnight the day after",
-               parse_time("2026-12-31", "25:10", &time) && time.year == 2027 && time.day == 1 && time.hour == 1);
-    check_true(test, "plan: a plain time taken", parse_time("2026-12-27", "19:00", &time) && time.day == 27 &&
+               web_parse_time("2026-12-31", "25:10", &time) && time.year == 2027 && time.day == 1 && time.hour == 1);
+    check_true(test, "plan: a plain time taken", web_parse_time("2026-12-27", "19:00", &time) && time.day == 27 &&
                time.hour == 19 && time.second == 0);
-    check_true(test, "plan: not a date refused", !parse_time("2026-13-01", "10:00", &time) &&
-               !parse_time("2026-02-30", "10:00", &time));
+    check_true(test, "plan: not a date refused", !web_parse_time("2026-13-01", "10:00", &time) &&
+               !web_parse_time("2026-02-30", "10:00", &time));
     check_true(test, "plan: cleared", web_plan_clear(&why) && !observationPlan.exists());
 }
