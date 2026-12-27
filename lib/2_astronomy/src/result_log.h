@@ -431,6 +431,47 @@ bool remove_time_log(uint8_t place);
 // The time log at a place, to read: for the self test
 ArchiveFile<TimeRecord> &time_log_at(uint8_t place);
 
+
+/*
+ * The watch's rate (timekeeping.md), from its errors at the times the lunar distances found: a straight line by least
+ * squares, seconds a day, rated only from sights an hour apart or more; else the error alone (watch_rate.cpp)
+ */
+typedef struct watch_rate_t {
+    size_t points = 0;
+    bool rated = false;
+    double secondsPerDay = 0;   // Gaining positive
+    double errorAtLast = 0;     // Seconds the watch was ahead at the last sight, by the line
+    double spanDays = 0;
+    double rms = 0;             // Seconds, of the errors about the line
+    timepoint_t last;           // The last sight's time found; zero without one
+} watch_rate_t;
+
+watch_rate_t fit_watch_rate(const double *julianDates, const double *errors, size_t count);
+
+// The watch's error at a time sight, seconds ahead, its times' Julian dates set; false if the sight found no time
+bool watch_error_of(time_entry_t *entry, double *error);
+
+// The most sights the rate is fitted to: the latest, as a watch's rate drifts with the temperature over a voyage
+constexpr size_t WATCH_RATE_MOST_POINTS = 64;
+
+// The sights a rate is fitted to, given in order, the latest WATCH_RATE_MOST_POINTS kept
+class WatchRateSights {
+public:
+    void clear() { count = 0; }
+    void add(const time_entry_t &entry, double error);
+    watch_rate_t fit() const;
+    size_t size() const { return count; }
+
+private:
+    double julianDates[WATCH_RATE_MOST_POINTS] = {};
+    double errors[WATCH_RATE_MOST_POINTS] = {};
+    timepoint_t last;
+    size_t count = 0;
+};
+
+// The watch's rate from the time log of the history in use, as Time > Watch rate shows it; sights the log holds in all
+watch_rate_t watch_rate_now(uint32_t *sights);
+
 // The result log at one of its places (result_log_path)
 class ResultLog {
 public:

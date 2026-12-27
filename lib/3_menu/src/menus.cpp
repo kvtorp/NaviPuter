@@ -217,6 +217,10 @@ static const char *const HELP_SCALAR =
 static const char *const HELP_ODOMETER =
     "Distance travelled\n1 Travel: origin to\ndestination added,\nthe destination the\norigin now\n"
     "W Clear: asks, and\n0 clears";
+
+static const char *const HELP_WATCH_RATE =
+    "The watch's error at\nthe lunar distances'\ntimes found, a line\nfitted: its rate\nWatch ahead: +";
+
 static const char *const HELP_NOW =
     "The time as set:\nnot a running clock\nSet it before each\nround of sights\n1 Date  2 Time, UTC";
 
@@ -274,6 +278,7 @@ Page *getRootMenu() {
     lunar->add(new LunarPlanView());
     lunar->add(new LunarDistanceWizard());
     time->add(new EclipseList());
+    time->add(new WatchRateView())->helpNote = HELP_WATCH_RATE;
 
     // ************** E: Places
     MenuBase *placesMenu = start->add(new MenuBase("Places"), "Place");

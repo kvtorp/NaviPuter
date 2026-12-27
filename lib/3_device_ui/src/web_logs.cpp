@@ -51,62 +51,6 @@ static void time_text(char *out, const size_t size, const timepoint_t &time) {
 }
 
 
-// ************** The watch's rate
-
-/*
- * The watch's error at each time found, seconds the watch was ahead, against the time found, as a straight line by
- * least squares: the rate in seconds a day and the error at the last time. One point gives the error alone; none,
- * nothing. Times in days from the first, so that the Julian dates' size costs no precision
- */
-watch_rate_t fit_watch_rate(const double *julianDates, const double *errors, const size_t count) {
-    watch_rate_t fit;
-    fit.points = count;
-
-    if (count == 0) {
-        return fit;
-    }
-
-    const double first = julianDates[0];
-    double sumX = 0;
-    double sumY = 0;
-
-    for (size_t n = 0; n < count; n++) {
-        sumX += julianDates[n] - first;
-        sumY += errors[n];
-    }
-
-    const double meanX = sumX / (double) count;
-    const double meanY = sumY / (double) count;
-    double sxx = 0;
-    double sxy = 0;
-    double last = 0;
-
-    for (size_t n = 0; n < count; n++) {
-        const double x = julianDates[n] - first;
-        sxx += (x - meanX) * (x - meanX);
-        sxy += (x - meanX) * (errors[n] - meanY);
-        last = x > last ? x : last;
-    }
-
-    fit.spanDays = last;
-    // Under an hour apart, the sights tell an error, not a rate
-    fit.rated = count >= 2 && last >= 1.0 / 24 && sxx > 0;
-    fit.secondsPerDay = fit.rated ? sxy / sxx : 0;
-    fit.errorAtLast = meanY + fit.secondsPerDay * (last - meanX);
-
-    double squares = 0;
-
-    for (size_t n = 0; n < count; n++) {
-        const double x = julianDates[n] - first;
-        const double residual = errors[n] - (meanY + fit.secondsPerDay * (x - meanX));
-        squares += residual * residual;
-    }
-
-    fit.rms = sqrt(squares / (double) count);
-    return fit;
-}
-
-
 // ************** /api/times: the time log
 
 static const char *time_outcome(const uint8_t outcome) {
@@ -129,9 +73,6 @@ static const char *place_source(const uint8_t source) {
     }
 }
 
-// The most sights the rate is fitted to: the latest, as a watch's rate drifts with the temperature over a voyage
-static constexpr size_t RATE_MOST_POINTS = 64;
-
 /*
  * The time log of the history in use: every time sight with the watch's time, the time found and the watch's error, in
  * the order taken; then the watch's rate fitted to the sights that found a time
@@ -144,9 +85,8 @@ static void send_times() {
     const bool opened = present && log.open(false);
     const uint32_t count = opened ? log.getCount() : 0;
 
-    static double julianDates[RATE_MOST_POINTS];
-    static double errors[RATE_MOST_POINTS];
-    size_t points = 0;
+    static WatchRateSights sights;
+    sights.clear();
 
     char path[DATA_PATH_LENGTH];
     json_plain(path, sizeof(path), placed ? log.path() : "");
@@ -164,26 +104,11 @@ static void send_times() {
             continue;
         }
 
-        compute_julian_date(&entry.watch);
-        const bool found = entry.outcome == 0 && entry.found.year != 0;
+        double error = 0;
+        const bool found = watch_error_of(&entry, &error);
 
         if (found) {
-            compute_julian_date(&entry.found);
-        }
-
-        const double error = found ? (entry.watch.julianDate - entry.found.julianDate) * 86400.0 : 0;
-
-        // The latest RATE_MOST_POINTS, shifted down as more come
-        if (found && points == RATE_MOST_POINTS) {
-            memmove(julianDates, julianDates + 1, sizeof(double) * (RATE_MOST_POINTS - 1));
-            memmove(errors, errors + 1, sizeof(double) * (RATE_MOST_POINTS - 1));
-            points--;
-        }
-
-        if (found) {
-            julianDates[points] = entry.found.julianDate;
-            errors[points] = error;
-            points++;
+            sights.add(entry, error);
         }
 
         char body[FILE_STRING_LENGTH + 1];
@@ -214,14 +139,14 @@ static void send_times() {
         log.close();
     }
 
-    const watch_rate_t rate = fit_watch_rate(julianDates, errors, points);
+    const watch_rate_t rate = sights.fit();
     snprintf(line, sizeof(line),
              "],\"rate\":{\"points\":%u,\"rated\":%s,\"secondsPerDay\":%.3f,\"errorAtLast\":%.1f,\"spanDays\":%.3f,"
              "\"rms\":%.1f}}", (unsigned) rate.points, rate.rated ? "true" : "false", rate.secondsPerDay,
              rate.errorAtLast, rate.spanDays, rate.rms);
     web_reply(line);
     web_reply_end();
-    LOG_STATUS("Web: the time log, %lu sights, %u found", (unsigned long) count, (unsigned) points);
+    LOG_STATUS("Web: the time log, %lu sights, %u found", (unsigned long) count, (unsigned) rate.points);
 }
 
 

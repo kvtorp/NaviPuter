@@ -357,17 +357,6 @@ void test_web_file_check(self_test_t *test);
 // The web view's logs and voyage (web_logs.cpp, todo 4.1 and 4.2): /api/times and /api/voyage
 void web_logs_routes();
 
-// The watch's rate fitted to its errors at the times found: seconds a day, rated only from sights an hour apart or more
-typedef struct watch_rate_t {
-    size_t points = 0;
-    bool rated = false;
-    double secondsPerDay = 0;   // Gaining positive
-    double errorAtLast = 0;     // Seconds the watch was ahead at the last sight, by the line
-    double spanDays = 0;
-    double rms = 0;             // Seconds, of the errors about the line
-} watch_rate_t;
-watch_rate_t fit_watch_rate(const double *julianDates, const double *errors, size_t count);
-
 void test_watch_rate(self_test_t *test);
 
 // The web view's planisphere (web_sky.cpp, todo 4.4): /api/sky, the bodies above the horizon and the asterisms

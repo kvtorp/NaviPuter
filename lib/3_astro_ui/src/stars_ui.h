@@ -619,6 +619,16 @@ constexpr uint8_t ECLIPSE_LINES = SCREEN_LINES - 1;
  * the mark, on to later ones and back to earlier, - and = a screen of them; Enter shows the one marked; other keys
  * nothing, Esc leaves
  */
+// Time > Watch rate: the watch's rate and error, fitted to the lunar distances' times found (the user, 2026-12-27)
+class WatchRateView : public View {
+public:
+    WatchRateView() : View("Watch rate") { }
+
+protected:
+    void enter() override;
+};
+
+
 class EclipseList : public View {
 public:
     EclipseList() : View("Jupiter's moons") { }
