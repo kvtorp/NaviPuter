@@ -354,6 +354,25 @@ void web_api_routes();
 // /api/check's answer for the navigation's files, captured: a line for each file, as the counts give
 void test_web_file_check(self_test_t *test);
 
+// The web view's logs and voyage (web_logs.cpp, todo 4.1 and 4.2): /api/times and /api/voyage
+void web_logs_routes();
+
+// The watch's rate fitted to its errors at the times found: seconds a day, rated only from sights an hour apart or more
+typedef struct watch_rate_t {
+    size_t points = 0;
+    bool rated = false;
+    double secondsPerDay = 0;   // Gaining positive
+    double errorAtLast = 0;     // Seconds the watch was ahead at the last sight, by the line
+    double spanDays = 0;
+    double rms = 0;             // Seconds, of the errors about the line
+} watch_rate_t;
+watch_rate_t fit_watch_rate(const double *julianDates, const double *errors, size_t count);
+
+void test_watch_rate(self_test_t *test);
+
+// /api/times and /api/voyage against the time log and the result log they read
+void test_web_logs(self_test_t *test);
+
 // The home network kept with the settings and read back, and /api/network's answer, the password never in it
 void test_home_network(self_test_t *test);
 

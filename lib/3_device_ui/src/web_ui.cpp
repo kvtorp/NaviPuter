@@ -236,6 +236,7 @@ void WebView::enter() {
         web_route("/api/deviation", send_deviation);
         web_route("/api/network", send_network);
         web_api_routes();
+        web_logs_routes();
         char homeName[WEB_HOME_NAME_LENGTH + 1];
         char homePassword[WEB_HOME_PASSWORD_LENGTH + 1];
         Persistence.getHomeNetwork(homeName, sizeof(homeName), homePassword, sizeof(homePassword));
