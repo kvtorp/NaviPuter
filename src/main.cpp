@@ -210,6 +210,7 @@ static void start_web_view(const bool cardMounted) {
     set_card_mounted(cardMounted && !own_merge_pending());
     system_store_begin();
     setup_persistence();
+    load_now();
     apply_night_mode();
     apply_log_destination();
     log_start_reason();

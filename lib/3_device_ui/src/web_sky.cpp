@@ -65,7 +65,7 @@ static bool sky_situation(plan_situation_t *situation, const char **from, const 
     }
 
     if (!situation->known) {
-        const position_p origin = places.origin();
+        const position_p origin = web_place(ORIGIN_WAYPOINT);
         *from = "now at the origin";
 
         if (origin.provenance == NOT_SET) {

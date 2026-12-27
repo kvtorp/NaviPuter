@@ -8,6 +8,7 @@
 
 #include <screen.h>
 #include <self_test.h>
+#include <stars_types.h>
 
 
 class DisplayDate : public CalculationBase {
@@ -364,6 +365,36 @@ void web_sky_routes();
 
 // /api/sky against the bodies above the horizon for the same situation
 void test_web_sky(self_test_t *test);
+
+/*
+ * The plan edited from the web view (web_plan.cpp, todo 4.4): /api/plan, /api/bodies, /api/waypoints. Each change as
+ * the device's own pages make it, false with why when it cannot be made
+ */
+void web_plan_routes();
+
+// ORIGIN, DESTINATION or FIX from the waypoint file by name, without the name index, which the web view's boot lacks
+position_p web_place(const char *name);
+bool web_here_and_now(plan_situation_t *situation);
+
+bool web_plan_now(const char **why);
+bool web_plan_bodies_only(const char **why);
+bool web_plan_then(const timepoint_t &time, plan_place_t place, uint32_t waypoint, const char **why);
+bool web_plan_add(uint8_t body, const char **why);
+bool web_plan_remove(uint8_t body, const char **why);
+bool web_plan_clear(const char **why);
+
+// A body toggled from the sky, as the planisphere's Enter; a question when a plan with a time and place would be
+// replaced by a bodies-only one and replace is not given
+typedef enum {
+    WEB_TOGGLE_FAILED,
+    WEB_TOGGLE_DONE,
+    WEB_TOGGLE_ASKS
+} web_toggle_t;
+
+web_toggle_t web_plan_toggle(uint8_t body, bool given, bool replace, char *question, size_t size, const char **why);
+
+// The plan's changes on the self test's plan, each read back by /api/plan
+void test_web_plan(self_test_t *test);
 
 // /api/times and /api/voyage against the time log and the result log they read
 void test_web_logs(self_test_t *test);
