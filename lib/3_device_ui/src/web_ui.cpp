@@ -238,6 +238,8 @@ void WebView::enter() {
         web_api_routes();
         web_logs_routes();
         web_sky_routes();
+        // The settings hold the home network's password
+        web_withhold(PERSISTENCE_FILE);
         char homeName[WEB_HOME_NAME_LENGTH + 1];
         char homePassword[WEB_HOME_PASSWORD_LENGTH + 1];
         Persistence.getHomeNetwork(homeName, sizeof(homeName), homePassword, sizeof(homePassword));
@@ -524,4 +526,12 @@ void test_home_network(self_test_t *test) {
     check_true(test, "home network: none, cleared", name[0] == '\0' && password[0] == '\0');
 
     Persistence.setHomeNetwork(ownName, ownPassword);
+
+    // The settings, which hold the home password, withheld from /files however they are asked for
+    web_withhold(PERSISTENCE_FILE);
+    check_true(test, "/files: the settings withheld", !web_serves(PERSISTENCE_FILE));
+    check_true(test, "/files: the settings withheld in capitals too", !web_serves("/sd/navi/PERSIST.BIN"));
+    check_true(test, "/files: no way round by // or /./",
+               !web_serves("/sd/navi//persist.bin") && !web_serves("/sd/navi/./persist.bin"));
+    check_true(test, "/files: a data file served", web_serves("/sd/navi/1/stars.bin"));
 }

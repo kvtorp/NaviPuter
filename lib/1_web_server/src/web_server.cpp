@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <memory>
@@ -219,6 +220,35 @@ static void send_entry(const char *path, const long size, bool *first) {
 }
 
 // The files of a folder and of its folders, depth levels down; names that would need escaping in JSON are left out
+// Files under the served folders that are never served nor listed, named by the layers above (web_withhold)
+static constexpr size_t MOST_WITHHELD = 4;
+static const char *withheld[MOST_WITHHELD] = {};
+static size_t withheldCount = 0;
+
+// Whether a path is withheld: compared without case, as the card's FAT has none
+static bool is_withheld(const char *path) {
+    for (size_t n = 0; n < withheldCount; n++) {
+        if (strcasecmp(path, withheld[n]) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void web_withhold(const char *path) {
+    if (is_withheld(path)) {
+        return;
+    }
+
+    if (withheldCount >= MOST_WITHHELD) {
+        LOG_ERROR("ER2019", "Web: no room to withhold %s", path);
+        return;
+    }
+
+    withheld[withheldCount++] = path;
+}
+
 static void send_folder(const char *folder, const int depth, bool *first) {
     DIR *dir = opendir(folder);
 
@@ -233,7 +263,7 @@ static void send_folder(const char *folder, const int depth, bool *first) {
         const bool plain = strpbrk(entry->d_name, "\"\\") == nullptr && entry->d_name[0] != '.';
         const int written = snprintf(path, sizeof(path), "%s/%s", folder, entry->d_name);
 
-        if (!plain || written < 0 || (size_t) written >= sizeof(path)) {
+        if (!plain || written < 0 || (size_t) written >= sizeof(path) || is_withheld(path)) {
             continue;
         }
 
@@ -275,7 +305,11 @@ static void send_file_list() {
 
 // Under a served folder, and never out of it
 static bool servable(const char *path) {
-    if (strstr(path, "..") != nullptr || strlen(path) >= WEB_PATH_LENGTH) {
+    // No way round a folder or a withheld file: no parent, no empty or current folder in the path
+    const bool roundabout = strstr(path, "..") != nullptr || strstr(path, "//") != nullptr ||
+                            strstr(path, "/./") != nullptr;
+
+    if (roundabout || strlen(path) >= WEB_PATH_LENGTH || is_withheld(path)) {
         return false;
     }
 
@@ -288,6 +322,10 @@ static bool servable(const char *path) {
     }
 
     return false;
+}
+
+bool web_serves(const char *path) {
+    return servable(path);
 }
 
 /*

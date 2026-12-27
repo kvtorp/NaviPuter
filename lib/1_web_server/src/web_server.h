@@ -47,6 +47,16 @@ bool web_on_home_network();
 void web_stop();
 
 /*
+ * A file under the served folders never served nor listed, as the settings, which hold the home network's password
+ * (the user's access point password is one for all, so anyone near could join and ask). Given before web_start; at
+ * most four. The path as the device opens it; compared without case
+ */
+void web_withhold(const char *path);
+
+// Whether /files/<path> would serve a path, for the self test: under a served folder, by no roundabout way, not withheld
+bool web_serves(const char *path);
+
+/*
  * What the device works out, as JSON (info/web-view.md: JSON only for that): a route of the layers above, answered by
  * handler, which writes its answer with web_reply_*. Given before web_start; at most WEB_MOST_ROUTES
  */
