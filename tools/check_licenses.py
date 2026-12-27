@@ -1,17 +1,20 @@
 """
-Checks that every third party component of the firmware has its licence in licenses/, see licenses/README.md. Run by
-PlatformIO before every build (extra_scripts in platformio.ini), and fails the build when something is missing. Can
-also be run on its own: python tools/check_licenses.py
+Checks that every third party component of the firmware has its licence in licenses/. Run by PlatformIO before every
+build (extra_scripts in platformio.ini), and fails the build when something is missing. Can also be run on its own:
+python tools/check_licenses.py
 
-The tables of licenses/README.md give each component a key in the first column, in backticks. Checked:
+licenses/components.toml gives each component a key, the version whose licence was read and its text; README.md is the
+page for people, read on the card in the web view. Checked:
 - Every library in lib_deps of platformio.ini, and every library PlatformIO has installed (.pio/libdeps/<env>/, the
-  dependencies of dependencies too), has a row keyed by its name, with the installed version.
-- Every vendored library, a folder in lib/ with a licence file of its own, has a row keyed lib/<folder>.
-- Every font in assets/fonts/ has a row keyed by its path.
-- The Arduino framework package has a row keyed by its package name, with the installed version.
-- Every source in NaviFication's sources.toml, what the card's files are made from, has a row keyed source:<key>: the
+  dependencies of dependencies too), has an entry keyed by its name, with the installed version.
+- Every vendored library, a folder in lib/ with a licence file of its own, has an entry keyed lib/<folder>.
+- Every font in assets/fonts/ has an entry keyed by its path.
+- The Arduino framework package has an entry keyed by its package name, with the installed version.
+- Every source in NaviFication's sources.toml, what the card's files are made from, has an entry keyed source:<key>: the
   card is part of the device.
-- Every text file a table links to is in licenses/, and every text file in licenses/ is linked from a table.
+- Every text file README.md or components.toml names is in licenses/, and every text file in licenses/ is linked from
+  README.md.
+- navi-suite-mit.txt, the Navi suite's licence, is the same text as the LICENSE of NaviPuter and of each submodule.
 
 A library or framework not yet installed, on a fresh checkout before PlatformIO fetches it, is checked by name only.
 """
@@ -23,26 +26,30 @@ import re
 import sys
 
 INDEX = os.path.join("licenses", "README.md")
+COMPONENTS = os.path.join("licenses", "components.toml")
+SUITE_TEXT = "navi-suite-mit.txt"
+SUITE = [".", "NaviView", "NaviFication"]
 FRAMEWORK = "framework-arduinoespressif32"
 LICENCE_FILE = re.compile(r"^(licen[cs]e|copying)", re.IGNORECASE)
 
-ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|[^|]*\|\s*([^|]*?)\s*\|")
-TEXT_LINK = re.compile(r"\]\(([^)]+\.txt)\)")
+# A link to a text in licenses/ itself; one into the card's other folders, as ../README.txt, is not the check's
+TEXT_LINK = re.compile(r"\]\(([^)/]+\.txt)\)")
 LIB_DEP = re.compile(r"^\s*(?:[\w.-]+/)?([\w.-]+)\s*(?:@.*)?$")
 
 
 def read_index(project_dir):
-    """The version recorded for each key, and the text files the tables link to."""
+    """The version recorded for each key, the texts components.toml names, and the texts README.md links to."""
+    import tomllib
+
+    with open(os.path.join(project_dir, COMPONENTS), "rb") as f:
+        components = tomllib.load(f)["component"]
+
     with open(os.path.join(project_dir, INDEX), encoding="utf-8") as f:
-        text = f.read()
+        linked = set(TEXT_LINK.findall(f.read()))
 
-    versions = {}
-    for line in text.splitlines():
-        row = ROW.match(line)
-        if row:
-            versions[row.group(1)] = row.group(2)
-
-    return versions, set(TEXT_LINK.findall(text))
+    versions = {c["key"]: c["version"] for c in components}
+    named = {c["text"] for c in components if "text" in c}
+    return versions, named, linked
 
 
 def lib_deps(project_dir):
@@ -122,15 +129,15 @@ def card_sources(project_dir):
 
 
 def check(project_dir, framework_dir):
-    versions, linked = read_index(project_dir)
+    versions, named, linked = read_index(project_dir)
     errors = []
 
     def require(key, version=None, what="component"):
         if key not in versions:
-            errors.append("%s: the %s '%s' has no row" % (INDEX, what, key))
+            errors.append("%s: the %s '%s' has no entry" % (COMPONENTS, what, key))
         elif version is not None and versions[key] != version:
             errors.append("%s: '%s' is recorded as version %s, but %s is installed: read its licence again, and "
-                          "update the row" % (INDEX, key, versions[key], version))
+                          "update its entry and %s" % (COMPONENTS, key, versions[key], version, INDEX))
 
     installed = installed_libraries(project_dir)
 
@@ -162,8 +169,18 @@ def check(project_dir, framework_dir):
 
     for missing in sorted(linked - present):
         errors.append("%s: links to licenses/%s, which is not there" % (INDEX, missing))
+    for missing in sorted(named - present):
+        errors.append("%s: names licenses/%s, which is not there" % (COMPONENTS, missing))
     for unlisted in sorted(present - linked):
         errors.append("licenses/%s is not linked from %s" % (unlisted, INDEX))
+
+    suite_path = os.path.join(licence_dir, SUITE_TEXT)
+    suite = open(suite_path, "rb").read() if os.path.isfile(suite_path) else None
+
+    for folder in SUITE:
+        own = os.path.join(project_dir, folder, "LICENSE")
+        if os.path.isfile(own) and open(own, "rb").read() != suite:
+            errors.append("licenses/%s differs from %s: copy it again" % (SUITE_TEXT, os.path.normpath(own)))
 
     return errors, len(versions), len(present)
 

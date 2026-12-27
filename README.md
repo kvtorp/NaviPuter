@@ -17,8 +17,8 @@ The data files on the card are made by [NaviMeris](https://github.com/kvtorp/Nav
 
 ## Licence
 
-MIT, in `LICENSE`. The licences of everything in the firmware, and the data and papers it builds on, are in
-`licenses/`.
+MIT, in `LICENSE`. The licences of the Navi suite and of the software and data NaviPuter is made of are in
+`licenses/README.md`; the references, papers and tools it builds on in `licenses/ACKNOWLEDGEMENTS.md`.
 
 Written with Claude, Anthropic's AI model. The author set the direction, the decisions and the principles, and
 reviewed the work; much of the code was written by Claude.

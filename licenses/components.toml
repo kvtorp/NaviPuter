@@ -1,0 +1,99 @@
+# What tools/check_licenses.py knows the firmware's components and the card's sources by: a key, the version whose
+# licence was read, and the text in this folder. README.md is the page for people, and links every text here.
+#
+# key: the folder name of a library PlatformIO installs, the path of a vendored library, a font or a library of the
+# web page, the framework package, or source:<key> of NaviFication's sources.toml. A part with no key of its own
+# (one inside a library, or inside the framework) is in README.md alone.
+#
+# When a library is added or updated: read its licence, copy the text here, and update its entry and README.md.
+#
+# Not listed, as they ask for nothing in a binary: libgcc and libstdc++, under the GPL 3 with the GCC Runtime Library
+# Exception. Of ESP-IDF, the parts the linker map shows in the firmware. The Arduino core links in Wi-Fi, Bluetooth,
+# TLS and provisioning; NaviPuter uses Wi-Fi alone, with lwIP and wpa_supplicant. Of M5GFX's extras, the CJK and
+# Japanese fonts and the PNG, JPEG, QOI and QR code decoders are dropped by the linker; only Font0 stays.
+
+[[component]]
+key = "lib/0_erfa"
+version = "subset, 2013-2023"
+text = "erfa.txt"
+
+[[component]]
+key = "lib/0_geodesic"
+version = "2.2, unchanged"
+text = "geographiclib.txt"
+
+[[component]]
+key = "M5GFX"
+version = "0.2.28"
+text = "m5gfx.txt"
+
+[[component]]
+key = "M5Unified"
+version = "0.2.21"
+text = "m5unified.txt"
+
+[[component]]
+key = "M5Cardputer"
+version = "1.1.1"
+text = "m5cardputer.txt"
+
+[[component]]
+key = "Regexp"
+version = "0.1.0"
+text = "regexp-lua.txt"
+
+[[component]]
+key = "NaviView/lib/knockout-3.5.1.js"
+version = "3.5.1"
+text = "knockout.txt"
+
+[[component]]
+key = "assets/fonts/JetBrainsMono-Regular.ttf"
+version = "2.304"
+text = "jetbrains-mono-ofl.txt"
+
+[[component]]
+key = "framework-arduinoespressif32"
+version = "3.20017.241212"
+text = "arduino-esp32-lgpl-2.1.txt"
+
+# Installed as a dependency of M5Cardputer; the linker drops it, so nothing ships
+[[component]]
+key = "IRremote"
+version = "4.7.1"
+
+[[component]]
+key = "source:de440"
+version = "DE440"
+
+[[component]]
+key = "source:jup365"
+version = "jup365"
+
+[[component]]
+key = "source:hipparcos"
+version = "I/239"
+
+[[component]]
+key = "source:wmm2025"
+version = "WMM-2025"
+
+[[component]]
+key = "source:osm_lights"
+version = "the map of the day of the build"
+text = "odbl-1.0.txt"
+
+[[component]]
+key = "source:osm_aids"
+version = "the map of the day of the build"
+text = "odbl-1.0.txt"
+
+[[component]]
+key = "source:osm_harbours"
+version = "the map of the day of the build"
+text = "odbl-1.0.txt"
+
+[[component]]
+key = "source:wikidata_lights"
+version = "the day of the build"
+text = "cc0-1.0.txt"
