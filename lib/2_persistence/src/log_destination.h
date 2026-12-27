@@ -21,6 +21,12 @@ log_destination_t choose_log_destination(log_destination_t destination);
 // Where the log goes now
 log_destination_t current_log_destination();
 
+/*
+ * The card's log file deleted (the user, 2026-12-27, from the web view, after a question): closed first if the log goes
+ * there, then made again empty by the destination applied anew. True if it is gone or was not there
+ */
+bool clear_log_file();
+
 // "Serial", "SD" or "None"
 const char *log_destination_name(log_destination_t destination);
 

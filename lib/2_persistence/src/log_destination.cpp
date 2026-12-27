@@ -84,6 +84,21 @@ log_destination_t choose_log_destination(const log_destination_t destination) {
     return apply_log_destination();
 }
 
+bool clear_log_file() {
+    close_log_file();
+    const bool present = card_mounted() && file_exists(LOG_FILE);
+    const bool removed = !present || unlink(LOG_FILE) == 0;
+    apply_log_destination();
+
+    if (!removed) {
+        LOG_ERROR("ER0152", "The log file on the card, %s, could not be deleted", LOG_FILE);
+        return false;
+    }
+
+    LOG_STATUS("The log file on the card cleared");
+    return true;
+}
+
 log_destination_t current_log_destination() {
     return current;
 }

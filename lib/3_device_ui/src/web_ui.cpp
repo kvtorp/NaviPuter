@@ -290,7 +290,10 @@ void WebView::service() {
 
     const uint32_t now = millis();
     const bool due = now - drawnAt >= REDRAW_MS;
-    const bool changed = due && (web_stations() != stations || web_requests() != requests);
+    // A code to clear the result log counts down on the screen, once a second, and goes when spent or over
+    uint32_t code = 0, results = 0, seconds = 0;
+    const bool coded = web_clear_code_shown(&code, &results, &seconds);
+    const bool changed = due && (web_stations() != stations || web_requests() != requests || coded || codeShown);
 
     if (changed && keys.current() == this) {
         draw();
@@ -303,6 +306,22 @@ void WebView::draw() {
     drawnAt = millis();
 
     screen.clearScreen();
+    uint32_t code = 0, results = 0, seconds = 0;
+    codeShown = web_clear_code_shown(&code, &results, &seconds);
+
+    // Whoever clears the result log from a page must stand here to read the code
+    if (codeShown) {
+        screen.println("The web page asks to");
+        screen.printf("clear %lu results\n", (unsigned long) results);
+        screen.println("To clear, type there");
+        screen.printf("    %03lu %03lu\n", (unsigned long) (code / 1000), (unsigned long) (code % 1000));
+        screen.printf("For %lu more seconds\n", (unsigned long) seconds);
+        screen.println("Else nothing happens");
+        screen.println("Esc: WiFi off");
+        screen.update();
+        return;
+    }
+
     char address[32];
     web_address(address, sizeof(address));
     const double sent = (double) web_bytes_sent() / 1e6;

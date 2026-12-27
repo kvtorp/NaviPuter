@@ -399,6 +399,18 @@ void test_web_plan(self_test_t *test);
 // /api/times and /api/voyage against the time log and the result log they read
 void test_web_logs(self_test_t *test);
 
+/*
+ * The result log cleared from the web view by a code the device shows (web_logs.cpp, the user, 2026-12-27): asked,
+ * the code given; tried once, right or wrong, within two minutes. While a code is live, the web view's screen shows
+ * it, the results it would clear and the seconds left
+ */
+uint32_t web_results_ask();
+bool web_results_clear(uint32_t code, const char **why);
+bool web_clear_code_shown(uint32_t *code, uint32_t *results, uint32_t *seconds);
+
+// The code's rules on the self test's result logs: a wrong try spends it, a right one clears every copy
+void test_results_clear(self_test_t *test);
+
 // The home network kept with the settings and read back, and /api/network's answer, the password never in it
 void test_home_network(self_test_t *test);
 
@@ -427,6 +439,7 @@ private:
     uint8_t stations = 0;
     uint32_t requests = 0;
     uint32_t drawnAt = 0;
+    bool codeShown = false;         // A code to clear the result log on the screen
 
     void draw();
 };
