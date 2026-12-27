@@ -370,6 +370,12 @@ watch_rate_t fit_watch_rate(const double *julianDates, const double *errors, siz
 
 void test_watch_rate(self_test_t *test);
 
+// The web view's planisphere (web_sky.cpp, todo 4.4): /api/sky, the bodies above the horizon and the asterisms
+void web_sky_routes();
+
+// /api/sky against the bodies above the horizon for the same situation
+void test_web_sky(self_test_t *test);
+
 // /api/times and /api/voyage against the time log and the result log they read
 void test_web_logs(self_test_t *test);
 
