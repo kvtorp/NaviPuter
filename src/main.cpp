@@ -24,6 +24,12 @@
 #include <device_ui.h>
 #include <web_server.h>
 
+/*
+ * The main task's stack, 8 KB by default: the route merge of the file check's self test overflowed it now and then, an
+ * interrupt at its deepest point (2026-12-28). 12 KB, from the heap at boot; the self test logs what is left unused
+ */
+SET_LOOP_TASK_STACK_SIZE(12 * 1024);
+
 #define SD_SPI_SCK_PIN 40
 #define SD_SPI_MISO_PIN 39
 #define SD_SPI_MOSI_PIN 14
@@ -211,6 +217,8 @@ static void start_web_view(const bool cardMounted) {
     system_store_begin();
     setup_persistence();
     load_now();
+    // Before WiFi takes the heap: an index that does not match its file is rebuilt in memory now
+    waypointLibrary.initialise();
     apply_night_mode();
     apply_log_destination();
     log_start_reason();

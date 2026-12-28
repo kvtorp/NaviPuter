@@ -10,6 +10,8 @@
 #include <self_test.h>
 #include <stars_types.h>
 #include <persistence_types.h>
+#include <waypoint_types.h>
+#include <routes.h>
 
 
 class DisplayDate : public CalculationBase {
@@ -414,6 +416,49 @@ bool web_state_clear(const char *name, const char **why);
 
 // The values set as the page sets them, read back, the ranges refused, and put back
 void test_web_state(self_test_t *test);
+
+class WaypointLibrary;
+class Places;
+class RouteBook;
+
+/*
+ * Origin, destination, the waypoints and the collections from the web view (web_places.cpp, todo 4.6): /api/places,
+ * /api/waypoints, /api/collections, /api/collection. Each change by the library, places and route book given, the
+ * device's own in use, the self test's in its test; false with why when it cannot be made
+ */
+void web_places_routes();
+bool web_place_typed(Places &where, bool origin, double latitude, double longitude, const char **why);
+bool web_place_from_fix(Places &where, bool origin, const char **why);
+bool web_place_from_waypoint(WaypointLibrary &library, Places &where, bool origin, uint32_t number, const char **why);
+bool web_place_from_collection(Places &where, bool origin, uint8_t number, uint32_t slot, const char **why);
+bool web_place_clear(Places &where, bool origin, const char **why);
+bool web_waypoint_add(WaypointLibrary &library, const char *name, double latitude, double longitude,
+                      waypoint_provenance_t provenance, const waypoint_description_t &description, waypoint_t *added,
+                      const char **why);
+bool web_waypoint_change(WaypointLibrary &library, uint32_t number, const char *name, double latitude,
+                         double longitude, waypoint_t *changed, const char **why);
+bool web_waypoint_delete(WaypointLibrary &library, RouteBook &book, uint32_t number, bool *kept, const char **why);
+void test_web_places(self_test_t *test);
+
+// The routes from the web view (web_routes.cpp, todo 4.6): /api/routes, each change by the route book given
+typedef enum {
+    WEB_POINT_WAYPOINT,
+    WEB_POINT_POSITION,
+    WEB_POINT_ORIGIN,
+    WEB_POINT_DESTINATION
+} web_point_kind_t;
+
+void web_routes_routes();
+bool web_route_new(RouteBook &book, const char *name, route_t *made, const char **why);
+bool web_route_delete(RouteBook &book, uint32_t routeSlot, const char **why);
+bool web_route_add(RouteBook &book, uint32_t routeSlot, uint32_t after, web_point_kind_t kind, uint32_t number,
+                   double latitude, double longitude, const char **why);
+bool web_route_remove(RouteBook &book, uint32_t pointSlot, const char **why);
+bool web_route_split(RouteBook &book, uint32_t pointSlot, double longest, uint32_t *parts, const char **why);
+bool web_route_follow(RouteBook &book, uint32_t routeSlot, uint32_t pointSlot, const char **why);
+bool web_route_next(RouteBook &book, const char **why);
+bool web_route_stop(RouteBook &book, const char **why);
+void test_web_routes(self_test_t *test);
 
 // /api/times and /api/voyage against the time log and the result log they read
 void test_web_logs(self_test_t *test);

@@ -11,7 +11,7 @@
 //          /api/plan?do=add&body=<number>, do=remove&body=, do=clear
 //          /api/plan?do=toggle&body=[&jd=&lat=&lon=][&replace=1]   as the planisphere's Enter, the sky as /api/sky's
 //     GET  /api/bodies                every body the navigator can choose, by number, name and kind
-//     GET  /api/waypoints             the waypoints a plan can be made at: number, name, place
+//     (the waypoints a plan can be made at: /api/waypoints, web_places.cpp)
 //
 
 #include "device_ui.h"
@@ -532,45 +532,9 @@ static void send_bodies() {
     web_reply_end();
 }
 
-// /api/waypoints: the waypoints a plan can be made at, as the device's waypoint chooser has them: named, not deleted,
-// not a route's own
-static void send_waypoints() {
-    const bool opened = mainWaypoints.begin();
-    web_reply_begin("application/json");
-    web_reply("[");
-    bool first = true;
-    char line[128];
-
-    for (uint32_t slot = 0; opened && slot < mainWaypoints.slotCount(); slot++) {
-        waypoint_t waypoint;
-
-        // The origin, destination and fix are chosen as such
-        const char *given = waypoint.name.buffer;
-        const bool read = mainWaypoints.get(slot, &waypoint);
-
-        if (!read || waypoint.deleted || waypoint.routeOnly || given[0] == '\0' || strcmp(given, ORIGIN_WAYPOINT) == 0 ||
-            strcmp(given, DESTINATION_WAYPOINT) == 0 || strcmp(given, FIX_WAYPOINT) == 0) {
-            continue;
-        }
-
-        char name[FILE_STRING_LENGTH + 1];
-        plan_plain(name, sizeof(name), waypoint.name.buffer);
-        snprintf(line, sizeof(line), "%s{\"number\":%lu,\"name\":\"%s\",\"latitude\":%.5f,\"longitude\":%.5f}",
-                 first ? "" : ",", (unsigned long) waypoint.number, name, waypoint.position.latitude,
-                 waypoint.position.longitude);
-        web_reply(line);
-        first = false;
-    }
-
-    mainWaypoints.end();
-    web_reply("]");
-    web_reply_end();
-}
-
 void web_plan_routes() {
     web_route("/api/plan", send_plan);
     web_route("/api/bodies", send_bodies);
-    web_route("/api/waypoints", send_waypoints);
 }
 
 

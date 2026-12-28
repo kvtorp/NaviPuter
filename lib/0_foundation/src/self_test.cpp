@@ -27,6 +27,8 @@ void test_suite_done(self_test_t *test) {
 }
 
 void test_done(self_test_t *test) {
+    // The stack this task never reached, the whole test through: the margin the deepest suite left (bytes on the ESP32)
+    log_text("SELFTEST STACK %lu bytes never used\n", (unsigned long) uxTaskGetStackHighWaterMark(nullptr));
     log_text("SELFTEST DONE %lu passed, %lu failed, %lu ms\n", (unsigned long) test->passed,
              (unsigned long) test->failed, millis() - test->started);
 }

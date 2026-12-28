@@ -240,6 +240,8 @@ void WebView::enter() {
         web_sky_routes();
         web_plan_routes();
         web_state_routes();
+        web_places_routes();
+        web_routes_routes();
         // The settings hold the home network's password
         web_withhold(PERSISTENCE_FILE);
         char homeName[WEB_HOME_NAME_LENGTH + 1];
