@@ -154,6 +154,25 @@ static Vector3D towards(const Vector3D &from, const Vector3D &to) {
     return unit(to - dot(to, from) * from);
 }
 
+double sky_clock_angle(const Vector3D &centre, const Vector3D &body) {
+    const Vector3D right = cross(centre, UP);
+    const double across = norm(right);
+
+    if (across < 1e-9) {
+        return 0;
+    }
+
+    const Vector3D up = unit(UP - dot(UP, centre) * centre);
+    const Vector3D toBody = body - dot(body, centre) * centre;
+    const double angle = atan2(dot(toBody, right * (1 / across)), dot(toBody, up));
+    return angle < 0 ? angle + 2 * M_PI : angle;
+}
+
+uint8_t clock_hour(const double clock) {
+    const long hour = lround(clock / (M_PI / 6)) % 12;
+    return (uint8_t) (hour == 0 ? 12 : hour);
+}
+
 /*
  * The distance between the Moon and a body, seen; the Sun's as seen too, for the bright limb. A held limb is taken as
  * it is, lit or not: its horn margin is then negative on the dark side
@@ -171,6 +190,7 @@ static void distance_between(const seen_t &moon, const seen_t &sun, const seen_t
     distance->moonAltitude = moon.altitude;
     distance->bodyAltitude = body.altitude;
     distance->moonRadius = moon.radius;
+    distance->clock = sky_clock_angle(moon.apparent, body.apparent);
 
     if (!bodyIsSun) {
         distance->distance = angle_between(contact(moonDisc, body.apparent, farLimb), body.apparent);

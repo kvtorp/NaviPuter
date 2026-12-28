@@ -452,10 +452,12 @@ static void reply_pair(const lunar_pair_t &pair, const bool planned, const bool 
     name[sizeof(name) - 1] = '\0';
     const double worth = lunar_tenth_worth(pair.rate);
     snprintf(line, sizeof(line), "%s{\"body\":%u,\"name\":\"%s\",\"distance\":%.4f,\"farLimb\":%s,"
-             "\"moonAltitude\":%.2f,\"bodyAltitude\":%.2f,\"tenthSeconds\":%.1f,\"planned\":%s}", first ? "" : ",",
+             "\"moonAltitude\":%.2f,\"bodyAltitude\":%.2f,\"tenthSeconds\":%.1f,\"clock\":%.1f,\"hour\":%u,"
+             "\"planned\":%s}", first ? "" : ",",
              (unsigned) pair.body, name, pair.at.distance * ALMANAC_DEGREES, pair.at.farLimb ? "true" : "false",
              pair.at.moonAltitude * ALMANAC_DEGREES, pair.at.bodyAltitude * ALMANAC_DEGREES,
-             isfinite(worth) ? worth : -1.0, planned ? "true" : "false");
+             isfinite(worth) ? worth : -1.0, pair.at.clock * ALMANAC_DEGREES, (unsigned) clock_hour(pair.at.clock),
+             planned ? "true" : "false");
     web_reply(line);
 }
 

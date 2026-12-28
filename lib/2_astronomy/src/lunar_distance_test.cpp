@@ -3,6 +3,7 @@
 #include "stars_calc.h"
 #include <self_test.h>
 #include <geodesy.h>
+#include <angles.h>
 #include <logging.h>
 #include <records.h>
 #include <string.h>
@@ -227,7 +228,39 @@ static void test_lunar_plan(self_test_t *test) {
     use_self_test_files(false);
 }
 
+/*
+ * The clock's face, facing the Moon: a body straight above it 12, to its right 3, below 6, to its left 9; to the right
+ * is clockwise seen from above, the azimuth growing. The Moon in the south, then in the north: right is west, then
+ * east. Overhead it has no up
+ */
+static Vector3D horizon_direction(const double azimuth, const double altitude) {
+    const double a = deg2rad(azimuth);
+    const double h = deg2rad(altitude);
+    return { cos(h) * sin(a), cos(h) * cos(a), sin(h) };
+}
+
+static void test_lunar_clock(self_test_t *test) {
+    const Vector3D south = horizon_direction(180, 30);
+    const Vector3D north = horizon_direction(0, 30);
+    check_true(test, "Lunar clock: above the Moon, 12",
+               clock_hour(sky_clock_angle(south, horizon_direction(180, 60))) == 12);
+    check_true(test, "Lunar clock: below it, 6",
+               clock_hour(sky_clock_angle(south, horizon_direction(180, 10))) == 6);
+    check_true(test, "Lunar clock: to the west of a Moon in the south, 3",
+               clock_hour(sky_clock_angle(south, horizon_direction(190, 30))) == 3);
+    check_true(test, "Lunar clock: to the east of a Moon in the south, 9",
+               clock_hour(sky_clock_angle(south, horizon_direction(170, 30))) == 9);
+    check_true(test, "Lunar clock: to the east of a Moon in the north, 3",
+               clock_hour(sky_clock_angle(north, horizon_direction(10, 30))) == 3);
+    const uint8_t upRight = clock_hour(sky_clock_angle(south, horizon_direction(200, 50)));
+    check_true(test, "Lunar clock: up and to the right, 1 or 2", upRight == 1 || upRight == 2);
+    check_true(test, "Lunar clock: overhead, no up, 0", sky_clock_angle({ 0, 0, 1 }, south) == 0);
+    check_true(test, "Lunar clock: the hours, 11.6 o'clock is 12, 0.5 is 1",
+               clock_hour(deg2rad(348)) == 12 && clock_hour(deg2rad(15.1)) == 1);
+}
+
 void test_lunar_distances(self_test_t *test) {
+    test_lunar_clock(test);
     test_lunar_references(test);
     test_lunar_times(test);
     test_lunar_pairs(test);

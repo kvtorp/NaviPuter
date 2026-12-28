@@ -31,7 +31,19 @@ typedef struct lunar_distance_t {
     double moonAltitude = 0;    // Apparent, of the centre
     double bodyAltitude = 0;
     double moonRadius = 0;      // Topocentric, unrefracted
+    double clock = 0;           // Radians, 0 to 2 pi: where the body is from the Moon (sky_clock_angle)
 } lunar_distance_t;
+
+/*
+ * Where a body is from the centre, as a clock's hand points, facing the centre: 12 o'clock towards the zenith, along
+ * the centre's vertical, 3 o'clock to the right, 6 towards the horizon. The way to turn the sextant about its line of
+ * sight, the Moon held in view as the horizon is, to bring the body in. Radians, clockwise from up, 0 to 2 pi; 0 at
+ * the zenith, where up is not defined. Unit vectors in the horizon: east, north, up
+ */
+double sky_clock_angle(const Vector3D &centre, const Vector3D &body);
+
+// The angle on the clock's face, the hour nearest: 1 to 12
+uint8_t clock_hour(double clock);
 
 // Which limb is taken: the bright one, as found, or one held, as while the time is solved for
 typedef enum : uint8_t { LUNAR_LIMB_BRIGHT, LUNAR_LIMB_NEAR, LUNAR_LIMB_FAR } lunar_limb_t;

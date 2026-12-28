@@ -80,4 +80,29 @@ Vector3D peel_end(const twilight_sky_t &sky, bool north);
  */
 void horizon_situation(const twilight_sky_t &sky, const Vector3D &zenith, bool rising, plan_situation_t *situation);
 
+/*
+ * The chart: the sky cut in orange peels, in three parts. The block: across, the zeniths, from the northern end at its
+ * right edge to the southern at its left, 180 degrees; down each column, that observer's vertical through the Sun, the
+ * zenith on the middle line. The caps: azimuthal equidistant, centred on the ends, the antisun's side up at sunset and
+ * the Sun's at sunrise, out away from the block. So east is up and north to the right in both, and the sky is never
+ * seen mirrored. All to TWILIGHT_REACH from the zeniths, 5 degrees above the horizon, at one scale throughout
+ */
+constexpr double TWILIGHT_REACH = 85;           // Degrees from the zenith
+
+typedef enum : uint8_t { TWILIGHT_BLOCK, TWILIGHT_SOUTH_CAP, TWILIGHT_NORTH_CAP } twilight_part_t;
+
+/*
+ * A point of the chart, degrees: x to the right of the block's right edge, the northern end, so the block is -180 to
+ * 0 and the northern cap reaches out to TWILIGHT_REACH; the southern cap is measured from the block's left edge, at
+ * -180, out to -180 - TWILIGHT_REACH. y up from the middle line, the zeniths
+ */
+typedef struct twilight_point_t {
+    twilight_part_t part = TWILIGHT_BLOCK;
+    double x = 0;
+    double y = 0;
+} twilight_point_t;
+
+// Where a direction is on the chart of a sunset, or a sunrise. False beyond the reach, 5 degrees above the horizon
+bool twilight_chart_point(const twilight_sky_t &sky, const Vector3D &direction, bool rising, twilight_point_t *point);
+
 #endif //NAVIPUTER_TWILIGHT_SKY_H

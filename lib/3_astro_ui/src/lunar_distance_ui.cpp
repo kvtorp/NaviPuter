@@ -110,9 +110,21 @@ void LunarDistanceWizard::bodyTaken(const uint8_t taken) {
 
 void LunarDistanceWizard::askTime() {
     state = TIME_ASKED;
-    snprintf(timeText, sizeof(timeText), "%sMoon - %s\nat %s%s", stepText, starNames.getName(body).buffer, placeName,
-             timeInput.skippable ? ", X skips" : "");
-    timeInput.reference = get_now();
+    timepoint_t now = get_now();
+    compute_julian_date(&now);
+    lunar_distance_t predicted;
+    const bool placed = lunar_distance_at(body, now.julianDate, position.location, LUNAR_LIMB_BRIGHT, &predicted);
+
+    // Where to turn the sextant to find the body, the Moon held in view, in place of the place when both are up now
+    if (placed) {
+        snprintf(timeText, sizeof(timeText), "%sMoon - %s\n%u o'clock%s", stepText, starNames.getName(body).buffer,
+                 (unsigned) clock_hour(predicted.clock), timeInput.skippable ? ", X skips" : "");
+    } else {
+        snprintf(timeText, sizeof(timeText), "%sMoon - %s\nat %s%s", stepText, starNames.getName(body).buffer,
+                 placeName, timeInput.skippable ? ", X skips" : "");
+    }
+
+    timeInput.reference = now;
     timeInput.context = timeText;
     timeInput.open(this);
 }
@@ -144,9 +156,12 @@ void LunarDistanceWizard::askDistance() {
 
     char around[24];
     format_dm(around, sizeof(around), rad2deg(predicted.distance));
+    // Where the body is from the Moon, unless the contact is near a horn, which matters more
+    char where[16];
+    snprintf(where, sizeof(where), "%u o'clock", (unsigned) clock_hour(predicted.clock));
     snprintf(distanceText, sizeof(distanceText), "%sMoon - %s\n%s, %s\n%02lu:%02lu:%02lu, about %s", stepText,
              starNames.getName(body).buffer, limb_text(predicted.farLimb),
-             predicted.hornMargin < LUNAR_PAIR_HORN_MARGIN ? "near a horn" : "bright", (unsigned long) watchTime.hour,
+             predicted.hornMargin < LUNAR_PAIR_HORN_MARGIN ? "near a horn" : where, (unsigned long) watchTime.hour,
              (unsigned long) watchTime.minute, (unsigned long) watchTime.second, around);
 
     state = DISTANCE_ASKED;

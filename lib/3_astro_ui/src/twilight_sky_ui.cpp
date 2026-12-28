@@ -23,7 +23,7 @@ static std::unique_ptr<twilight_sky_t> sky;
  * right in both, and neither shows the sky mirrored. The Sun's side glows, at the bottom at sunset, at the top at
  * sunrise
  */
-static constexpr double REACH = 85;                 // Degrees from the zenith: 5 above the horizon
+static constexpr double REACH = TWILIGHT_REACH;      // Degrees from the zenith: 5 above the horizon
 static constexpr int32_t RADIUS = 54;               // Pixels: the reach, in the block and the caps
 static constexpr double SCALE = RADIUS / REACH;     // Pixels a degree
 static constexpr int32_t MIDDLE_Y = 20 + RADIUS;
@@ -178,62 +178,19 @@ void TwilightSky::notifyEsc() {
 }
 
 // The three parts of the chart: each direction is in one
-typedef enum { BLOCK, SOUTH_CAP, NORTH_CAP } chart_part_t;
+typedef twilight_part_t chart_part_t;
 
-/*
- * A cap: centred on its end of the zeniths, east up, out from the block; false beyond the reach. East is the antisun
- * at sunset and the Sun at sunrise; out, away from the block, is east of the antisun at sunset at both ends, west of
- * it at sunrise. So north is to the right and the sky is never seen mirrored
- */
-static bool cap_point(const Vector3D &direction, const chart_part_t cap, int32_t *x, int32_t *y) {
-    const Vector3D zenith = peel_end(*sky, cap == NORTH_CAP);
-    const double cosine = dot(direction, zenith);
-    const double fromZenith = rad2deg(acos(cosine > 1 ? 1 : cosine < -1 ? -1 : cosine));
-
-    if (fromZenith > REACH) {
-        return false;
-    }
-
-    const Vector3D east = rising ? sky->sun : sky->antisun;
-    const Vector3D out = rising ? sky->east * -1.0 : sky->east;
-    const Vector3D up = unit(east - dot(east, zenith) * zenith);
-    const Vector3D across = direction - dot(direction, zenith) * zenith;
-    const double length = norm(across);
-    const double upwards = length > 0 ? dot(across, up) / length : 0;
-    const double outwards = length > 0 ? dot(across, out) / length : 0;
-    const int32_t centre = cap == NORTH_CAP ? BLOCK_RIGHT : BLOCK_LEFT;
-    const int32_t sideways = (int32_t) lround(fromZenith * outwards * SCALE);
-
-    *x = cap == NORTH_CAP ? centre + sideways : centre - sideways;
-    *y = MIDDLE_Y - (int32_t) lround(fromZenith * upwards * SCALE);
-    return true;
-}
-
-/*
- * Where a direction is on the chart: the block if its peel holds a sunset zenith, or at sunrise a sunrise zenith, else
- * the cap that reaches it. In the block north to the right, and east up: the antisun's side at sunset, the Sun's at
- * sunrise
- */
+// Where a direction is on the screen: the chart's degrees (twilight_chart_point) at the screen's scale, each cap from
+// its end of the block
 static bool chart_point(const Vector3D &direction, chart_part_t *part, int32_t *x, int32_t *y) {
-    double along = 0;
-    double above = 0;
-    peel_coordinates(*sky, direction, &along, &above);
+    twilight_point_t point;
+    const bool onChart = twilight_chart_point(*sky, direction, rising, &point);
 
-    if (rising ? along <= 0 : along >= 0) {
-        *part = BLOCK;
-        *x = BLOCK_RIGHT - (int32_t) lround(fabs(rad2deg(along)) * SCALE);
-        *y = MIDDLE_Y + (int32_t) lround((rising ? 1 : -1) * rad2deg(above) * SCALE);
-        return fabs(rad2deg(above)) <= REACH;
-    }
-
-    *part = NORTH_CAP;
-
-    if (cap_point(direction, NORTH_CAP, x, y)) {
-        return true;
-    }
-
-    *part = SOUTH_CAP;
-    return cap_point(direction, SOUTH_CAP, x, y);
+    *part = point.part;
+    *x = point.part == TWILIGHT_SOUTH_CAP ? BLOCK_LEFT + (int32_t) lround((point.x + 180) * SCALE)
+                                          : BLOCK_RIGHT + (int32_t) lround(point.x * SCALE);
+    *y = MIDDLE_Y - (int32_t) lround(point.y * SCALE);
+    return onChart;
 }
 
 /*
@@ -288,8 +245,8 @@ static void draw_outline() {
  * where the parts meet
  */
 static void draw_between(const Vector3D &start, const Vector3D &end, const uint16_t colour) {
-    chart_part_t part1 = BLOCK;
-    chart_part_t part2 = BLOCK;
+    chart_part_t part1 = TWILIGHT_BLOCK;
+    chart_part_t part2 = TWILIGHT_BLOCK;
     int32_t x1 = 0;
     int32_t y1 = 0;
     int32_t x2 = 0;
@@ -316,8 +273,8 @@ static int32_t asterismY[MOST_ASTERISMS] = {};
 static int32_t asterismEnds[MOST_ASTERISMS] = {};
 
 static void measure_asterism_line(const uint16_t asterism, const float from[3], const float to[3], void *context) {
-    chart_part_t part1 = BLOCK;
-    chart_part_t part2 = BLOCK;
+    chart_part_t part1 = TWILIGHT_BLOCK;
+    chart_part_t part2 = TWILIGHT_BLOCK;
     int32_t x1 = 0;
     int32_t y1 = 0;
     int32_t x2 = 0;
@@ -457,7 +414,7 @@ static void draw_moon_path() {
             draw_between(sky->moon[hour - 1], sky->moon[hour], MOON_COLOUR);
         }
 
-        chart_part_t part = BLOCK;
+        chart_part_t part = TWILIGHT_BLOCK;
         int32_t x = 0;
         int32_t y = 0;
 
@@ -476,7 +433,7 @@ static void draw_moon_path() {
 // A star as a cross, a planet as a filled square, as on the planisphere, a planned one green, a star larger; nothing if
 // off the chart
 static void draw_body(const sky_body_place_t &place) {
-    chart_part_t part = BLOCK;
+    chart_part_t part = TWILIGHT_BLOCK;
     int32_t x = 0;
     int32_t y = 0;
 

@@ -243,6 +243,7 @@ void WebView::enter() {
         web_places_routes();
         web_calculate_routes();
         web_almanac_routes();
+        web_twilight_routes();
         web_routes_routes();
         // The settings hold the home network's password
         web_withhold(PERSISTENCE_FILE);

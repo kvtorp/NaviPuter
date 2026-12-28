@@ -180,3 +180,51 @@ void horizon_situation(const twilight_sky_t &sky, const Vector3D &zenith, const 
     situation->time = time_at(from + turn / (2 * M_PI * ROTATION_RATE));
     situation->position = position_at_lat_lon(latitude, 0);
 }
+
+/*
+ * A cap: centred on its end of the zeniths, east up, out from the block. East is the antisun at sunset and the Sun at
+ * sunrise; out, away from the block, is east of the antisun at sunset at both ends, west of it at sunrise
+ */
+static bool cap_point(const twilight_sky_t &sky, const Vector3D &direction, const bool north, const bool rising,
+                      twilight_point_t *point) {
+    const Vector3D zenith = peel_end(sky, north);
+    const double cosine = dot(direction, zenith);
+    const double fromZenith = acos(cosine > 1 ? 1 : cosine < -1 ? -1 : cosine) * 180 / M_PI;
+
+    if (fromZenith > TWILIGHT_REACH) {
+        return false;
+    }
+
+    const Vector3D east = rising ? sky.sun : sky.antisun;
+    const Vector3D out = rising ? sky.east * -1.0 : sky.east;
+    const Vector3D up = unit(east - dot(east, zenith) * zenith);
+    const Vector3D across = direction - dot(direction, zenith) * zenith;
+    const double length = norm(across);
+    const double upwards = length > 0 ? dot(across, up) / length : 0;
+    const double outwards = length > 0 ? dot(across, out) / length : 0;
+
+    point->part = north ? TWILIGHT_NORTH_CAP : TWILIGHT_SOUTH_CAP;
+    point->x = north ? fromZenith * outwards : -180 - fromZenith * outwards;
+    point->y = fromZenith * upwards;
+    return true;
+}
+
+/*
+ * The block if the direction's peel holds a sunset zenith, or at sunrise a sunrise zenith, else the cap that reaches
+ * it. In the block east is up: the antisun's side at sunset, the Sun's at sunrise
+ */
+bool twilight_chart_point(const twilight_sky_t &sky, const Vector3D &direction, const bool rising,
+                          twilight_point_t *point) {
+    double along = 0;
+    double above = 0;
+    peel_coordinates(sky, direction, &along, &above);
+
+    if (rising ? along <= 0 : along >= 0) {
+        point->part = TWILIGHT_BLOCK;
+        point->x = -fabs(along) * 180 / M_PI;
+        point->y = (rising ? -1 : 1) * above * 180 / M_PI;
+        return fabs(above) * 180 / M_PI <= TWILIGHT_REACH;
+    }
+
+    return cap_point(sky, direction, true, rising, point) || cap_point(sky, direction, false, rising, point);
+}

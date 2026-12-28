@@ -497,6 +497,10 @@ bool web_body_almanac(uint8_t body, const timepoint_t &time, const position_p &f
 uint32_t web_eclipses(double julianDate, bool backwards, eclipse_t *found, uint32_t most);
 void test_web_almanac(self_test_t *test);
 
+// The twilight sky from the web view (web_twilight.cpp): /api/twilight, the chart of a date's sunset or sunrise
+void web_twilight_routes();
+void test_web_twilight(self_test_t *test);
+
 // The routes from the web view (web_routes.cpp, todo 4.6): /api/routes, each change by the route book given
 typedef enum {
     WEB_POINT_WAYPOINT,

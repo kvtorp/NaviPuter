@@ -122,4 +122,24 @@ void test_twilight_sky(self_test_t *test) {
                360 - 317.176, 0.5, "°");
     check_true(test, "Twilight sky: the sunrise situation in the morning of the date",
                situation.time.day == 21 && situation.time.hour < 6);
+
+    // The chart: the northern end at the block's right edge on the middle line; the equator's sunset zenith on the
+    // middle line, inside the block; the pole on the end column, the Sun's declination and the 50' from the end
+    // towards the Sun, down at sunset and up at sunrise; the antisun beyond the reach
+    twilight_point_t point;
+    const bool endOn = twilight_chart_point(sky, peel_end(sky, true), false, &point);
+    check_true(test, "Twilight chart: the northern end at the block's right edge, on the middle line",
+               endOn && fabs(point.x) < 1e-6 && fabs(point.y) < 1e-6);
+    horizon_zenith(sky, 0, false, &zenith);
+    const bool equatorOn = twilight_chart_point(sky, zenith, false, &point);
+    check_true(test, "Twilight chart: the equator's sunset zenith in the block, on the middle line",
+               equatorOn && point.part == TWILIGHT_BLOCK && point.x < -1 && point.x > -179 && fabs(point.y) < 1e-6);
+    const bool poleOn = twilight_chart_point(sky, sky.pole, false, &point);
+    check_true(test, "Twilight chart: the pole on the northern end's column", poleOn && fabs(point.x) < 0.01);
+    check_near(test, "Twilight chart: the pole towards the Sun at sunset", point.y, -(23.436 + 50.0 / 60), 0.05, "°");
+    twilight_chart_point(sky, sky.pole, true, &point);
+    check_near(test, "Twilight chart: the pole towards the Sun at sunrise, up", point.y, 23.436 + 50.0 / 60, 0.05,
+               "°");
+    check_true(test, "Twilight chart: the antisun beyond the reach", !twilight_chart_point(sky, sky.antisun, false,
+                                                                                            &point));
 }
