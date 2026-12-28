@@ -295,35 +295,43 @@ void CardMerge::showResult() {
 
 // ************** Vitals
 
-void VitalsScreen::enter() {
-    char flashYears[16];
-    char cardYears[16];
-    set_years(flashYears, sizeof(flashYears), FLASH_COPY);
-    set_years(cardYears, sizeof(cardYears), CARD_COPY);
+void read_vitals(vitals_t *vitals) {
+    *vitals = vitals_t();
+    set_years(vitals->flashYears, sizeof(vitals->flashYears), FLASH_COPY);
+    set_years(vitals->cardYears, sizeof(vitals->cardYears), CARD_COPY);
+    vitals->batteryMillivolts = M5Cardputer.Power.getBatteryVoltage();
+    vitals->batteryLevel = M5Cardputer.Power.getBatteryLevel();
+    vitals->flashFree = flash_free();
+    vitals->flashTotal = (uint32_t) LittleFS.totalBytes();
+    vitals->card = card_mounted();
+    vitals->cardTotal = vitals->card ? SD.totalBytes() : 0;
+    vitals->cardFree = vitals->card ? SD.totalBytes() - SD.usedBytes() : 0;
+}
 
-    // Millivolts, and -1 until the battery has been measured, shortly after boot
-    const int16_t battery = M5Cardputer.Power.getBatteryVoltage();
-    const int32_t charge = M5Cardputer.Power.getBatteryLevel();
+void VitalsScreen::enter() {
+    vitals_t vitals;
+    read_vitals(&vitals);
 
     screen.clearScreen();
     screen.println("Vitals");
-    screen.printf("Flash free %.2f MB\n", flash_free() / 1e6);
-    screen.printf("Battery %.2f V, %ld%%\n", battery / 1000.0, (long) charge);
+    screen.printf("Flash free %.2f MB\n", vitals.flashFree / 1e6);
+    screen.printf("Battery %.2f V, %ld%%\n", vitals.batteryMillivolts / 1000.0, (long) vitals.batteryLevel);
 
-    if (card_mounted()) {
-        screen.printf("SD free %.1f GB\n", (double) (SD.totalBytes() - SD.usedBytes()) / 1e9);
+    if (vitals.card) {
+        screen.printf("SD free %.1f GB\n", (double) vitals.cardFree / 1e9);
     } else {
         screen.println("No SD card");
     }
 
-    screen.printf("Planets FL %s\n", flashYears);
+    screen.printf("Planets FL %s\n", vitals.flashYears);
     // The last line without a newline, which would scroll the heading off
-    screen.printf("Planets SD %s", cardYears);
+    screen.printf("Planets SD %s", vitals.cardYears);
     screen.update();
 
     LOG_STATUS("Vitals: flash %lu of %lu bytes free, battery %d mV %ld%%, card %s, planets in the flash %s, on the "
-               "card %s", (unsigned long) flash_free(), (unsigned long) LittleFS.totalBytes(), (int) battery,
-               (long) charge, card_mounted() ? "mounted" : "none", flashYears, cardYears);
+               "card %s", (unsigned long) vitals.flashFree, (unsigned long) vitals.flashTotal,
+               (int) vitals.batteryMillivolts, (long) vitals.batteryLevel, vitals.card ? "mounted" : "none",
+               vitals.flashYears, vitals.cardYears);
 }
 
 

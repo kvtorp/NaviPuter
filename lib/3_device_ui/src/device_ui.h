@@ -201,6 +201,21 @@ private:
 
 // ************** Maintenance
 
+// The vitals, read: what the Vitals screen and the web view's /api/vitals show
+typedef struct vitals_t {
+    int16_t batteryMillivolts = -1;     // -1 until the battery has been measured, shortly after boot
+    int32_t batteryLevel = -1;          // percent
+    uint32_t flashFree = 0;
+    uint32_t flashTotal = 0;
+    bool card = false;
+    uint64_t cardFree = 0;
+    uint64_t cardTotal = 0;
+    char flashYears[16] = "-";          // the planets' years in each set of copies, "-" for none
+    char cardYears[16] = "-";
+} vitals_t;
+
+void read_vitals(vitals_t *vitals);
+
 /*
  * The vitals of the device: the room left in the flash, the battery, the card and the room on it, and the years of
  * the planets in the flash and on the card
@@ -443,6 +458,16 @@ bool web_waypoint_delete(WaypointLibrary &library, RouteBook &book, uint32_t num
 bool web_nearby(NearbySearch &search, const position_coords &around, nearby_kind_t only, int asked, int *level,
                 const char **why);
 void test_web_places(self_test_t *test);
+
+// The passage's calculations and the vitals from the web view (web_calculate.cpp): /api/calculate, /api/vitals
+void web_calculate_routes();
+struct course_distance_t;
+struct destination_t;
+struct course_offset_result_t;
+bool web_calculate_distance(Places &where, course_distance_t *result, const char **why);
+bool web_calculate_destination(Places &where, destination_t *result, const char **why);
+bool web_calculate_offset(Places &where, double nm, int side, course_offset_result_t *result, const char **why);
+void test_web_calculate(self_test_t *test);
 
 // The routes from the web view (web_routes.cpp, todo 4.6): /api/routes, each change by the route book given
 typedef enum {
