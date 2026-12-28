@@ -2,18 +2,22 @@
 // Origin, destination and the waypoints from the web view (todo 4.6; the user, 2026-12-28; info/web-view.md): the
 // places set as the device's own pages set them, typed, from the fix, a waypoint or a place of a collection, or cleared;
 // the navigator's waypoints added, changed and deleted, one a route holds kept for its routes; and the collections,
-// the background waypoints, read by page or found by name. Each by the device's own Places, WaypointLibrary and
-// RouteBook, which the web view's boot initialises before WiFi takes the heap
+// the background waypoints, found as the device's own pages find them, by name or number (Charted) or near a place
+// (Nearby). Each by the device's own Places, WaypointLibrary and RouteBook, which the web view's boot initialises
+// before WiFi takes the heap. A waypoint is never changed in place: a change is the old one deleted and a new one added
+// (the user, 2026-12-28), so that a waypoint's number always means the same place
 //
 //     GET  /api/places                 origin, destination and fix
 //     POST /api/places?which=origin|destination&from=typed&lat=&lon=
 //                                      &from=fix, &from=waypoint&number=, &from=collection&c=&slot=, &from=clear
 //     GET  /api/waypoints              the navigator's waypoints: number, name, description, place, provenance
-//     POST /api/waypoints?do=add&name=&lat=&lon=, do=change&number=&name=&lat=&lon=, do=delete&number=,
-//                         do=save&from=fix|origin&name=, do=copy&c=&slot=[&name=]
+//     POST /api/waypoints?do=add&name=&lat=&lon=, do=change&number=&name=&lat=&lon= (deleted, and added anew),
+//                         do=delete&number=, do=save&from=fix|origin&name=, do=copy&c=&slot=[&name=]
 //     GET  /api/collections            the collections: label, count, whether present and found by name
-//     GET  /api/collection?c=&from=&count=    a page of a collection's places
-//                         ?c=&find=           the places whose names begin with it, at most six
+//     GET  /api/charted?find=          the places of every collection whose names or numbers begin with it, in turn
+//     GET  /api/nearby?around=origin|destination|typed[&lat=&lon=][&only=all|own|<c>][&level=]
+//                                      the places near, nearest first, at a length of the hash; without level the
+//                                      widest that lists no more than are kept
 //
 
 #include "device_ui.h"
@@ -23,6 +27,8 @@
 #include <waypoints.h>
 #include <route_book.h>
 #include <collections.h>
+#include <nearby_ui.h>
+#include <lights_ui.h>
 #include <geodesy.h>
 #include <logging.h>
 #include <self_test.h>
@@ -32,8 +38,6 @@
 #include <stdlib.h>
 #include <memory>
 
-// The most places of a collection in one page
-static constexpr uint32_t COLLECTION_PAGE_MOST = 500;
 
 // Text as the inside of a JSON string: a quote, a backslash or a control character made a question mark
 static void places_plain(char *out, const size_t size, const char *text) {
@@ -209,8 +213,13 @@ bool web_waypoint_add(WaypointLibrary &library, const char *name, const double l
     return true;
 }
 
-bool web_waypoint_change(WaypointLibrary &library, const uint32_t number, const char *name, const double latitude,
-                         const double longitude, waypoint_t *changed, const char **why) {
+/*
+ * A waypoint changed: the old one deleted, as the device's own page deletes it, one a route holds kept for its routes,
+ * and one added anew with the name and position given, its description, and its provenance where it has not moved, a
+ * typed one's where it has. Its number is a new one, so that a number never comes to mean another place
+ */
+bool web_waypoint_change(WaypointLibrary &library, RouteBook &book, const uint32_t number, const char *name,
+                         const double latitude, const double longitude, waypoint_t *changed, const char **why) {
     waypoint_t waypoint;
 
     if (!library.findNumber(number, &waypoint) || is_place_number(number) || waypoint.routeOnly) {
@@ -223,24 +232,31 @@ bool web_waypoint_change(WaypointLibrary &library, const uint32_t number, const 
         return false;
     }
 
-    const position_coords before = waypoint.position;
-    waypoint.name = name_of(name);
-    waypoint.position = position_at_lat_lon(latitude, longitude);
+    // Refused before anything is deleted: a name the library would not take
+    file_string probe = name_of(name);
 
-    // A position moved is the navigator's now; a name alone keeps where it came from
-    if (fabs(before.latitude - latitude) > 1e-9 || fabs(before.longitude - longitude) > 1e-9) {
-        waypoint.provenance = WAYPOINT_TYPED;
-    }
-
-    if (!library.change(&waypoint)) {
-        LOG_ERROR("ER2038", "Web: WP%lu could not be changed", (unsigned long) number);
+    if (!library.uniqueName(&probe)) {
         *why = "Not changed: a name is needed";
         return false;
     }
 
-    LOG_STATUS("Web: WP%lu changed to %s at %.5f %.5f", (unsigned long) number, waypoint.name.buffer, latitude,
-               longitude);
-    *changed = waypoint;
+    const bool moved = fabs(waypoint.position.latitude - latitude) > 1e-9 ||
+                       fabs(waypoint.position.longitude - longitude) > 1e-9;
+    const waypoint_provenance_t provenance = moved ? WAYPOINT_TYPED : waypoint.provenance;
+    bool kept = false;
+
+    if (!web_waypoint_delete(library, book, number, &kept, why)) {
+        return false;
+    }
+
+    if (!web_waypoint_add(library, name, latitude, longitude, provenance, waypoint.description, changed, why)) {
+        LOG_ERROR("ER2038", "Web: WP%lu deleted for its change, and no new one added", (unsigned long) number);
+        *why = "Deleted, and not added again";
+        return false;
+    }
+
+    LOG_STATUS("Web: WP%lu changed: WP%lu %s at %.5f %.5f", (unsigned long) number, (unsigned long) changed->number,
+               changed->name.buffer, latitude, longitude);
     return true;
 }
 
@@ -417,7 +433,7 @@ static void send_waypoints() {
         why = "number=, name=, lat= and lon=";
         done = argument_unsigned("number", &number) && argument_double("lat", &latitude) &&
                argument_double("lon", &longitude) &&
-               web_waypoint_change(waypointLibrary, number, name, latitude, longitude, &waypoint, &why);
+               web_waypoint_change(waypointLibrary, routeBook, number, name, latitude, longitude, &waypoint, &why);
     } else if (strcmp(what, "delete") == 0) {
         bool kept = false;
         why = "number=";
@@ -470,68 +486,176 @@ static void send_collections() {
     web_reply_end();
 }
 
-static void reply_collection_place(const uint32_t slot, const waypoint_t &place, bool *first) {
+// A place found: its kind (own, or a collection's number), its slot, its number, name, description and position, and its
+// distance in nautical miles where it has one
+static void reply_found_place(const char *kind, const uint32_t slot, const waypoint_t &place, const double nm,
+                              bool *first) {
     char name[FILE_STRING_LENGTH + 1];
     char description[WAYPOINTS_DESCRIPTION_LENGTH + 1];
-    char line[260];
+    char distance[24] = "null";
+    char line[300];
     places_plain(name, sizeof(name), place.name.buffer);
     places_plain(description, sizeof(description), place.description.buffer);
-    snprintf(line, sizeof(line), "%s{\"slot\":%lu,\"number\":%lu,\"name\":\"%s\",\"description\":\"%s\","
-             "\"latitude\":%.6f,\"longitude\":%.6f}", *first ? "" : ",", (unsigned long) slot,
-             (unsigned long) place.number, name, description, place.position.latitude, place.position.longitude);
+
+    if (isfinite(nm)) {
+        snprintf(distance, sizeof(distance), "%.2f", nm);
+    }
+
+    snprintf(line, sizeof(line), "%s{\"kind\":\"%s\",\"slot\":%lu,\"number\":%lu,\"name\":\"%s\",\"description\":\"%s\","
+             "\"latitude\":%.6f,\"longitude\":%.6f,\"distance\":%s}", *first ? "" : ",", kind, (unsigned long) slot,
+             (unsigned long) place.number, name, description, place.position.latitude, place.position.longitude,
+             distance);
     web_reply(line);
     *first = false;
 }
 
-// /api/collection: a page of a collection's places, or those found by the start of a name
-static void send_collection() {
-    uint32_t number = 0;
+// /api/charted?find=: the places found, each with its collection
+static void send_charted() {
     char find[FILE_STRING_LENGTH * 2] = {};
+    web_argument("find", find, sizeof(find));
+    charted_place_t found[CHARTED_FOUND];
+    const uint8_t count = charted_lookup(charted_sequence(name_of(find)), found);
+    bool first = true;
+    waypoint_t place;
+    char kind[8];
 
-    if (!argument_unsigned("c", &number) || number >= COLLECTION_COUNT || !collection((uint8_t) number).present()) {
-        web_reply_error(404, "No such collection on the card");
+    web_reply_begin("application/json");
+    web_reply("[");
+
+    for (uint8_t n = 0; n < count; n++) {
+        snprintf(kind, sizeof(kind), "%u", (unsigned) found[n].collection);
+
+        if (collection(found[n].collection).get(found[n].slot, &place)) {
+            reply_found_place(kind, found[n].slot, place, NAN, &first);
+        }
+    }
+
+    collections_done();
+    web_reply("]");
+    web_reply_end();
+}
+
+/*
+ * The places near a position, as the device's Nearby lists them: of every kind or one alone, at a length of the
+ * position's hash, 0 for the widest that lists no more than are kept; the length shown, 0 where nothing is near.
+ * search holds its memory, from the heap, on return
+ */
+bool web_nearby(NearbySearch &search, const position_coords &around, const nearby_kind_t only, const int asked,
+                int *level, const char **why) {
+    if (!hold_page_memory(search.nearby, "Web nearby")) {
+        LOG_ERROR("ER2044", "Web: no memory to look for the places near");
+        *why = "No memory to look around";
+        return false;
+    }
+
+    search.around = around;
+    search.only = only;
+    search.collect();
+    const int deepest = nearby_deepest(*search.nearby);
+    const int widest = nearby_fitting_from(*search.nearby, NEARBY_KEPT, search.widestOfAll());
+    *level = asked < 1 ? widest : asked > deepest ? deepest : asked;
+    search.readLevel(*level);
+    return true;
+}
+
+static bool nearby_around(position_coords *around, const char **why) {
+    char from[16] = {};
+    web_argument("around", from, sizeof(from));
+    double latitude = NAN;
+    double longitude = NAN;
+
+    if (strcmp(from, "typed") == 0) {
+        *why = "lat= and lon=, degrees: a latitude from -90 to 90 and a longitude from -180 to 180";
+        const bool typed = argument_double("lat", &latitude) && argument_double("lon", &longitude) &&
+                           valid_place(latitude, longitude);
+        *around = typed ? position_at_lat_lon(latitude, longitude) : position_coords();
+        return typed;
+    }
+
+    const bool origin = strcmp(from, "origin") == 0;
+
+    if (!origin && strcmp(from, "destination") != 0) {
+        *why = "around= is origin, destination or typed";
+        return false;
+    }
+
+    const position_p place = origin ? places.origin() : places.destination();
+    *why = origin ? "No origin set" : "No destination set";
+    *around = place.position;
+    return place.provenance != NOT_SET;
+}
+
+// The kind listed alone, by only=: own, a collection's number, or all
+static bool nearby_only(nearby_kind_t *only) {
+    char text[8] = "all";
+    web_argument("only", text, sizeof(text));
+    uint32_t number = 0;
+    *only = NearbySearch::EVERY_KIND;
+
+    if (strcmp(text, "all") == 0) {
+        return true;
+    }
+
+    if (strcmp(text, "own") == 0) {
+        *only = NEARBY_WAYPOINT;
+        return true;
+    }
+
+    const bool numbered = argument_unsigned("only", &number) && number < COLLECTION_COUNT;
+    *only = numbered ? (nearby_kind_t) (NEARBY_COLLECTION + number) : NearbySearch::EVERY_KIND;
+    return numbered;
+}
+
+// /api/nearby: the places near, their cell, how many it lists, and the nearest kept of them
+static void send_nearby() {
+    const char *why = "";
+    position_coords around = {};
+    nearby_kind_t only = NearbySearch::EVERY_KIND;
+    uint32_t asked = 0;
+    argument_unsigned("level", &asked);
+
+    if (!nearby_around(&around, &why)) {
+        web_reply_error(409, why);
         return;
     }
 
-    Collection &places = collection((uint8_t) number);
-    const uint32_t count = places.count();
+    if (!nearby_only(&only)) {
+        web_reply_error(409, "only= is all, own or a collection's number");
+        return;
+    }
+
+    NearbySearch search;
+    int level = 0;
+
+    if (!web_nearby(search, around, only, asked > NEARBY_LEVELS ? NEARBY_LEVELS : (int) asked, &level, &why)) {
+        web_reply_error(503, why);
+        return;
+    }
+
+    const nearby_t &nearby = *search.nearby;
+    const bool any = level >= 1 && level < NEARBY_LEVELS;
+    char line[240];
+    snprintf(line, sizeof(line), "{\"latitude\":%.6f,\"longitude\":%.6f,\"hash\":\"%.*s\",\"level\":%d,"
+             "\"deepest\":%d,\"cell\":%.3f,\"count\":%lu,\"places\":[", around.latitude, around.longitude,
+             any ? level : 0, nearby.hash.buffer, any ? level : 0, nearby_deepest(nearby),
+             any ? nearby_cell_nm(level) : 0.0, any ? (unsigned long) nearby.count[level] : 0UL);
+    web_reply_begin("application/json");
+    web_reply(line);
     bool first = true;
     waypoint_t place;
-    char line[96];
+    char number[8];
 
-    if (web_argument("find", find, sizeof(find))) {
-        const index_result_t found = places.lookup(places.sanitise(name_of(find)));
-        snprintf(line, sizeof(line), "{\"c\":%lu,\"count\":%lu,\"from\":0,\"places\":[", (unsigned long) number,
-                 (unsigned long) count);
-        web_reply_begin("application/json");
-        web_reply(line);
+    for (uint32_t n = 0; any && n < search.shown(level); n++) {
+        const nearby_point_t &point = nearby.kept[level][n];
+        snprintf(number, sizeof(number), "%u", (unsigned) (point.kind - NEARBY_COLLECTION));
+        const char *kind = point.kind < NEARBY_COLLECTION ? "own" : number;
 
-        for (int n = 0; n < found.count; n++) {
-            if (places.get(found.results[n], &place, true)) {
-                reply_collection_place(found.results[n], place, &first);
-            }
-        }
-    } else {
-        uint32_t from = 0;
-        uint32_t asked = 200;
-        argument_unsigned("from", &from);
-        argument_unsigned("count", &asked);
-        const uint32_t start = from < count ? from : count;
-        const uint32_t most = asked < COLLECTION_PAGE_MOST ? asked : COLLECTION_PAGE_MOST;
-        const uint32_t end = count - start < most ? count : start + most;
-        snprintf(line, sizeof(line), "{\"c\":%lu,\"count\":%lu,\"from\":%lu,\"places\":[", (unsigned long) number,
-                 (unsigned long) count, (unsigned long) start);
-        web_reply_begin("application/json");
-        web_reply(line);
-
-        for (uint32_t slot = start; slot < end; slot++) {
-            if (places.get(slot, &place, true)) {
-                reply_collection_place(slot, place, &first);
-            }
+        if (search.read(point, &place)) {
+            reply_found_place(kind, point.slot, place, point.distance / RADIANS_PER_NM, &first);
         }
     }
 
-    places.close();
+    collections_done();
     web_reply("]}");
     web_reply_end();
 }
@@ -540,15 +664,17 @@ void web_places_routes() {
     web_route("/api/places", send_places);
     web_route("/api/waypoints", send_waypoints);
     web_route("/api/collections", send_collections);
-    web_route("/api/collection", send_collection);
+    web_route("/api/charted", send_charted);
+    web_route("/api/nearby", send_nearby);
 }
 
 
 // ************** The self test
 
 /*
- * On the self test's own files: a waypoint added, renamed and moved, the origin and destination set from it, typed and
- * cleared, a waypoint a route holds kept for it when deleted, the ranges refused
+ * On the self test's own files: a waypoint added, changed by a new one in its place, the origin and destination set
+ * from it, typed and cleared, found nearby, a waypoint a route holds kept for it when deleted, the ranges refused; the
+ * collections on the card found by name and nearby
  */
 void test_web_places(self_test_t *test) {
     const bool folderMade = use_self_test_files(true);
@@ -581,10 +707,29 @@ void test_web_places(self_test_t *test) {
                !web_waypoint_add(*library, "Nowhere", 91, 0, WAYPOINT_TYPED, waypoint_description_t(), &found, &why));
     check_true(test, "web places: an empty name refused",
                !web_waypoint_add(*library, "", 10, 10, WAYPOINT_TYPED, waypoint_description_t(), &found, &why));
-    check_true(test, "web places: renamed and moved, found by its new name",
-               web_waypoint_change(*library, palma.number, "Palma Bay", 39.55, 2.63, &found, &why) &&
-               library->findName(name_of("Palma Bay"), &found) && found.number == palma.number &&
-               fabs(found.position.latitude - 39.55) < 1e-9);
+    waypoint_t changed;
+    check_true(test, "web places: changed, a new waypoint found by its new name, the old one gone",
+               web_waypoint_change(*library, *book, palma.number, "Palma Bay", 39.55, 2.63, &changed, &why) &&
+               library->findName(name_of("Palma Bay"), &found) && found.number == changed.number &&
+               changed.number != palma.number && !library->findNumber(palma.number, &found) &&
+               fabs(found.position.latitude - 39.55) < 1e-9 && found.provenance == WAYPOINT_TYPED);
+    check_true(test, "web places: a change to an empty name refused, the waypoint kept",
+               !web_waypoint_change(*library, *book, changed.number, "", 39.55, 2.63, &found, &why) &&
+               library->findNumber(changed.number, &found));
+    palma = changed;
+
+    NearbySearch search(*library);
+    int level = 0;
+    const bool looked = web_nearby(search, position_at_lat_lon(39.56, 2.64), NEARBY_WAYPOINT, 0, &level, &why);
+    check_true(test, "web places: the waypoint found nearby, nearest",
+               looked && level >= 1 && search.shown(level) >= 1 &&
+               search.nearby->kept[level][0].kind == NEARBY_WAYPOINT &&
+               search.read(search.nearby->kept[level][0], &found) && found.number == palma.number);
+    const int deepest = looked ? nearby_deepest(*search.nearby) : 0;
+    check_true(test, "web places: zoomed in to the deepest length, the waypoint still listed",
+               looked && web_nearby(search, position_at_lat_lon(39.56, 2.64), NEARBY_WAYPOINT, deepest, &level, &why) &&
+               level == deepest && level > 1 && search.shown(level) == 1);
+    search.nearby.reset();
 
     check_true(test, "web places: the origin set from the waypoint",
                web_place_from_waypoint(*library, *where, true, palma.number, &why) &&
@@ -606,7 +751,24 @@ void test_web_places(self_test_t *test) {
                routed && web_waypoint_delete(*library, *book, palma.number, &kept, &why) && kept &&
                !library->findName(name_of("Palma Bay"), &found));
     check_true(test, "web places: deleted, no longer changed",
-               !web_waypoint_change(*library, palma.number, "Again", 39, 2, &found, &why));
+               !web_waypoint_change(*library, *book, palma.number, "Again", 39, 2, &found, &why));
+
+    // The card's collections, where they are: the lights near Tarifa, and Tarifa found among the charted places
+    if (collection(COLLECTION_LIGHTS).present()) {
+        NearbySearch lights(*library);
+        const bool near = web_nearby(lights, position_at_lat_lon(36.0, -5.6), NEARBY_COLLECTION + COLLECTION_LIGHTS,
+                                     0, &level, &why);
+        check_true(test, "web places: lights nearby off Tarifa",
+                   near && level >= 1 && lights.shown(level) >= 1 &&
+                   lights.nearby->kept[level][0].kind == NEARBY_COLLECTION + COLLECTION_LIGHTS);
+        lights.nearby.reset();
+    }
+
+    if (collection(COLLECTION_HARBOURS).present() || collection(COLLECTION_LIGHTS).present()) {
+        charted_place_t charted[CHARTED_FOUND];
+        check_true(test, "web places: Tarifa found among the charted places",
+                   charted_lookup(charted_sequence(name_of("Tarifa")), charted) >= 1);
+    }
 
     unlink_own_file(working_path(MAIN_ROUTES));
     unlink_own_file(working_path(MAIN_WAYPOINTS));

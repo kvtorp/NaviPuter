@@ -24,6 +24,13 @@ typedef struct charted_place_t {
     uint32_t slot;
 } charted_place_t;
 
+// What is typed as the indexes look it up: its letters and digits, each as an index's edge
+lookup_seq charted_sequence(const file_string &typed);
+
+// The places of every collection with an index whose names or numbers begin with input, taken in turn from each, the
+// first of each first, at most CHARTED_FOUND; the number found (Find, and the web view's /api/charted)
+uint8_t charted_lookup(const lookup_seq &input, charted_place_t *found);
+
 /*
  * Find: the places of every collection whose names or numbers begin with what is typed, each marked by its
  * collection's mark (a light *), taken in turn from each collection that has some, so that one collection's many do

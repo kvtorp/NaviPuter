@@ -12,6 +12,7 @@
 #include <persistence_types.h>
 #include <waypoint_types.h>
 #include <routes.h>
+#include <nearby.h>
 
 
 class DisplayDate : public CalculationBase {
@@ -420,10 +421,11 @@ void test_web_state(self_test_t *test);
 class WaypointLibrary;
 class Places;
 class RouteBook;
+class NearbySearch;
 
 /*
  * Origin, destination, the waypoints and the collections from the web view (web_places.cpp, todo 4.6): /api/places,
- * /api/waypoints, /api/collections, /api/collection. Each change by the library, places and route book given, the
+ * /api/waypoints, /api/collections, /api/charted, /api/nearby. Each change by the library, places and route book given, the
  * device's own in use, the self test's in its test; false with why when it cannot be made
  */
 void web_places_routes();
@@ -435,9 +437,11 @@ bool web_place_clear(Places &where, bool origin, const char **why);
 bool web_waypoint_add(WaypointLibrary &library, const char *name, double latitude, double longitude,
                       waypoint_provenance_t provenance, const waypoint_description_t &description, waypoint_t *added,
                       const char **why);
-bool web_waypoint_change(WaypointLibrary &library, uint32_t number, const char *name, double latitude,
-                         double longitude, waypoint_t *changed, const char **why);
+bool web_waypoint_change(WaypointLibrary &library, RouteBook &book, uint32_t number, const char *name,
+                         double latitude, double longitude, waypoint_t *changed, const char **why);
 bool web_waypoint_delete(WaypointLibrary &library, RouteBook &book, uint32_t number, bool *kept, const char **why);
+bool web_nearby(NearbySearch &search, const position_coords &around, nearby_kind_t only, int asked, int *level,
+                const char **why);
 void test_web_places(self_test_t *test);
 
 // The routes from the web view (web_routes.cpp, todo 4.6): /api/routes, each change by the route book given

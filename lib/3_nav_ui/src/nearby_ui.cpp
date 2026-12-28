@@ -16,7 +16,7 @@ void NearbyPlaces::enter() {
     state = LISTING;
     marked = 0;
     first = 0;
-    only = NEARBY_EVERY_KIND;
+    search.only = NearbySearch::EVERY_KIND;
 
     const position_p place = fromOrigin ? places.origin() : places.destination();
 
@@ -25,18 +25,18 @@ void NearbyPlaces::enter() {
         return;
     }
 
-    if (!hold_page_memory(nearby, name)) {
+    if (!hold_page_memory(search.nearby, name)) {
         screen.message.show(parent, NO_MEMORY_TEXT);
         return;
     }
 
-    around = place.position;
+    search.around = place.position;
     screen.clearScreen();
     screen.println("Looking around...");
     screen.update();
-    collect();
+    search.collect();
     // Opened at the widest view that fits on the screen: a place itself, alone at the deepest, is not the answer
-    level = nearby_fitting_from(*nearby, NEARBY_WINDOW, widestOfAll());
+    level = nearby_fitting_from(*search.nearby, NEARBY_WINDOW, search.widestOfAll());
 
     if (level < 1) {
         screen.message.show(parent, "Nothing near:\nno waypoints,\nno charted places");
@@ -47,9 +47,11 @@ void NearbyPlaces::enter() {
     draw();
 }
 
+NearbySearch::NearbySearch() : library(&waypointLibrary) { }
+
 // The widest length at which every kind the filter lists is listed: the aids only from 7 (listed_from), so that a
 // view opened wider does not leave them out unseen; w zooms out past it
-int NearbyPlaces::widestOfAll() const {
+int NearbySearch::widestOfAll() const {
     int widest = 1;
 
     for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
@@ -60,9 +62,8 @@ int NearbyPlaces::widestOfAll() const {
     return widest;
 }
 
-// Whether the places of a kind are listed, by the filter
-bool NearbyPlaces::listed(const nearby_kind_t kind) const {
-    return only == NEARBY_EVERY_KIND || only == kind;
+bool NearbySearch::listed(const nearby_kind_t kind) const {
+    return only == EVERY_KIND || only == kind;
 }
 
 /*
@@ -70,14 +71,14 @@ bool NearbyPlaces::listed(const nearby_kind_t kind) const {
  * routes, nor the device's places, ORIGIN among them; each collection's by its location index, each length's run read
  * when it is shown, or without a sound copy of it every place of it, by its distance
  */
-void NearbyPlaces::collect() {
+void NearbySearch::collect() {
     const unsigned long started = millis();
     nearby_start(nearby.get(), around.location);
     waypoint_t waypoint;
-    const uint32_t slots = listed(NEARBY_WAYPOINT) ? waypointLibrary.slotCount() : 0;
+    const uint32_t slots = listed(NEARBY_WAYPOINT) ? library->slotCount() : 0;
 
     for (uint32_t slot = 0; slot < slots; slot++) {
-        const bool got = waypointLibrary.get(slot, &waypoint);
+        const bool got = library->get(slot, &waypoint);
 
         if (got && !waypoint.deleted && !waypoint.routeOnly && !is_place_number(waypoint.number)) {
             nearby_add_near(nearby.get(), NEARBY_WAYPOINT, slot, waypoint.position.location);
@@ -103,7 +104,7 @@ void NearbyPlaces::collect() {
 
 // One collection's places: by its location index, its deepest run now and the others' lengths still to read; else
 // every place of it, by its distance. The number read
-uint32_t NearbyPlaces::readCollection(const uint8_t number) {
+uint32_t NearbySearch::readCollection(const uint8_t number) {
     Collection &places = collection(number);
     path[number] = {};
     const uint8_t from = COLLECTIONS[number].listedFrom;
@@ -139,7 +140,7 @@ uint32_t NearbyPlaces::readCollection(const uint8_t number) {
  * within the reach of each longer length, as the tree goes no deeper: a longer hash's list is a part of the deepest's.
  * The number of places read
  */
-uint32_t NearbyPlaces::readRun(const uint8_t number, const int length) {
+uint32_t NearbySearch::readRun(const uint8_t number, const int length) {
     Collection &places = collection(number);
     waypoint_t waypoint;
     uint32_t entry = path[number].first[length];
@@ -170,20 +171,13 @@ uint32_t NearbyPlaces::readRun(const uint8_t number, const int length) {
     return read;
 }
 
-// The level shown read, where a collection's run of it is still to read: a wide one, of thousands, takes some seconds
-void NearbyPlaces::readLevel() {
+// A level's runs still to read, read: a wide one, of thousands, takes some seconds
+uint32_t NearbySearch::readLevel(const int level) {
     if (level < 1 || level >= NEARBY_LEVELS || nearby->pending[level] == 0) {
-        return;
+        return 0;
     }
 
     const unsigned long started = millis();
-
-    if (nearby->pending[level] > NEARBY_WINDOW) {
-        screen.clearScreen();
-        screen.println("Looking wider...");
-        screen.update();
-    }
-
     uint32_t read = 0;
 
     for (uint8_t number = 0; number < COLLECTION_COUNT; number++) {
@@ -192,24 +186,20 @@ void NearbyPlaces::readLevel() {
 
     collections_done();
     LOG_STATUS("Nearby: %lu places of %d characters read in %lu ms", (unsigned long) read, level, millis() - started);
+    return read;
 }
 
-void NearbyPlaces::released() {
-    nearby.reset();
-}
-
-// The places listed at the zoom: those kept of its cell
-uint32_t NearbyPlaces::shown() const {
+uint32_t NearbySearch::shown(const int level) const {
     return level >= 1 && level < NEARBY_LEVELS ? nearby->keptCount[level] : 0;
 }
 
-bool NearbyPlaces::read(const nearby_point_t &point, waypoint_t *waypoint) {
+bool NearbySearch::read(const nearby_point_t &point, waypoint_t *waypoint) const {
     return point.kind >= NEARBY_COLLECTION ? collection(point.kind - NEARBY_COLLECTION).get(point.slot, waypoint)
-                                           : waypointLibrary.get(point.slot, waypoint);
+                                           : library->get(point.slot, waypoint);
 }
 
-const char *NearbyPlaces::filter_label(const nearby_kind_t kind) {
-    if (kind == NEARBY_EVERY_KIND) {
+const char *NearbySearch::filter_label(const nearby_kind_t kind) {
+    if (kind == EVERY_KIND) {
         return "all";
     }
 
@@ -217,21 +207,45 @@ const char *NearbyPlaces::filter_label(const nearby_kind_t kind) {
     return charted ? COLLECTIONS[kind - NEARBY_COLLECTION].label : "Own";
 }
 
+// The level shown read, saying so where many are still to read
+void NearbyPlaces::readLevel() {
+    if (level >= 1 && level < NEARBY_LEVELS && search.nearby->pending[level] > NEARBY_WINDOW) {
+        screen.clearScreen();
+        screen.println("Looking wider...");
+        screen.update();
+    }
+
+    search.readLevel(level);
+}
+
+void NearbyPlaces::released() {
+    search.nearby.reset();
+}
+
+// The places listed at the zoom: those kept of its cell
+uint32_t NearbyPlaces::shown() const {
+    return search.shown(level);
+}
+
 // The filter's next: every kind, the navigator's own, then each collection alone, then every kind again; read again,
 // at the length shown where it still lists any, else the widest view that fits
 void NearbyPlaces::nextFilter() {
-    only = only == NEARBY_EVERY_KIND ? NEARBY_WAYPOINT
-         : only + 1 < NEARBY_COLLECTION + COLLECTION_COUNT ? (nearby_kind_t) (only + 1) : NEARBY_EVERY_KIND;
+    const nearby_kind_t only = search.only;
+    search.only = only == NearbySearch::EVERY_KIND ? NEARBY_WAYPOINT
+                : only + 1 < NEARBY_COLLECTION + COLLECTION_COUNT ? (nearby_kind_t) (only + 1)
+                : NearbySearch::EVERY_KIND;
     marked = 0;
     first = 0;
     screen.clearScreen();
-    screen.printf("Listing: %s\n", only == NEARBY_EVERY_KIND ? "every kind" : filter_label(only));
+    screen.printf("Listing: %s\n", search.only == NearbySearch::EVERY_KIND ? "every kind"
+                                                                           : NearbySearch::filter_label(search.only));
     screen.update();
-    collect();
-    const int deepest = nearby_deepest(*nearby);
+    search.collect();
+    const nearby_t &nearby = *search.nearby;
+    const int deepest = nearby_deepest(nearby);
     level = level > deepest ? deepest : level;
-    const bool empty = level < 1 || nearby->count[level] + nearby->pending[level] == 0;
-    level = empty ? nearby_fitting_from(*nearby, NEARBY_WINDOW, widestOfAll()) : level;
+    const bool empty = level < 1 || nearby.count[level] + nearby.pending[level] == 0;
+    level = empty ? nearby_fitting_from(nearby, NEARBY_WINDOW, search.widestOfAll()) : level;
     readLevel();
     draw();
 }
@@ -254,20 +268,21 @@ void NearbyPlaces::draw() {
 
     // The cell, as the eye counts it, how many it lists, and its side where there is room; the filter first, where it
     // lists one kind alone
-    const bool filtered = only != NEARBY_EVERY_KIND;
+    const bool filtered = search.only != NearbySearch::EVERY_KIND;
+    const char *kind = filtered ? NearbySearch::filter_label(search.only) : "";
     const int shownLevel = level < 1 ? 0 : level;
-    const unsigned long count = shownLevel > 0 ? (unsigned long) nearby->count[shownLevel] : 0;
-    snprintf(heading, sizeof(heading), "%s%s%.*s %lu ~%s", filtered ? filter_label(only) : "", filtered ? " " : "",
-             shownLevel, nearby->hash.buffer, count, size);
+    const unsigned long count = shownLevel > 0 ? (unsigned long) search.nearby->count[shownLevel] : 0;
+    snprintf(heading, sizeof(heading), "%s%s%.*s %lu ~%s", kind, filtered ? " " : "",
+             shownLevel, search.nearby->hash.buffer, count, size);
 
     if (strlen(heading) > 20) {
-        snprintf(heading, sizeof(heading), "%s%s%.*s %lu", filtered ? filter_label(only) : "", filtered ? " " : "",
-                 shownLevel, nearby->hash.buffer, count);
+        snprintf(heading, sizeof(heading), "%s%s%.*s %lu", kind, filtered ? " " : "",
+                 shownLevel, search.nearby->hash.buffer, count);
     }
 
     // Nothing of the kind near at all: the kind alone
     if (shownLevel == 0) {
-        snprintf(heading, sizeof(heading), "%s", filter_label(only));
+        snprintf(heading, sizeof(heading), "%s", NearbySearch::filter_label(search.only));
     }
 
     screen.clearScreen();
@@ -277,12 +292,12 @@ void NearbyPlaces::draw() {
         screen.print("\nNone of these near\nTab: another kind");
     }
     waypoint_t waypoint;
-    const nearby_point_t *kept = nearby->kept[level];
+    const nearby_point_t *kept = search.nearby->kept[level];
 
     for (uint32_t n = first; n < first + NEARBY_WINDOW && n < shown(); n++) {
         char distance[12];
         format_distance(distance, sizeof(distance), kept[n].distance / RADIANS_PER_NM);
-        const bool got = read(kept[n], &waypoint);
+        const bool got = search.read(kept[n], &waypoint);
         screen.printf("%s%s%-12.12s%6s%s", n == marked ? "▶" : " ",
                       nearby_mark(kept[n].kind, got ? waypoint.description.buffer : ""),
                       got ? waypoint.name.buffer : "? not readable", distance,
@@ -303,7 +318,7 @@ bool NearbyPlaces::notifyCharacter(const char c) {
     }
 
     // q a character more, as far as the longest a place is listed at; w a character less, as far as a face of the cube
-    const bool in = (c == 'q' || c == 'Q') && level < nearby_deepest(*nearby);
+    const bool in = (c == 'q' || c == 'Q') && level < nearby_deepest(*search.nearby);
     const bool out = (c == 'w' || c == 'W') && level > 1;
 
     if (in || out) {
@@ -341,8 +356,8 @@ void NearbyPlaces::notifyEnter() {
         return;
     }
 
-    const nearby_point_t &point = nearby->kept[level][marked];
-    const bool got = read(point, &chosen);
+    const nearby_point_t &point = search.nearby->kept[level][marked];
+    const bool got = search.read(point, &chosen);
     collections_done();
 
     if (!got) {
@@ -375,8 +390,8 @@ void NearbyPlaces::drawChosen() {
     double course = 0;
     double nm = 0;
     format_position(positionText, sizeof(positionText), chosen.position);
-    loxodrome_course_distance(around, chosen.position, &course, &nm);
-    format_heading(bearing, sizeof(bearing), course, around);
+    loxodrome_course_distance(search.around, chosen.position, &course, &nm);
+    format_heading(bearing, sizeof(bearing), course, search.around);
     format_distance(distance, sizeof(distance), nm);
 
     screen.clearScreen();

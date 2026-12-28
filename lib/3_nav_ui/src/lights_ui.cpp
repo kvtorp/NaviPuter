@@ -41,8 +41,9 @@ void FindLight::enter() {
     drawChoices();
 }
 
-// What is typed looked up in every collection; the places taken in turn from each, the first of each first
-void FindLight::lookup() {
+// What is typed looked up in every collection with an index; the places taken in turn from each, the first of each
+// first. The number found
+uint8_t charted_lookup(const lookup_seq &input, charted_place_t *found) {
     index_result_t each[COLLECTION_COUNT];
     uint8_t taken[COLLECTION_COUNT] = {};
 
@@ -50,16 +51,16 @@ void FindLight::lookup() {
         each[number] = input.length > 0 ? collection(number).lookup(input) : index_result_t();
     }
 
-    foundCount = 0;
+    uint8_t count = 0;
     bool more = true;
 
-    while (more && foundCount < CHARTED_FOUND) {
+    while (more && count < CHARTED_FOUND) {
         more = false;
 
-        for (uint8_t number = 0; number < COLLECTION_COUNT && foundCount < CHARTED_FOUND; number++) {
+        for (uint8_t number = 0; number < COLLECTION_COUNT && count < CHARTED_FOUND; number++) {
             if (taken[number] < each[number].count) {
-                found[foundCount] = { number, each[number].results[taken[number]] };
-                foundCount++;
+                found[count] = { number, each[number].results[taken[number]] };
+                count++;
                 taken[number]++;
                 more = true;
             }
@@ -67,6 +68,11 @@ void FindLight::lookup() {
     }
 
     collections_done();
+    return count;
+}
+
+void FindLight::lookup() {
+    foundCount = charted_lookup(input, found);
 }
 
 void FindLight::drawChoices() {
@@ -110,7 +116,7 @@ void FindLight::drawChosen() {
     screen.update();
 }
 
-static lookup_seq typed_sequence(const file_string &typed) {
+lookup_seq charted_sequence(const file_string &typed) {
     lookup_seq sequence = {};
 
     for (int n = 0; n < FILE_STRING_LENGTH && typed.buffer[n] != 0; n++) {
@@ -189,7 +195,7 @@ void FindLight::notifyTab() {
     }
 
     keys.setText(agreed.buffer);
-    input = typed_sequence(agreed);
+    input = charted_sequence(agreed);
     lookup();
     drawChoices();
 }
