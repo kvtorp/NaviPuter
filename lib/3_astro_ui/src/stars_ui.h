@@ -384,6 +384,19 @@ private:
 // Now, at the origin: the device time and the origin as a plan's situation; false if the origin is not set
 bool situation_here_and_now(plan_situation_t *situation);
 
+// The lunar pairs kept: more than fill the screen twice, and each a bit of the plan's marks
+constexpr uint32_t LUNAR_PAIR_CAPACITY = 16;
+
+// Seconds of time in 0.1' of a lunar distance changing at rate, radians a second
+double lunar_tenth_worth(double rate);
+
+// The pairs in the lunar plan, a bit each by their places, where the plan is of the situation's place
+uint32_t lunar_plan_marks(const plan_situation_t &situation, const lunar_pair_t *pairs, uint32_t count);
+
+// A pair put into the lunar plan, or taken out: the plan made at the first pair, for the situation, one of another
+// place replaced; false if it could not be written
+bool lunar_plan_change(const plan_situation_t &situation, const lunar_pair_t &pair, bool inPlan);
+
 // An azimuth in radians, in whole degrees, 0 to 359: 359.5 is 0, not 360
 double whole_azimuth(double azimuth);
 

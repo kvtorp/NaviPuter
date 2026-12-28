@@ -469,6 +469,34 @@ bool web_calculate_destination(Places &where, destination_t *result, const char 
 bool web_calculate_offset(Places &where, double nm, int side, course_offset_result_t *result, const char **why);
 void test_web_calculate(self_test_t *test);
 
+// Whether the navigator can choose a body: a star of the catalogue, or the Sun, the Moon or a planet (web_plan.cpp)
+bool web_body_choosable(uint8_t body);
+
+// A body's almanac at a time (web_almanac.cpp): degrees; right ascension in hours
+typedef struct web_almanac_t {
+    bool computed = false;
+    double greenwichHourAngle = 0;
+    double declination = 0;
+    double rightAscension = 0;
+    bool placed = false;            // Seen from a place: azimuth set
+    bool observable = false;        // Above the horizon there: sextant altitude set
+    double azimuth = 0;
+    double sextantAltitude = 0;
+} web_almanac_t;
+
+/*
+ * The almanac from the web view (web_almanac.cpp): /api/day, /api/almanac, /api/eclipses, /api/lunar. The day at a
+ * place, of a Julian day number or, with 0, the one holding the device's time; a body at a time, from a place if one
+ * is set; the eclipses after a Julian date or before it, earliest first
+ */
+struct day_almanac_t;
+struct eclipse_t;
+void web_almanac_routes();
+bool web_day(const position_coords &place, uint32_t julianDay, day_almanac_t *day, uint32_t *dayNumber);
+bool web_body_almanac(uint8_t body, const timepoint_t &time, const position_p &from, web_almanac_t *result);
+uint32_t web_eclipses(double julianDate, bool backwards, eclipse_t *found, uint32_t most);
+void test_web_almanac(self_test_t *test);
+
 // The routes from the web view (web_routes.cpp, todo 4.6): /api/routes, each change by the route book given
 typedef enum {
     WEB_POINT_WAYPOINT,

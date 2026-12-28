@@ -30,7 +30,7 @@ static const suite_t SUITES[] = {
                 test_web_file_check, test_home_network, test_web_logs } },
     { "Almanac", { test_almanac, test_eclipses, test_magnetic, test_deviation_card, test_watch_rate } },
     { "Horizon", { test_horizon, test_day_almanac, test_twilight_sky, test_lunar_distances, test_web_sky } },
-    { "Fixes", { test_fixes, test_observation_plan, test_web_plan, test_web_state, test_web_places, test_web_routes, test_web_calculate, test_results_clear } },
+    { "Fixes", { test_fixes, test_observation_plan, test_web_plan, test_web_state, test_web_places, test_web_routes, test_web_calculate, test_web_almanac, test_results_clear } },
 };
 
 static constexpr size_t SUITE_COUNT = sizeof(SUITES) / sizeof(SUITES[0]);

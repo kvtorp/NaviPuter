@@ -64,7 +64,7 @@ static const char *place_word(const plan_place_t place) {
 }
 
 // Whether the navigator can choose a body: a star of the catalogue, or the Sun, the Moon or a planet
-static bool choosable(const uint8_t body) {
+bool web_body_choosable(const uint8_t body) {
     if (IS_STAR(body)) {
         return (uint32_t) (body - STAR_BIT) < starNames.countStars();
     }
@@ -194,7 +194,7 @@ bool web_plan_then(const timepoint_t &time, const plan_place_t place, const uint
 }
 
 bool web_plan_add(const uint8_t body, const char **why) {
-    if (!choosable(body)) {
+    if (!web_body_choosable(body)) {
         *why = "No such body";
         return false;
     }
@@ -277,7 +277,7 @@ static bool holds(const uint8_t body) {
  */
 web_toggle_t web_plan_toggle(const uint8_t body, const bool given, const bool replace, char *question,
                              const size_t size, const char **why) {
-    if (!choosable(body)) {
+    if (!web_body_choosable(body)) {
         *why = "No such body";
         return WEB_TOGGLE_FAILED;
     }
@@ -516,7 +516,7 @@ static void send_bodies() {
     for (uint32_t n = 0; n < 256; n++) {
         const uint8_t body = (uint8_t) n;
 
-        if (!choosable(body)) {
+        if (!web_body_choosable(body)) {
             continue;
         }
 

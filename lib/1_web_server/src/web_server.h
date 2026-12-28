@@ -61,7 +61,7 @@ bool web_serves(const char *path);
  * What the device works out, as JSON (info/web-view.md: JSON only for that): a route of the layers above, answered by
  * handler, which writes its answer with web_reply_*. Given before web_start; at most WEB_MOST_ROUTES
  */
-constexpr size_t WEB_MOST_ROUTES = 24;
+constexpr size_t WEB_MOST_ROUTES = 32;
 typedef void (*web_handler_t)();
 bool web_route(const char *path, web_handler_t handler);
 

@@ -25,8 +25,6 @@ static constexpr double TENTH_OF_A_MINUTE = 0.1 / 60 * M_PI / 180;
 
 static constexpr double ARCMINUTES_AN_HOUR = 180 / M_PI * 60 * 3600;
 
-// The pairs kept: more than fill the screen twice, and each a bit of the plan's marks
-static constexpr uint32_t LUNAR_PAIR_CAPACITY = 16;
 static_assert(LUNAR_PAIR_CAPACITY <= 32, "the pairs in the plan are the bits of a word");
 
 // Under the time and the heading, a pair a line
@@ -36,8 +34,7 @@ static const char *limb_text(const bool farLimb) {
     return farLimb ? "Far limb" : "Near limb";
 }
 
-// Seconds of time in 0.1' of the distance
-static double tenth_worth(const double rate) {
+double lunar_tenth_worth(const double rate) {
     return fabs(rate) > 0 ? TENTH_OF_A_MINUTE / fabs(rate) : INFINITY;
 }
 
@@ -421,7 +418,7 @@ void LunarTimeView::drawTime() {
     print_time_of_day("Time", found.julianDate);
     screen.printf("Watch %s %.0fm %02.0fs\n", error >= 0 ? "slow" : "fast", floor(seconds / 60),
                   fmod(seconds, 60));
-    screen.printf("0.1' %.0f s, 10 nm %.0f s\n", tenth_worth(found.rate), found.positionSeconds);
+    screen.printf("0.1' %.0f s, 10 nm %.0f s\n", lunar_tenth_worth(found.rate), found.positionSeconds);
     screen.printf("%s, %.1f'/h\n", limb_text(found.at.farLimb), fabs(found.rate) * ARCMINUTES_AN_HOUR);
     screen.print(nowSet ? "Now set to it\n. almanac" : "Enter sets Now to it\n. almanac");
 }
@@ -527,20 +524,24 @@ void LunarPlanView::enter() {
     draw();
 }
 
-// The pairs in the plan marked, where the plan is of this place
-void LunarPlanView::readPlanned() {
-    planned = 0;
-
+uint32_t lunar_plan_marks(const plan_situation_t &situation, const lunar_pair_t *pairs, const uint32_t count) {
+    uint32_t marks = 0;
     const bool opened = lunarPlan.begin();
     const plan_situation_t &plan = lunarPlan.situation();
     const bool here = opened && plan.position.latitude == situation.position.latitude &&
                       plan.position.longitude == situation.position.longitude;
 
-    for (uint32_t n = 0; n < count && here; n++) {
-        planned |= lunarPlan.holds(pairs[n].body) ? 1u << n : 0;
+    for (uint32_t n = 0; n < count && n < 32 && here; n++) {
+        marks |= lunarPlan.holds(pairs[n].body) ? 1u << n : 0;
     }
 
     lunarPlan.end();
+    return marks;
+}
+
+// The pairs in the plan marked, where the plan is of this place
+void LunarPlanView::readPlanned() {
+    planned = lunar_plan_marks(situation, pairs.get(), count);
 }
 
 bool LunarPlanView::notifyCharacter(const char c) {
@@ -575,8 +576,12 @@ void LunarPlanView::notifyEnter() {
     draw();
 }
 
-// A plan made at the first pair, for now at the origin; one of another place replaced
 bool LunarPlanView::toggle(const lunar_pair_t &pair, const bool inPlan) {
+    return lunar_plan_change(situation, pair, inPlan);
+}
+
+// A plan made at the first pair, for the situation; one of another place replaced
+bool lunar_plan_change(const plan_situation_t &situation, const lunar_pair_t &pair, const bool inPlan) {
     const bool opened = lunarPlan.begin();
     const plan_situation_t &plan = lunarPlan.situation();
     const bool here = opened && plan.position.latitude == situation.position.latitude &&
@@ -628,6 +633,6 @@ void LunarPlanView::drawLines(const lunar_pair_t *list, const uint32_t total, co
 
         screen.printf("%s%c%-8.8s %3.0f° %c %3.0fs\n", marked ? "▶" : " ", inPlan ? '+' : ' ',
                       starNames.getName(pair.body).buffer, rad2deg(pair.at.distance), pair.at.farLimb ? 'F' : 'N',
-                      tenth_worth(pair.rate));
+                      lunar_tenth_worth(pair.rate));
     }
 }
